@@ -1,0 +1,36 @@
+<template component="invoice-table" props="lines: InvoiceLine[]; total: string; removable: boolean = false">
+  <table class="invoice">
+    <slot name="caption"></slot>
+    <thead>
+      <tr>
+        <th scope="col">Concept</th>
+        <th scope="col">Quantity</th>
+        <th scope="col">Amount</th>
+        <template if="removable"><th scope="col">Actions</th></template>
+      </tr>
+    </thead>
+    <tbody>
+      <template each="line of lines" key="line.id">
+        <tr>
+          <td>{line.concept}</td>
+          <td class="number">{line.quantity}</td>
+          <td class="number">{line.amount}</td>
+          <template if="removable">
+            <td><button type="button" on-click="remove(line.id)">Remove</button></td>
+          </template>
+        </tr>
+        <template if="line.note">
+          <tr class="note"><td colspan="4">{line.note}</td></tr>
+        </template>
+      </template>
+      <template if="!lines.length">
+        <slot name="empty"><tr><td colspan="4">No lines</td></tr></slot>
+      </template>
+    </tbody>
+    <tfoot>
+      <slot name="footer">
+        <tr><th scope="row" colspan="2">Total</th><td class="number">{total}</td></tr>
+      </slot>
+    </tfoot>
+  </table>
+</template>

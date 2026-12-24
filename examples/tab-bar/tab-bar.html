@@ -1,0 +1,11 @@
+<template component="tab-bar" props="label: string; tabs: Tab[]; orientation: 'horizontal' | 'vertical' = 'horizontal'">
+  <nav class="tabs" aria-label="{label}" data-orientation="{orientation}">
+    <template each="tab of tabs" key="tab.id">
+      <button type="button" class="tab" aria-pressed="{tab.active}" on-click="select(tab.id)">
+        {tab.label}
+        <template if="tab.badge"><span class="badge">{tab.badge}</span></template>
+      </button>
+    </template>
+    <slot name="actions"></slot>
+  </nav>
+</template>

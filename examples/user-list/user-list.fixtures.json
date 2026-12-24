@@ -1,0 +1,23 @@
+{
+  "default": {
+    "props": {
+      "title": "Team",
+      "users": [
+        { "id": "u1", "name": "Ada Lovelace", "email": "ada@example.com" },
+        { "id": "u2", "name": "Alan Turing", "email": "alan@example.com" }
+      ]
+    }
+  },
+  "compact": {
+    "props": {
+      "title": "Team",
+      "compact": true,
+      "users": [{ "id": "u1", "name": "Ada Lovelace", "email": "ada@example.com" }]
+    }
+  },
+  "empty": { "props": { "title": "Team", "users": [] } },
+  "customSlots": {
+    "props": { "title": "Team", "users": [] },
+    "slots": { "header": "<h1>Everyone</h1>", "empty": "<p>Invite someone to begin.</p>" }
+  }
+}

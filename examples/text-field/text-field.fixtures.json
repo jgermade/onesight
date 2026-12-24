@@ -1,0 +1,12 @@
+{
+  "default": {
+    "props": { "id": "email", "label": "Email", "value": "" },
+    "slots": { "hint": "<small>We never share it.</small>" }
+  },
+  "required": {
+    "props": { "id": "email", "label": "Email", "value": "ada@example.com", "required": true }
+  },
+  "error": {
+    "props": { "id": "email", "label": "Email", "value": "ada@", "error": "Enter a complete address" }
+  }
+}

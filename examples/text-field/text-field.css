@@ -1,0 +1,19 @@
+.field {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--color-text);
+  font-family: var(--font);
+}
+.field input {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-2);
+  font: inherit;
+}
+.mark {
+  color: var(--color-muted);
+}
+.error {
+  margin: 0;
+  color: var(--color-danger);
+}

@@ -1,0 +1,77 @@
+# Component editor with MCP: plan
+
+Name pending. Items marked *proposed* are not confirmed yet.
+
+## Vision
+
+A component-oriented design tool with a WYSIWYG editor and an MCP server that
+exports to several frameworks.
+
+## Decisions
+
+- Component-oriented, with MCP and a good WYSIWYG editor.
+- Own generic format: HTML with markup for slots, conditionals, lists and events.
+- Exportable to React, Vue, Svelte and jq79.
+
+## Proposed
+
+- The format is the single source of truth; export is one-way.
+- Vue and React are the first exporters.
+- Files inside the repository, no backend.
+- TypeScript monorepo; editor in Vue + Vite.
+
+## Architecture
+
+Packages, boundaries and invariants are in [`STACK.md`](../../STACK.md).
+The format is specified in [`docs/format.md`](../../docs/format.md).
+
+- Operations, all reversible: `insert`, `move`, `remove`, `setAttr`, `setText`,
+  `setStyle`, `addProp`, `addVariant`.
+- MCP tools: `list_components`, `read_component`, `get_selection`, `apply_ops`,
+  `screenshot`, `export`.
+
+## Phases
+
+| Phase | Deliverable | Done when |
+|---|---|---|
+| 0. Format | Specification and 5 example components, one of them a table | They cover slots, lists, conditionals, variants and events |
+| 1. Core | Parser, validation, serializer | The examples pass the round-trip test |
+| 2. Render and export | Preview, Vue, React | Both outputs match the preview visually |
+| 3a. Operations and MCP | Operations; `list_components`, `read_component`, `apply_ops` | Claude Code creates and modifies a component without editing the file by hand |
+| 3b. MCP output | `screenshot`, `export` | Both tools work on every example |
+| 4. Editor | Selection, tree, flex/grid styles, undo; `get_selection` | A component with two variants is created with the mouse only |
+| 5. Extras | Svelte and jq79 exporters | The examples export and render |
+
+The MCP comes before the editor because it is cheaper and exercises the operations.
+
+Phase 3 is split because `screenshot` and `export` need phase 2, and
+`get_selection` needs an editor to have a selection.
+
+## Schedule
+
+```mermaid
+gantt
+    title MVP
+    dateFormat YYYY-MM-DD
+    section MVP
+    Format               :f0, 2026-12-28, 7d
+    Core                 :f1, after f0, 14d
+    Render and export    :f2, after f1, 14d
+    Operations and MCP   :f3a, after f1, 5d
+    MCP output           :f3b, after f2, 2d
+    Editor               :f4, after f2, 30d
+    Svelte and jq79      :f5, after f2, 10d
+```
+
+Durations are indicative.
+
+## Out of the MVP
+
+Vectors, prototyping, multi-user, importing existing code.
+
+## Risks
+
+- The format grows into a programming language.
+- The visual editor takes most of the effort.
+- Frameworks differ in slots, events, whitespace and scoped styles. The known
+  differences are listed in `docs/format.md`, "Exporter obligations".

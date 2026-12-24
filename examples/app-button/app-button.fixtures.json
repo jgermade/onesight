@@ -1,0 +1,8 @@
+{
+  "default": { "props": {}, "slots": { "default": "Save" } },
+  "secondarySmall": {
+    "props": { "variant": "secondary", "size": "sm" },
+    "slots": { "default": "Cancel" }
+  },
+  "disabled": { "props": { "disabled": true } }
+}
