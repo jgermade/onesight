@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
-import { replaceValue } from '../src/content.js'
+import { replaceItem, replaceValue } from '../src/content.js'
 
 const SOURCE = `# Hero
 title: Hola   # visible
@@ -65,5 +65,29 @@ describe('replaceValue', () => {
     const result = replaceValue('a: 1\r\nb: x\r\nc: y\r\n', ['b'], 'z')
     expect(result).toBe('a: 1\r\nb: z\r\nc: y\r\n')
     expect(parse(result)).toEqual({ a: 1, b: 'z', c: 'y' })
+  })
+})
+
+describe('replaceItem', () => {
+  const LIST = "# Who\nlist:\n  # first\n  - id: a\n    text: >-\n      long\n      text\n  - id: b # note\n    text: 'x'\n\n  - id: c\n    text: y\nother: 1\n"
+
+  it('copies the lines of an item, with its own id', () => {
+    expect(replaceItem(LIST, ['list'], { kind: 'duplicate', index: 1 }))
+      .toBe(LIST.replace("  - id: c", "  - id: b-2 # note\n    text: 'x'\n\n  - id: c"))
+  })
+  it('moves and removes items, and keeps the rest', () => {
+    const moved = replaceItem(LIST, ['list'], { kind: 'move', index: 2, to: 0 })
+    expect(moved).toContain("  # first\n  - id: c\n    text: y\n  - id: a\n")
+    expect(moved.endsWith("other: 1\n")).toBe(true)
+    expect(replaceItem(LIST, ['list'], { kind: 'remove', index: 2 })).toBe(LIST.replace('  - id: c\n    text: y\n', ''))
+  })
+  it.each([['a:\n- x\n- y'], ['a:\n- x\n- y\n'], ['a:\r\n  - x\r\n  - y\r\n'], ['b: 1\na:\n- |\n  x\n- |\n  y\nc: 2\n']])('works with %j', (source) => {
+    const once = replaceItem(source, ['a'], { kind: 'move', index: 0, to: 1 })
+    expect(replaceItem(once, ['a'], { kind: 'move', index: 1, to: 0 })).toBe(source)
+  })
+  it('refuses what it cannot write', () => {
+    expect(() => replaceItem('a: [x, y]\n', ['a'], { kind: 'remove', index: 0 })).toThrow('one item per line')
+    expect(() => replaceItem('a:\n- x\n', ['a'], { kind: 'remove', index: 0 })).toThrow('without items')
+    expect(() => replaceItem('a:\n- &one\n  b: 1\n- *one\n', ['a'], { kind: 'move', index: 1, to: 0 })).toThrow('something else')
   })
 })

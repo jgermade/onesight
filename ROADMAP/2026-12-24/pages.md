@@ -40,7 +40,7 @@ The hero of the site was written as a component, with the site's stylesheet as
 | 6b. Content (done) | Where the texts are, in `onesight.json`; fixtures that refer to YAML keys, a language selector, editing texts in the canvas | Changing a text changes only that line of the `.yml` |
 | 6c. Rich text (done) | The new type in `core`, the preview and all exporters | The title of the hero keeps its `<em>`, and unsafe tags are refused |
 | 6d. Astro exporter (done) | `export-astro`, checked against the preview like the others | The examples and the hero match |
-| 6e. Migration | The sections of the home page in `igermade-web`, on a branch | The built home page matches the current one in the 4 languages, at 3 widths |
+| 6e. Migration (done in a local copy, not pushed) | The whole site of `igermade-web`, on a branch, with the code exported by the editor | Every built page matches the current one in the 4 languages, at 3 widths |
 | 6f. Responsive styles | New `@media` rules from the style panel | A section is adapted to mobile without writing CSS |
 
 6a to 6d do not touch `igermade-web`. 6e needs permission to push there.

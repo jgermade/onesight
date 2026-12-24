@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { CompiledProject, Fixture, NodePath } from '@onesight/core'
-import { isSafeAddress, scopeAttribute } from '@onesight/core'
+import type { CompiledProject, DataPath, Fixture, NodePath } from '@onesight/core'
+import { isSafeAddress } from '@onesight/core'
 import type { Items } from '@onesight/render'
 import { renderComponent, renderStyles } from '@onesight/render'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
@@ -30,9 +30,9 @@ const props = defineProps<{
   holds: (path: NodePath) => boolean
   countChildren: (path: NodePath) => number
   labelOf: (path: NodePath) => string
-  /** The text of the site that a node shows, if it can be changed in place. */
-  textAt: (path: NodePath, items: Items) => string | undefined
-  saveText: (path: NodePath, items: Items, text: string) => Promise<void>
+  /** The text of the site at a place of the props, if it can be changed in the canvas. */
+  textAt: (place: DataPath) => string | undefined
+  saveText: (place: DataPath, text: string) => Promise<void>
 }>()
 const emit = defineEmits<{ select: [id: string | undefined, items: Items | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; rendered: [rendered: Rendered] }>()
 
@@ -45,6 +45,8 @@ const height = ref(200)
 /** Where each rendered node comes from. Replaced on every render. */
 let origins = new Map<Node, NodePath>()
 let itemsOf = new Map<Node, Items>()
+/** Where the texts at any depth come from, also inside other components. */
+let places = new Map<Node, DataPath>()
 /** While a text is edited in its place, nothing else is rendered. */
 const isEditing = ref(false)
 /** Changes when the boxes have to be measured again. */
@@ -59,12 +61,14 @@ function render(): void {
   page.body.style.margin = `${margin.value}px`
   origins = new Map()
   itemsOf = new Map()
+  places = new Map()
   const { props: values, slots = {} } = props.fixture
   page.body.replaceChildren(renderComponent(props.project, props.component, {
     props: values, slots, onNode: (node, at, items) => {
       origins.set(node, at)
       itemsOf.set(node, items)
     },
+    onValue: (text, place) => { places.set(text, place) },
   }, page))
   showEmpty()
   measure()
@@ -171,20 +175,28 @@ function onClick(event: MouseEvent): void {
   emit('select', found && idOf(found.at), found && itemsOf.get(found.element))
 }
 
-/** The text of the site under the pointer. */
+/** The element that holds a text with markup, if the text is in one. */
+function richHolder(node: Node): Element | undefined {
+  for (let element = node.parentElement; element; element = element.parentElement) {
+    // The tags of the markup have no scope of any component.
+    const scope = [...element.attributes].find(({ name }) => name.startsWith('data-c-'))
+    if (scope) return scope.value === 'rich' ? element : undefined
+  }
+  return undefined
+}
+
+/** The text of the site under the pointer, also inside other components. */
 function textUnder(event: MouseEvent): Text | undefined {
   const { offsetX: x, offsetY: y } = event
-  const element = elementUnder(event)?.element
-  const isRich = element?.getAttribute(scopeAttribute(props.component)) === 'rich'
-  const inside = isRich ? [...element.querySelectorAll('*')].flatMap((child) => [...child.childNodes]) : []
-  const texts = [...element?.childNodes ?? [], ...inside].filter((node): node is Text =>
-    node.nodeType === Node.TEXT_NODE && origins.has(node) && props.textAt(origins.get(node)!, itemsOf.get(node)!) !== undefined)
+  const element = frame.value?.contentDocument?.elementFromPoint(x, y)
+  if (!element) return undefined
+  const texts = [...places].filter(([node, place]) => element.contains(node) && props.textAt(place) !== undefined).map(([node]) => node as Text)
   const isUnder = (node: Text): boolean => {
     const range = node.ownerDocument.createRange()
     range.selectNode(node)
     return [...range.getClientRects()].some(({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom)
   }
-  return texts.find(isUnder) ?? texts[0]
+  return texts.find(isUnder) ?? texts.find((node) => (richHolder(node) ?? node.parentElement) === element)
 }
 
 function onDblclick(event: MouseEvent): void {
@@ -201,26 +213,29 @@ const linkAddress = ref<string>()
 /** Lets the user type over the text itself, with its own font and space. */
 function editInPlace(node: Text): void {
   const page = node.ownerDocument
-  const [at, items] = [origins.get(node)!, itemsOf.get(node)!]
-  const before = props.textAt(at, items)!
-  const holder = node.parentElement!.closest(`[${scopeAttribute(props.component)}]`)
-  const isRich = holder?.getAttribute(scopeAttribute(props.component)) === 'rich'
+  const place = places.get(node)!
+  const before = props.textAt(place)!
+  const holder = richHolder(node)
+  const isRich = holder !== undefined
   const field = page.createElement('span')
   field.contentEditable = isRich ? 'true' : 'plaintext-only'
   field.setAttribute('role', 'textbox')
   field.setAttribute('aria-label', 'Text')
   field.style.cssText = `outline: none; cursor: text; white-space: ${isRich ? 'normal' : 'pre-wrap'}`
   if (isRich) {
-    field.append(...holder!.childNodes)
-    holder!.append(field)
+    field.append(...holder.childNodes)
+    holder.append(field)
   } else {
     field.textContent = before
     node.replaceWith(field)
   }
-  // It stands for the text in the marks too.
-  for (const [other, path] of origins) if (idOf(path) === idOf(at) && (other === node || field.contains(other))) origins.delete(other)
-  origins.set(field, at)
-  itemsOf.set(field, items)
+  // It stands for the text in the marks too. The text of another component has no place here.
+  const [at, items] = [origins.get(node), itemsOf.get(node)]
+  if (at && items) {
+    for (const [other, path] of origins) if (idOf(path) === idOf(at) && (other === node || field.contains(other))) origins.delete(other)
+    origins.set(field, at)
+    itemsOf.set(field, items)
+  }
   const initial = isRich ? richTextFrom(field) : before
   isEditing.value = true
   field.focus()
@@ -233,7 +248,7 @@ function editInPlace(node: Text): void {
     const range = selection.getRangeAt(0)
     if (!field.contains(range.commonAncestorContainer)) return
     const around = MARKS.filter((mark) => markAround(range, mark, field))
-    const { left, top, width, height } = holder!.getBoundingClientRect()
+    const { left, top, width, height } = holder.getBoundingClientRect()
     richEdit.value = {
       box: { left, top, width, height }, marks: new Set(around), address: markAround(range, 'a', field)?.getAttribute('href') ?? '',
       // The selection is lost while the address is written.
@@ -263,7 +278,7 @@ function editInPlace(node: Text): void {
     linkAddress.value = undefined
     const text = isRich ? richTextFrom(field) : (field.textContent ?? '').replace(/\s*\n\s*/g, ' ')
     // The text stays in view until its answer arrives.
-    if (isSaved && text !== initial) await props.saveText(at, items, text)
+    if (isSaved && text !== initial) await props.saveText(place, text)
     isEditing.value = false
     render()
   }

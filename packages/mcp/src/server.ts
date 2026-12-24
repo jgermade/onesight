@@ -8,14 +8,10 @@ import {
   compileProject, nodeAt, outline, parse, positionAt, printNodePath, printProp, printType, projectFiles, readFixtures, resolveFixture,
   serialize, validateProject,
 } from '@onesight/core'
-import { exportJq79 } from '@onesight/export-jq79'
-import { exportReact } from '@onesight/export-react'
-import { exportAstro } from '@onesight/export-astro'
-import { exportSvelte } from '@onesight/export-svelte'
-import { exportVue } from '@onesight/export-vue'
 import { z } from 'zod'
 import { checkAccessibility, takeScreenshots } from './browser.js'
 import { loadContent } from './content.js'
+import { EXPORTERS } from './exports.js'
 import { loadProject, saveFiles } from './files.js'
 import { describeFindings } from './findings.js'
 import { INSTRUCTIONS } from './instructions.js'
@@ -27,7 +23,6 @@ import type { Site } from './site.js'
 import { loadSite } from './site.js'
 import { applyChange, applyText, queueOf, revisionOf } from './workspace.js'
 
-const EXPORTERS = { vue: exportVue, react: exportReact, svelte: exportSvelte, jq79: exportJq79, astro: exportAstro }
 const TARGETS = Object.keys(EXPORTERS) as (keyof typeof EXPORTERS)[]
 const MAX_SHOTS = 8
 /** How long the editor may take to follow a change, in milliseconds. */

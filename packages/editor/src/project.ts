@@ -1,4 +1,4 @@
-import type { CompiledProject, DataPath, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
+import type { CompiledProject, DataPath, ListChange, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import { compileProject, readContent } from '@onesight/core'
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 
@@ -131,6 +131,11 @@ export function useProject() {
     return saved
   }
 
+  /** Changes an item of a list of the texts, in every language. */
+  function setItem(component: string, change: { file: string; key: DataPath; count: number; change: ListChange }): Promise<string | undefined> {
+    return send('/api/item', () => ({ component, ...change }))
+  }
+
   function currentText({ language, file, key }: TextChange): unknown {
     try {
       return readContent({ file, key }, state.value?.project.content, language)
@@ -190,7 +195,7 @@ export function useProject() {
     revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setView,
+    compiled, diagnostics, connected, problem, apply, setText, setItem, setView,
     /** Both give the component that changed. */
     undo: () => send('/api/undo', () => ({})),
     redo: () => send('/api/redo', () => ({})),

@@ -10,6 +10,7 @@ borrowed, and a corner of the screen says what each one does).
 |---|---|---|
 | 7a. Box (done) | Handles for radius, padding and gap; typing; Shift, Ctrl and Alt | A button is adjusted without going to the panel |
 | 7a. Quick menu (done) | Background, text, border and effects next to the element, with a preview on hover | A card is styled without going to the panel |
+| 7a. Whole pages (done) | Texts of nested sections in place, going into a section and back, duplicating, moving and deleting next to the element, items of lists in every language | The home page of the site is edited without leaving the canvas |
 | 7b. Size and text | Handles for width, height, font size and line height | The hero of the site is adjusted without going to the panel |
 | 7c. Canvas | Space pans and Ctrl+Space zooms; Shift+click selects the container; Ctrl+drag copies; Alt measures distances | A section is composed without going to the tree |
 

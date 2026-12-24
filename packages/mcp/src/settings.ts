@@ -5,11 +5,15 @@ import { z } from 'zod'
 
 export const SETTINGS = 'onesight.json'
 const LANGUAGE = '{language}'
+const EXPORT_TARGETS = ['vue', 'react', 'svelte', 'jq79', 'astro'] as const
+export type ExportTarget = (typeof EXPORT_TARGETS)[number]
 
 const settingsSchema = z.strictObject({
   $schema: z.string().optional(),
   public: z.string().optional(),
   styles: z.array(z.string()).optional(),
+  /** Where the code of each target goes after every change. */
+  export: z.partialRecord(z.enum(EXPORT_TARGETS), z.string()).optional(),
   margin: z.number().int().min(0).max(200).optional(),
   content: z.strictObject({
     path: z.string().refine((path) => path.split('/').filter((part) => part === LANGUAGE).length === 1,

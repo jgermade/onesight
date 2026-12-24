@@ -78,6 +78,29 @@ export function sourceOf(props: unknown, path: DataPath): ValueSource | undefine
   return memberAt(props, path) === undefined ? undefined : { kind: 'fixture', path }
 }
 
+/** A change of one item of a list. */
+export type ListChange =
+  | { readonly kind: 'duplicate' | 'remove'; readonly index: number }
+  | { readonly kind: 'move'; readonly index: number; readonly to: number }
+
+/** A copy of a list with a change. The copy of an item with an `id` gets another one. */
+export function changedList(list: readonly unknown[], change: ListChange): unknown[] {
+  const result = [...list]
+  const [item] = result.splice(change.index, 1)
+  if (change.kind === 'move') result.splice(change.to, 0, item)
+  else if (change.kind === 'duplicate') result.splice(change.index, 0, item, withOwnId(item, list))
+  return result
+}
+
+function withOwnId(item: unknown, list: readonly unknown[]): unknown {
+  if (!isRecord(item) || typeof item['id'] !== 'string') return item
+  const taken = new Set(list.map((other) => (isRecord(other) ? other['id'] : undefined)))
+  const base = item['id'].replace(/-\d+$/, '')
+  let count = 2
+  while (taken.has(`${base}-${count}`)) count++
+  return { ...item, id: `${base}-${count}` }
+}
+
 export interface Fixture {
   readonly props: Readonly<Record<string, unknown>>
   readonly slots?: Readonly<Record<string, string>>

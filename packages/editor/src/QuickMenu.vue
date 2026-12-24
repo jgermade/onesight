@@ -107,6 +107,8 @@ const effects = computed<Item>(() => {
   }
 })
 const items = computed(() => {
+  // Another component sets its own styles.
+  if (props.node.name.includes('-')) return []
   const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
   return [BACKGROUND, ...hasText ? [TEXT] : [], BORDER, effects.value]
 })
@@ -282,6 +284,8 @@ function close(): void {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  // Those tools are for the selected element, and so are the keys.
+  if ((event.target as Element).closest('.node-tools')) return
   // Its keys are not for the selected element: Delete, or Alt and an arrow.
   if (event.ctrlKey || event.metaKey) return
   if (event.key === 'Escape') {
@@ -299,7 +303,7 @@ function onShortcut(event: KeyboardEvent): void {
   if (isTyping || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== 'w') return
   event.preventDefault()
   if (open.value) close()
-  else void toggle(items.value[0]!.name)
+  else if (items.value[0]) void toggle(items.value[0].name)
 }
 
 let canvas: Element | null = null
@@ -332,6 +336,7 @@ onUnmounted(() => {
         <span v-else-if="item.name === 'Border'" class="tool line" :style="{ border: shown.border }"></span>
         <span v-else class="tool card"><i :style="{ boxShadow: shown.shadow, opacity: shown.opacity }"></i></span>
       </button>
+      <slot></slot>
     </div>
     <div v-if="open" ref="panel" :key="open.name" class="quick-panel" role="group" :aria-label="open.name" :style="at(place)">
       <fieldset v-for="field in open.fields" :key="field.name">

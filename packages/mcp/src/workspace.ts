@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { isAbsolute, relative } from 'node:path'
-import type { ComponentSource, DataPath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
-import { ContentError, OperationError, applyOperations, introducedProblems, projectFiles, readContent } from '@onesight/core'
+import type { ComponentSource, DataPath, ListChange, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
+import { ContentError, OperationError, applyOperations, changedList, introducedProblems, projectFiles, readContent } from '@onesight/core'
 import type { Scalar } from './content.js'
-import { TextError, loadContent, replaceValue, withValue } from './content.js'
+import { TextError, loadContent, replaceItem, replaceValue, withValue } from './content.js'
 import { loadProject, writeFiles } from './files.js'
 
 type Queue = <T>(task: () => Promise<T>) => Promise<T>
@@ -148,6 +148,52 @@ export async function applyText(directory: string, component: string, { language
   await writeFiles(directory, new Map([[source.path, text]]))
   remember(directory, { component, files: new Map([[source.path, { before: source.text, after: text }]]) })
   return { ok: true, project: changed, files: [`${language}/${file}`] }
+}
+
+export interface ItemChange {
+  readonly file: string
+  /** The list. */
+  readonly key: DataPath
+  /** How many items it had for who changes it. */
+  readonly count: number
+  readonly change: ListChange
+}
+
+/** Changes one item of a list of the texts, in every language. Call it inside the queue of the directory. */
+export async function applyItem(directory: string, component: string, { file, key, count, change }: ItemChange): Promise<Change> {
+  const project = await loadProject(directory)
+  const refuse = (reason: 'conflict' | 'missing' | 'invalid', message: string): Change => ({ ok: false, reason, project, message })
+  const { data: content, files } = await loadContent(directory)
+  if (!content) return refuse('missing', `There is no content file "${file}".`)
+  if ([change.index, change.kind === 'move' ? change.to : 0].some((index) => index < 0 || index >= count)) return refuse('invalid', 'There is no such item.')
+  const values: Record<string, Record<string, unknown>> = {}
+  const written = new Map<string, { before: string; after: string }>()
+  for (const language of content.languages) {
+    const source = files[language]?.get(file)
+    let list: unknown
+    try {
+      list = readContent({ file, key }, content, language)
+    } catch (error) {
+      if (error instanceof ContentError) return refuse('missing', `${language}: ${error.message}`)
+      throw error
+    }
+    if (!source || !Array.isArray(list)) return refuse('missing', `${language}: "${key.join('.')}" is not a list.`)
+    if (list.length !== count) return refuse('conflict', `The list has ${list.length} items in "${language}" and not ${count}, so nothing was changed.`)
+    const data = content.files[language]!
+    values[language] = { ...data, [file]: withValue(data[file], key, changedList(list, change)) }
+    try {
+      written.set(source.path, { before: source.text, after: replaceItem(source.text, key, change) })
+    } catch (error) {
+      if (error instanceof TextError) return refuse('invalid', `${language}: ${error.message}`)
+      throw error
+    }
+  }
+  const changed: ProjectSource = { ...project, content: { ...content, files: { ...content.files, ...values } } }
+  const introduced = introducedProblems(project, changed)
+  if (introduced.length > 0) return { ok: false, reason: 'invalid', project: changed, message: 'The list leaves errors.', introduced }
+  await writeFiles(directory, new Map([...written].map(([path, { after }]) => [path, after])))
+  remember(directory, { component, files: written })
+  return { ok: true, project: changed, files: content.languages.map((language) => `${language}/${file}`) }
 }
 
 export type StepResult = { readonly ok: true; readonly component: string } | { readonly ok: false; readonly message: string }

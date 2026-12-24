@@ -1,8 +1,9 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { extname, join, relative, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import type { DataPath, ProjectContent } from '@onesight/core'
-import { isScalar, parse, parseDocument } from 'yaml'
+import type { DataPath, ListChange, ProjectContent } from '@onesight/core'
+import { changedList } from '@onesight/core'
+import { isNode, isScalar, isSeq, parse, parseDocument } from 'yaml'
 import { loadSettings, within } from './settings.js'
 
 export type Scalar = string | number | boolean
@@ -83,6 +84,41 @@ export function replaceValue(source: string, key: DataPath, value: Scalar): stri
     }
   }
   throw new TextError(`"${key.join('.')}" cannot be changed without changing something else in this file.`)
+}
+
+/** Changes one item of a list of a YAML file, with its lines as they are written. */
+export function replaceItem(source: string, key: DataPath, change: ListChange): string {
+  const name = key.join('.')
+  const node = parseDocument(source, { merge: true, logLevel: 'error' }).getIn(key, true)
+  if (!isSeq(node) || node.flow) throw new TextError(`"${name}" is not a list with one item per line in this file.`)
+  if (change.kind === 'remove' && node.items.length === 1) throw new TextError(`"${name}" cannot be left without items.`)
+  const data = read(source)
+  const list = key.reduce<unknown>((value, step) => (value as Record<string, unknown>)[step], data) as unknown[]
+  const changed = changedList(list, change)
+  const isWritten = (item: unknown): boolean => isNode(item) && item.range != null
+  if (!node.items.every(isWritten)) throw new TextError(`"${name}" cannot be changed here.`)
+  const ranges = node.items.map((item) => (isNode(item) ? item.range! : [0, 0]))
+  const starts = ranges.map(([start]) => source.lastIndexOf('\n', source.lastIndexOf('-', start! - 1)) + 1)
+  const last = ranges.at(-1)![1]!
+  // The range of a block of text includes the end of its last line.
+  const lineEnd = source[last - 1] === '\n' ? last : source.indexOf('\n', last) + 1 || source.length
+  const isOpen = source[lineEnd - 1] !== '\n'
+  const items = starts.map((start, index) => source.slice(start, starts[index + 1] ?? lineEnd) + (isOpen && index === starts.length - 1 ? '\n' : ''))
+  const [item] = items.splice(change.index, 1)
+  if (change.kind === 'move') items.splice(change.to, 0, item!)
+  else if (change.kind === 'duplicate') items.splice(change.index, 0, item!, item!)
+  let result = source.slice(0, starts[0]) + (isOpen ? items.join('').slice(0, -1) : items.join('')) + source.slice(lineEnd)
+  const expected = withValue(data, key, changed)
+  try {
+    if (change.kind === 'duplicate') {
+      const [before, copy] = [list[change.index], changed[change.index + 1]] as Record<string, Scalar>[]
+      if (before !== copy) result = replaceValue(result, [...key, String(change.index + 1), 'id'], copy!['id']!)
+    }
+    if (isDeepStrictEqual(read(result), expected)) return result
+  } catch {
+    // It is written in a way that is not known here.
+  }
+  throw new TextError(`"${name}" cannot be changed without changing something else in this file.`)
 }
 
 /** Ways to write a value, starting with the one that it had. */

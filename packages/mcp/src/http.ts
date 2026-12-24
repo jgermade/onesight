@@ -7,15 +7,16 @@ import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { z } from 'zod'
+import { exportToSite } from './exports.js'
 import { operationSchema } from './schema.js'
 import { Selections, selectionSchema } from './selection.js'
 import type { ServerOptions } from './server.js'
 import { createServer } from './server.js'
-import type { Site } from './site.js'
+import type { Site, SiteView } from './site.js'
 import { loadSite, readSiteFile, viewOf } from './site.js'
 import { watchComponents } from './watch.js'
 import type { Change } from './workspace.js'
-import { applyChange, applyText, queueOf, readState, takeStep } from './workspace.js'
+import { applyChange, applyItem, applyText, queueOf, readState, takeStep } from './workspace.js'
 
 export interface HttpOptions extends ServerOptions {
   /** 0 takes any free port. */
@@ -50,6 +51,14 @@ const textSchema = z.object({
   component: z.string(), language: z.string(), file: z.string(), key: z.array(z.string()), before: scalarSchema, value: scalarSchema,
 })
 
+const index = z.number().int().min(0)
+const itemSchema = z.object({
+  component: z.string(), file: z.string(), key: z.array(z.string()), count: index,
+  change: z.discriminatedUnion('kind', [
+    z.object({ kind: z.enum(['duplicate', 'remove']), index }), z.object({ kind: z.literal('move'), index, to: index }),
+  ]),
+})
+
 /** Serves the editor, the project and the MCP server to this machine only. */
 export async function startHttp(directory: string, options: HttpOptions): Promise<RunningServer> {
   const assets = await loadAssets(options.editorDirectory ?? fileURLToPath(new URL('.', import.meta.resolve('@onesight/editor'))))
@@ -57,8 +66,14 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   const selections = new Selections()
   /** Read once per change: it can have many files. */
   let site: Promise<Site> | undefined
+  /** Why the last export was not complete. The errors of the project are already in the editor. */
+  let exportProblems: readonly string[] = []
+  const exportNow = (): Promise<void> => queueOf(directory)(async () => {
+    exportProblems = await exportToSite(directory).then(({ problems }) => problems, (error: Error) => [`The code was not exported: ${error.message}`])
+  })
   const watching = watchComponents(directory, () => {
     site = undefined
+    void exportNow()
     listeners.forEach((listener) => listener.write('event: change\ndata:\n\n'))
   })
   let stopped = false
@@ -71,7 +86,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     watching.stop()
   }
   /** What the editor needs, with the files and the site as they are now. */
-  const readAll = async () => ({ ...(await readState(directory)), site: viewOf(await readSite()) })
+  const readAll = async () => ({ ...(await readState(directory)), site: withProblems(viewOf(await readSite()), exportProblems) })
 
   const server = createHttpServer((request, response) => {
     handle(request, response).catch((error: unknown) => {
@@ -86,6 +101,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     stopWatching()
     throw error
   }
+  await exportNow()
   const { port } = server.address() as AddressInfo
   const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`])
 
@@ -132,7 +148,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   /** Answers with the new state, or with `{ error }` when nothing was saved. */
   async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
-    if (!direction && !['/api/ops', '/api/text', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
+    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
     if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
     const body = await readBody(request)
     if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
@@ -163,6 +179,12 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       const { component, ...change } = text.data
       return answer(component, () => applyText(directory, component, change))
     }
+    if (pathname === '/api/item') {
+      const item = itemSchema.safeParse(parseJson(body))
+      if (!item.success) return sendJson(response, 400, { error: z.prettifyError(item.error) })
+      const { component, ...change } = item.data
+      return answer(component, () => applyItem(directory, component, change))
+    }
     const parsed = changeSchema.safeParse(parseJson(body))
     if (!parsed.success) return sendJson(response, 400, { error: z.prettifyError(parsed.error) })
     const { component, revision, ops } = parsed.data
@@ -179,6 +201,8 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     await transport.handleRequest(request, response)
   }
 }
+
+const withProblems = (view: SiteView, problems: readonly string[]): SiteView => ({ ...view, problems: [...view.problems, ...problems] })
 
 function send(response: ServerResponse, status: number, content: string | Buffer, type = 'text/plain; charset=utf-8'): void {
   response.writeHead(status, {

@@ -171,6 +171,69 @@ describe('the texts of the site', () => {
     expect(await preview('h2 [contenteditable]').count()).toBe(0)
   })
 
+  const PAGE = '<template component="crew-page" props="title: string; users: User[]"><div class="page"><p>Static</p><user-list title="{title}" users="{users}"></user-list></div></template>'
+  const openPage = async (): Promise<void> => {
+    await mkdir(join(directory, 'crew-page'))
+    await writeFile(join(directory, 'crew-page/crew-page.html'), PAGE)
+    await writeFile(join(directory, 'crew-page/crew-page.fixtures.json'), await file('user-list/user-list.fixtures.json'))
+    await open('crew-page')
+  }
+  const names = (): Promise<string[]> => preview('li button').allTextContents()
+  const written = async (language: string): Promise<string[]> =>
+    [...(await file(`texts/${language}/team.yml`)).matchAll(/name: '?([\w ]+)/g)].map(([, name]) => name!)
+
+  it('are changed in a page, also inside its sections', async () => {
+    await openPage()
+    const box = (await preview('li button').nth(1).boundingBox())!
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
+    await preview('li [contenteditable]').waitFor()
+    await page.keyboard.type('Eva')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => file('texts/es/team.yml')).toBe(ES.replace('Blas', 'Eva'))
+    await expect.poll(names).toEqual(['Ana', 'Eva'])
+  })
+
+  it('lets the user go into a section and back', async () => {
+    await openPage()
+    await pick('.list ul')
+    await page.getByRole('button', { name: 'user-list ›' }).waitFor()
+    const list = (await preview('.list').boundingBox())!
+    await page.mouse.dblclick(list.x + 400, list.y + list.height - 5)
+    await page.getByRole('heading', { name: 'user-list', level: 1 }).waitFor()
+    await page.getByRole('navigation', { name: 'Trail' }).getByRole('button', { name: 'crew-page' }).click()
+    await page.getByRole('heading', { name: 'crew-page', level: 1 }).waitFor()
+    await expect.poll(() => selectedNode().textContent()).toContain('user-list')
+    // With nothing selected, Escape goes back too.
+    await page.getByRole('button', { name: 'user-list ›' }).click()
+    await page.getByRole('heading', { name: 'user-list', level: 1 }).waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByRole('heading', { name: 'crew-page', level: 1 }).waitFor()
+  })
+
+  it('get, move and lose items in every language', async () => {
+    await open('user-list')
+    await pick('li:nth-child(2)')
+    await page.locator('.crumbs').getByRole('button', { name: 'li' }).click()
+    await page.getByRole('button', { name: 'Move item back' }).click()
+    await expect.poll(names).toEqual(['Blas', 'Ana'])
+    expect([await written('es'), await written('en')]).toEqual([['Blas', 'Ana'], ['Blas', 'Ana']])
+    await page.getByRole('button', { name: 'Duplicate item' }).click()
+    await expect.poll(names).toEqual(['Blas', 'Blas', 'Ana'])
+    expect(await file('texts/en/team.yml')).toContain('- id: b\n  name: Blas\n  email: b@example.com\n- id: b-2\n  name: Blas\n')
+    // The copy is selected.
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect.poll(names).toEqual(['Blas', 'Ana', 'Blas'])
+    await page.keyboard.press('Delete')
+    await expect.poll(names).toEqual(['Blas', 'Ana'])
+    expect(await file('user-list/user-list.html')).toContain('each="user of users"')
+    for (const _ of [1, 2, 3, 4]) {
+      await page.getByRole('button', { name: 'Undo' }).click()
+      await page.waitForTimeout(100)
+    }
+    await expect.poll(() => file('texts/es/team.yml')).toBe(ES)
+    expect(await file('texts/en/team.yml')).toBe(ES.replace('title: Equipo', 'title: Crew'))
+  })
+
   it('are changed in the item of the list that was picked', async () => {
     await open('user-list')
     const second = preview('li').nth(1).locator('button')
@@ -593,6 +656,15 @@ describe('structure', () => {
     expect(await preview('.list').count()).toBe(1)
   })
 
+  it('duplicates a node next to it', async () => {
+    await open('user-list')
+    await pick('h2')
+    await page.keyboard.press('Control+d')
+    await expect.poll(() => preview('h2').count()).toBe(2)
+    await page.getByRole('button', { name: 'Delete element' }).click()
+    await expect.poll(() => preview('h2').count()).toBe(1)
+  })
+
   it('does not remove a node while someone deletes text', async () => {
     await open('user-list')
     await row('0.0.0').click()
@@ -760,6 +832,8 @@ describe('handles', () => {
 
     await writeFile(join(directory, 'user-list/user-list.css'), `${await css('user-list')}\n.list :is(h2, small) { padding: 4px }\n`)
     await expect.poll(() => style('h2', 'padding-top')).toBe('4px')
+    // The menu of the list is over the title.
+    await page.keyboard.press('Escape')
     await pick('h2')
     await handle('Padding top').hover()
     await expect.poll(() => page.locator('.amount').textContent()).toContain('changes 2 nodes')

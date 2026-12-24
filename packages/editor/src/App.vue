@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { NodePath, Operation } from '@onesight/core'
-import { readFixtures, resolveFixture } from '@onesight/core'
+import type { DataPath, ListChange, NodePath, Operation } from '@onesight/core'
+import { readFixtures, resolveFixture, serialize } from '@onesight/core'
 import type { Items } from '@onesight/render'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import CanvasView from './CanvasView.vue'
@@ -8,6 +8,7 @@ import ContentPanel from './ContentPanel.vue'
 import HandlesLayer from './HandlesLayer.vue'
 import InsertPanel from './InsertPanel.vue'
 import NameForm from './NameForm.vue'
+import NodeTools from './NodeTools.vue'
 import NodeTree from './NodeTree.vue'
 import QuickMenu from './QuickMenu.vue'
 import StylePanel from './StylePanel.vue'
@@ -23,9 +24,9 @@ import type { Row } from './tree'
 import { freeClass } from './rules'
 import { classesOf, contains, follow, idOf, nodeOf, rowsOf } from './tree'
 import type { ShownValue } from './values'
-import { valuesOf, withFixtureValue } from './values'
+import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
 
-const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setItem, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', value: 375 },
@@ -46,6 +47,18 @@ const rendered = shallowRef<Rendered>()
 const inspector = ref<HTMLElement>()
 
 const names = computed(() => Object.keys(source.value?.components ?? {}).sort())
+const search = ref('')
+/** The components that no other uses are where one starts: pages. */
+const groups = computed(() => {
+  const isUsed = (name: string): boolean => Object.values(source.value!.components).some(({ html }) => new RegExp(`<${name}[\\s/>]`).test(html))
+  const found = names.value.filter((name) => name.includes(search.value.trim().toLowerCase()))
+  const tops = found.filter((name) => !isUsed(name))
+  const parts = found.filter((name) => !tops.includes(name))
+  return [{ title: 'Components', names: tops }, { title: 'Used in others', names: parts }].filter((group) => group.names.length > 0)
+})
+function setSearch(event: Event): void {
+  search.value = (event.currentTarget as HTMLInputElement).value
+}
 const component = computed(() => (names.value.includes(wanted.value) ? wanted.value : names.value[0]))
 const files = computed(() => (component.value ? source.value!.components[component.value] : undefined))
 const html = computed(() => files.value?.html ?? '')
@@ -74,7 +87,37 @@ const view = computed(() => {
 })
 const failing = computed(() => new Set(diagnostics.value.map(({ file }) => file.split('/')[0])))
 
+/** The components that the user went through to reach this one, and what was selected there. */
+const trail = ref<{ component: string; selected: string | undefined; top: number }[]>([])
+const canvasElement = (): Element | null => document.querySelector('.canvas')
+
 function open(name: string): void {
+  trail.value = []
+  show(name)
+}
+/** Goes into a component from another one that uses it. */
+function enter(name: string): void {
+  if (!component.value || !names.value.includes(name)) return
+  trail.value = [...trail.value, { component: component.value, selected: selected.value, top: canvasElement()?.scrollTop ?? 0 }]
+  show(name)
+  canvasElement()?.scrollTo({ top: 0 })
+}
+/** Back to one of the components of the trail, as it was. */
+async function leaveTo(index: number): Promise<void> {
+  const step = trail.value[index]
+  if (!step) return
+  trail.value = trail.value.slice(0, index)
+  show(step.component)
+  selected.value = step.selected
+  await nextTick()
+  canvasElement()?.scrollTo({ top: step.top })
+}
+function onEscape(): void {
+  if (selected.value) select(undefined)
+  else void leaveTo(trail.value.length - 1)
+}
+
+function show(name: string): void {
   wanted.value = name
   fixtureName.value = 'default'
   selected.value = undefined
@@ -93,7 +136,7 @@ const rootNode = computed(() => {
 /** The selected element in the canvas, if the example shows it. */
 const selectedElement = computed(() => {
   const row = selectedRow.value
-  return row?.kind === 'element' ? rendered.value?.element(row.path, selectedItems.value) : undefined
+  return row?.kind === 'element' || row?.kind === 'instance' ? rendered.value?.element(row.path, selectedItems.value) : undefined
 })
 /** The rule that the user chose for the selected element. */
 const chosenRule = ref<string>()
@@ -161,11 +204,15 @@ async function setValue({ label, value: before, source: place }: ShownValue, typ
   }
 }
 
-const siteTextAt = (path: NodePath, items: Items): ShownValue | undefined =>
-  valuesAt(path, items).find(({ source: { kind }, value }) => kind === 'content' && typeof value === 'string')
-const textAt = (path: NodePath, items: Items): string | undefined => siteTextAt(path, items)?.value as string | undefined
-async function saveText(path: NodePath, items: Items, text: string): Promise<void> {
-  const shown = siteTextAt(path, items)
+function siteTextAt(place: DataPath): ShownValue | undefined {
+  if (!view.value) return undefined
+  const { fixtures, current, source: { content } } = view.value
+  const shown = valueAt(place, fixtures[current]!, content, language.value)
+  return shown?.source.kind === 'content' && typeof shown.value === 'string' ? shown : undefined
+}
+const textAt = (place: DataPath): string | undefined => siteTextAt(place)?.value as string | undefined
+async function saveText(place: DataPath, text: string): Promise<void> {
+  const shown = siteTextAt(place)
   if (shown) await setValue(shown, text)
 }
 function hover(id: string | undefined): void {
@@ -262,6 +309,64 @@ async function remove(): Promise<void> {
   if (done && component.value === name) select(idOf(row.path.slice(0, -1)))
 }
 
+const isTemplate = (path: NodePath): boolean => {
+  const node = nodeOf(html.value, path)
+  return node?.type === 'element' && node.name === 'template'
+}
+/** The item of the data that the selected node draws, if it was picked in the canvas. */
+const selectedItem = computed(() => {
+  const [row, items] = [selectedRow.value, selectedItems.value]
+  // The link that fills a card is the card.
+  let depth = row ? row.path.length - 1 : 0
+  while (depth > 1 && nodeOf(html.value, row!.path.slice(0, depth))?.type === 'element' && count(row!.path.slice(0, depth)) === 1 && !isTemplate(row!.path.slice(0, depth))) depth--
+  const parent = depth > 0 ? nodeOf(html.value, row!.path.slice(0, depth)) : undefined
+  if (!view.value || !items || parent?.type !== 'element' || parent.name !== 'template') return undefined
+  const loop = parent.attributes.find(({ name }) => name === 'each')?.value
+  const variable = loop?.kind === 'static' ? /^\s*([\w$]+)\s/.exec(loop.value)?.[1] : undefined
+  const place = variable === undefined ? undefined : items.get(variable)
+  if (variable === undefined || !place) return undefined
+  const { fixtures, current, source: { content } } = view.value
+  const list = listAt(place.slice(0, -1), fixtures[current]!, content, language.value)
+  return list && { ...list, variable, index: Number(place.at(-1)), place: place.slice(0, -1) }
+})
+async function changeItem(kind: ListChange['kind'], direction = 0): Promise<void> {
+  const [name, item, row, items] = [component.value, selectedItem.value, selectedRow.value, selectedItems.value]
+  if (!name || !item || !row || !items || !view.value) return
+  const { index, count, source: at, variable, place: list } = item
+  const to = index + direction
+  if (kind === 'move' && (to < 0 || to >= count)) return
+  const change: ListChange = kind === 'move' ? { kind, index, to } : { kind, index }
+  const { current } = view.value
+  const done = await (at.kind === 'content'
+    ? setItem(name, { file: at.file, key: at.key, count, change })
+    : apply(name, (project) =>
+      [{ op: 'setFixture', name: current, fixture: withFixtureList(readFixtures(project, name)[current]!, at.path, change) }]))
+  if (!done || component.value !== name) return
+  // The selection goes with the item, or to its copy.
+  const next = kind === 'move' ? to : kind === 'duplicate' ? index + 1 : Math.min(index, count - 2)
+  if (next < 0) select(undefined)
+  else select(row.id, new Map(items).set(variable, [...list, String(next)]))
+}
+async function duplicate(): Promise<void> {
+  if (selectedItem.value) return changeItem('duplicate')
+  const [name, row, node] = [component.value, selectedRow.value, selectedNode.value]
+  if (!name || !row || !node || row.path.length < 2) return
+  const target = { parent: row.path.slice(0, -1), index: row.path.at(-1)! + 1 }
+  if ((await apply(name, [{ op: 'insert', ...target, html: serialize([node]) }])) && component.value === name) select(idOf([...target.parent, target.index]))
+}
+function moveSelected(direction: -1 | 1): void {
+  if (selectedItem.value) void changeItem('move', direction)
+  else moveBy(direction)
+}
+function removeSelected(): void {
+  if (selectedItem.value) void changeItem('remove')
+  else void remove()
+}
+const canMove = (direction: -1 | 1): boolean => {
+  const item = selectedItem.value
+  return item ? item.index + direction >= 0 && item.index + direction < item.count : neighbor(direction) !== undefined
+}
+
 async function addVariant(ops: Operation[], fixture: string | undefined): Promise<void> {
   if (component.value && (await apply(component.value, ops)) && fixture) fixtureName.value = fixture
 }
@@ -272,7 +377,9 @@ async function step(direction: 'undo' | 'redo'): Promise<void> {
   if (changed && changed !== component.value && names.value.includes(changed)) open(changed)
 }
 
+/** A double click where there is no text to change in place. */
 async function editText(): Promise<void> {
+  if (selectedRow.value?.kind === 'instance') return enter(selectedRow.value.name)
   await nextTick()
   const field = inspector.value?.querySelector<HTMLTextAreaElement>('.content textarea')
   field?.focus()
@@ -285,15 +392,22 @@ function onShortcut(event: KeyboardEvent): void {
     const direction = event.altKey && event.key === 'ArrowUp' ? -1 : event.altKey && event.key === 'ArrowDown' ? 1 : undefined
     if (direction) {
       event.preventDefault()
-      moveBy(direction)
+      moveSelected(direction)
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       event.preventDefault()
-      void remove()
+      removeSelected()
+    } else if (event.key === 'Escape' && !(event.target as Element).closest?.('.app')) {
+      onEscape()
     }
     return
   }
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
   const key = event.key.toLowerCase()
+  if (key === 'd' && !isTyping && canRemove.value) {
+    event.preventDefault()
+    void duplicate()
+    return
+  }
   const direction = key === 'y' || (key === 'z' && event.shiftKey) ? 'redo' : key === 'z' ? 'undo' : undefined
   if (!direction) return
   event.preventDefault()
@@ -333,7 +447,7 @@ watch([component, html], ([name, after], [previous, before]) => {
 </script>
 
 <template>
-  <div class="app" @keydown.esc="select(undefined)">
+  <div class="app" @keydown.esc="onEscape">
     <aside class="side">
       <section class="components">
         <div class="heading">
@@ -341,13 +455,17 @@ watch([component, html], ([name, after], [previous, before]) => {
           <button type="button" :aria-expanded="isNaming" @click="toggleNaming">New</button>
         </div>
         <NameForm v-if="isNaming" @create="create" />
-        <ul aria-labelledby="components">
-          <li v-for="name in names" :key="name">
-            <button type="button" class="component" :aria-current="name === component" @click="open(name)">
-              {{ name }}<span v-if="failing.has(name)" class="failing">has errors</span>
-            </button>
-          </li>
-        </ul>
+        <input v-if="names.length > 12" type="search" class="search" aria-label="Find a component" placeholder="Find" :value="search" @input="setSearch">
+        <template v-for="group in groups" :key="group.title">
+          <h3 v-if="group.title !== 'Components'" class="subheading">{{ group.title }}</h3>
+          <ul :aria-label="group.title">
+            <li v-for="name in group.names" :key="name">
+              <button type="button" class="component" :aria-current="name === component" @click="open(name)">
+                {{ name }}<span v-if="failing.has(name)" class="failing">has errors</span>
+              </button>
+            </li>
+          </ul>
+        </template>
         <p v-if="source && names.length === 0" class="note">This directory has no components yet.</p>
       </section>
       <section v-if="view" class="insert">
@@ -366,7 +484,12 @@ watch([component, html], ([name, after], [previous, before]) => {
 
     <main class="main">
       <header class="bar">
-        <h1>{{ component ?? 'onesight' }}</h1>
+        <nav class="trail" aria-label="Trail">
+          <template v-for="(step, index) in trail" :key="index">
+            <button type="button" @click="leaveTo(index)">{{ step.component }}</button><span aria-hidden="true">›</span>
+          </template>
+          <h1>{{ component ?? 'onesight' }}</h1>
+        </nav>
         <div class="joined" role="group" aria-label="History">
           <button type="button" :disabled="!undoable" :title="undoable && `Undo the last change, in ${undoable}`" @click="step('undo')">Undo</button>
           <button type="button" :disabled="!redoable" :title="redoable && `Redo the next change, in ${redoable}`" @click="step('redo')">Redo</button>
@@ -435,7 +558,7 @@ watch([component, html], ([name, after], [previous, before]) => {
       >
         <template #default="{ layout }">
           <HandlesLayer
-            v-if="selectedElement && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected}`"
+            v-if="selectedElement && !isInstance && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected}`"
             :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
             :rendered="rendered" :rule="chosenRule" :layout="layout" @preview="setPreview" @save="saveStyle" @hint="setHint"
           />
@@ -443,7 +566,12 @@ watch([component, html], ([name, after], [previous, before]) => {
             v-if="selectedElement && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected} menu`" @alone="styleAlone"
             :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
             :rendered="rendered" :rule="chosenRule" :layout="layout" @preview="setPreview" @save="saveStyle"
-          />
+          >
+            <NodeTools
+              v-if="canRemove" :what="selectedItem ? 'item' : 'element'" :can-move-back="canMove(-1)" :can-move-forward="canMove(1)"
+              :component="isInstance ? selectedNode.name : undefined" @enter="enter(selectedNode.name)" @duplicate="duplicate" @move="moveSelected" @remove="removeSelected"
+            />
+          </QuickMenu>
         </template>
       </CanvasView>
       <div v-else class="canvas"></div>
@@ -480,14 +608,14 @@ watch([component, html], ([name, after], [previous, before]) => {
           :project="view.project" :component="view.component" :fixtures="view.fixtures" @add="addVariant"
         />
         <StylePanel
-          v-if="selectedNode.type === 'element' && selectedElement && rendered"
+          v-if="selectedNode.type === 'element' && selectedElement && !isInstance && rendered"
           :key="`${component} ${selectedRow.id} styles`" :node="selectedNode" :element="selectedElement" :root="rootNode"
           :path="selectedRow.path" :html="html" :css="files.css" :tokens="`${source!.tokens}\n${siteStyles}`" :rendered="rendered" :rule="chosenRule" @change="change" @rule="setRule" @alone="styleAlone"
         />
         <section v-else-if="isInstance" class="group">
           <h3>Styles</h3>
           <p class="hint">Its own component sets its styles.</p>
-          <button type="button" class="action" @click="open(selectedRow.name)">Open {{ selectedRow.name }}</button>
+          <button type="button" class="action" @click="enter(selectedRow.name)">Open {{ selectedRow.name }}</button>
         </section>
         <p v-else-if="selectedRow.kind === 'element'" class="note">This example does not show it. Choose another one to edit its styles.</p>
       </template>

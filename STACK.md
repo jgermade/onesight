@@ -77,6 +77,16 @@ directory. All of it is optional, and nothing in it is exported:
   `{ "path": "../src/messages/{language}", "languages": ["es", "en"] }`. The first language
   is the default. Fixtures take texts from there: see `docs/format.md`. A double click on
   one in the canvas changes it in its file.
+- `export`: where to write the code for the site, as in `{ "astro": "../src/design" }`. It is
+  written when the editor starts and after every change, so the site reloads with its own
+  dev server. While the project has errors, the last code stays. The code of a deleted
+  component is deleted too, and other files there are left alone.
+
+To write that code once, for example before the build of the site in CI:
+
+```sh
+node packages/mcp/dist/cli.js examples --export
+```
 
 Paths are relative to that directory and cannot leave the repository.
 
@@ -90,13 +100,21 @@ between its children. Pull one, or click it (or focus it and type) to write any 
 | Ctrl or Cmd | with Shift, also the opposite corner | also the opposite side | |
 | Alt | any size, without snapping to the custom properties | same | same |
 
-Double click a text of the site to change it in place. In a `RichText`, Ctrl+B, Ctrl+I and
+Double click a text of the site to change it in place, also when it is inside the sections of
+a page. In a `RichText`, Ctrl+B, Ctrl+I and
 Ctrl+K (or the tools above it) set strong, emphasis and link, and Shift+Enter breaks the line.
 
 A quick menu next to the element (`W` opens it) has its background, text, border and effects.
 Each icon shows what the element has now. Pointing at an option previews it and a click saves
 it; the colors and shadows offered are the custom properties of the project and the site.
 "Only this one" gives the element a class of its own when its rule is shared.
+
+The same bar duplicates (Ctrl+D), moves (Alt and an arrow) and deletes (Delete) the element.
+If it was picked in the canvas and is an item of a list, they change the list: in its YAML
+file in every language, or in the fixture. The copy gets an `id` of its own.
+
+A double click on a section, away from its texts, goes into its component. Escape, or the
+names at the top, go back to where the user was.
 
 With the focus on a handle, the arrows change it by 1 and Page Up and Page Down by 10.
 
