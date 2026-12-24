@@ -73,6 +73,99 @@ async function fill(label: string, value: string): Promise<void> {
   await field(label).press('Enter')
 }
 
+describe('the texts of the site', () => {
+  const ES = "# Equipo\ntitle: Equipo   # en la cabecera\npeople:\n- id: a\n  name: 'Ana'\n  email: a@example.com\n- id: b\n  name: Blas\n  email: b@example.com\n"
+
+  beforeEach(async () => {
+    await writeFile(join(directory, 'onesight.json'), JSON.stringify({ content: { path: 'texts/{language}', languages: ['es', 'en'] } }))
+    for (const [language, text] of [['es', ES], ['en', ES.replace('title: Equipo', 'title: Crew')]] as const) {
+      await mkdir(join(directory, 'texts', language), { recursive: true })
+      await writeFile(join(directory, 'texts', language, 'team.yml'), text)
+    }
+    await writeFile(join(directory, 'user-list/user-list.fixtures.json'), JSON.stringify({
+      default: { props: { title: { $content: 'team.yml#title' }, users: { $content: 'team.yml#people' } } },
+    }))
+  })
+
+  it('are shown in the chosen language, and changed in place', async () => {
+    await open('user-list')
+    expect(await preview('h2').textContent()).toBe('Equipo')
+    await page.getByLabel('Language').selectOption('en')
+    await expect.poll(() => preview('h2').textContent()).toBe('Crew')
+    await page.getByLabel('Language').selectOption('es')
+    await expect.poll(() => preview('h2').textContent()).toBe('Equipo')
+
+    const edit = async (): Promise<void> => {
+      const box = (await preview('h2').boundingBox())!
+      await page.mouse.dblclick(box.x + 10, box.y + box.height / 2)
+      await preview('h2 [contenteditable]').waitFor()
+    }
+    const html = await file('user-list/user-list.html')
+    await edit()
+    await page.keyboard.type('Nadie')
+    await page.keyboard.press('Escape')
+    await expect.poll(() => preview('h2').innerHTML()).toBe('Equipo')
+    expect(await file('texts/es/team.yml')).toBe(ES)
+
+    await edit()
+    await page.keyboard.type('Gente: toda ')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => preview('h2').innerHTML()).toBe('Gente: toda ')
+    expect(await file('texts/es/team.yml')).toBe(ES.replace('title: Equipo ', "title: 'Gente: toda ' "))
+    expect(await file('texts/en/team.yml')).toContain('title: Crew')
+    expect(await file('user-list/user-list.html')).toBe(html)
+
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect.poll(() => preview('h2').textContent()).toBe('Equipo')
+    expect(await file('texts/es/team.yml')).toBe(ES)
+  })
+
+  it('are changed in the item of the list that was picked', async () => {
+    await open('user-list')
+    const second = preview('li').nth(1).locator('button')
+    const box = (await second.boundingBox())!
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
+    await preview('li [contenteditable]').waitFor()
+    // It is inside a button: spaces are text too.
+    await page.keyboard.type('Eva Luz')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => file('texts/es/team.yml')).toBe(ES.replace('Blas', 'Eva Luz'))
+    await field('users 2 name').waitFor()
+    await fill('users 2 name', 'Leo')
+    await expect.poll(() => file('texts/es/team.yml')).toBe(ES.replace('Blas', 'Leo'))
+  })
+
+  it('follow the file, and are not saved over another change', async () => {
+    allowed = /409/
+    await open('user-list')
+    await pick('h2')
+    await field('title').fill('Mío')
+    await writeFile(join(directory, 'texts/es/team.yml'), ES.replace('title: Equipo', 'title: Suyo'))
+    await expect.poll(() => preview('h2').textContent()).toBe('Suyo')
+    const answer = await page.evaluate(async () => (await fetch('/api/text', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ component: 'user-list', language: 'es', file: 'team.yml', key: ['title'], before: 'Equipo', value: 'x' }),
+    })).status)
+    expect(answer).toBe(409)
+    expect(await file('texts/es/team.yml')).toContain('title: Suyo')
+  })
+
+  it('do not include the values written in an example', async () => {
+    const path = 'user-list/user-list.fixtures.json'
+    const users = [{ id: 'a', name: 'Ana', email: 'a@example.com' }]
+    await writeFile(join(directory, path), JSON.stringify({ default: { props: { title: { $content: 'team.yml#title' }, users } } }))
+    await open('user-list')
+    await pick('li button')
+    await fill('users 1 name', 'Leo')
+    await expect.poll(() => preview('li button').textContent()).toBe('Leo')
+    // The reference stays a reference.
+    expect(JSON.parse(await file(path))).toEqual({
+      default: { props: { title: { $content: 'team.yml#title' }, users: [{ ...users[0], name: 'Leo' }] } },
+    })
+    expect(await file('texts/es/team.yml')).toBe(ES)
+  })
+})
+
 describe('the site of the components', () => {
   it('gives its styles to the canvas, and follows them', async () => {
     await mkdir(join(directory, 'styles'))

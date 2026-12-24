@@ -1,5 +1,5 @@
 import type {
-  CompiledProject, ComponentModel, ModelArgument, ModelElement, ModelHandler, ModelInstance, ModelNode,
+  CompiledProject, ComponentModel, DataPath, ModelArgument, ModelElement, ModelHandler, ModelInstance, ModelNode,
   NodePath, ResolvedCondition, ResolvedPath,
 } from '@onesight/core'
 import { compileStatic, scopeAttribute, scopeCss } from '@onesight/core'
@@ -12,9 +12,12 @@ export interface RenderOptions {
   /**
    * Called for every element and text that the component writes, with its place in the
    * document. Another component counts as one node: the root element of its instance.
+   * `items` has, for each variable of the lists around it, where its item is in the props.
    */
-  readonly onNode?: (node: Node, at: NodePath) => void
+  readonly onNode?: (node: Node, at: NodePath, items: Items) => void
 }
+
+export type Items = ReadonlyMap<string, DataPath>
 
 type Scope = ReadonlyMap<string, unknown>
 
@@ -23,6 +26,7 @@ interface Frame {
   /** `undefined` for slot content that belongs to no component. */
   readonly component: string | undefined
   readonly scope: Scope
+  readonly items: Items
   readonly slots: ReadonlyMap<string, (namespace: string) => Node[]>
   readonly emit: (event: string, argument: unknown) => void
   readonly onNode?: RenderOptions['onNode']
@@ -46,7 +50,7 @@ export function renderComponent(
   document: Document,
 ): Element {
   const model = componentOf(project, name)
-  const none = { component: undefined, scope: new Map(), slots: new Map(), emit: () => {} }
+  const none = { component: undefined, scope: new Map(), items: new Map(), slots: new Map(), emit: () => {} }
   const content = Object.entries(slots).map(([slot, html]) => {
     const nodes = compileStatic(html)
     return [slot, (namespace: string) => renderer.nodes(nodes, none, namespace)] as const
@@ -73,8 +77,8 @@ class Renderer {
     onNode?: RenderOptions['onNode'],
   ): Element {
     const scope = new Map(model.props.map((prop) => [prop.name, props[prop.name] ?? prop.default]))
-    const root = this.element(model.root, { component: model.name, scope, slots, emit, ...(onNode && { onNode }) }, namespace)
-    onNode?.(root, model.root.at)
+    const root = this.element(model.root, { component: model.name, scope, items: new Map(), slots, emit, ...(onNode && { onNode }) }, namespace)
+    onNode?.(root, model.root.at, new Map())
     return root
   }
 
@@ -84,7 +88,7 @@ class Renderer {
 
   private node(node: ModelNode, frame: Frame, namespace: string): Node[] {
     const track = <T extends Node>(created: T): T[] => {
-      if (node.at.length > 0) frame.onNode?.(created, node.at)
+      if (node.at.length > 0) frame.onNode?.(created, node.at, frame.items)
       return [created]
     }
     switch (node.kind) {
@@ -96,9 +100,11 @@ class Renderer {
         return test(node.condition, frame.scope) ? this.nodes(node.children, frame, namespace) : []
       case 'each': {
         const list = (read(node.list, frame.scope) ?? []) as readonly unknown[]
-        return list.flatMap((item) => {
+        const path = placeIn(node.list.path, frame.items)
+        return list.flatMap((item, index) => {
           const scope = new Map(frame.scope).set(node.variable, item)
-          return this.nodes(node.children, { ...frame, scope }, namespace)
+          const items = new Map(frame.items).set(node.variable, [...path, String(index)])
+          return this.nodes(node.children, { ...frame, scope, items }, namespace)
         })
       }
       case 'slot':
@@ -165,6 +171,11 @@ function setAttribute(element: Element, name: string, value: unknown, kind: 'sta
 function argumentOf(argument: ModelArgument | undefined, scope: Scope, current: (kind: 'value' | 'checked') => unknown): unknown {
   if (!argument) return undefined
   return argument.kind === 'path' ? read(argument.path, scope) : current(argument.kind)
+}
+
+/** Where the value of a path is in the props of the component. */
+export function placeIn([first, ...rest]: DataPath, items: Items): DataPath {
+  return [...(items.get(first!) ?? [first!]), ...rest]
 }
 
 function read({ path }: ResolvedPath, scope: Scope): unknown {

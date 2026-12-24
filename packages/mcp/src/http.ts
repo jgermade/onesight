@@ -14,7 +14,8 @@ import { createServer } from './server.js'
 import type { Site } from './site.js'
 import { loadSite, readSiteFile, viewOf } from './site.js'
 import { watchComponents } from './watch.js'
-import { applyChange, queueOf, readState, takeStep } from './workspace.js'
+import type { Change } from './workspace.js'
+import { applyChange, applyText, queueOf, readState, takeStep } from './workspace.js'
 
 export interface HttpOptions extends ServerOptions {
   /** 0 takes any free port. */
@@ -43,6 +44,11 @@ const CONTENT_SECURITY_POLICY = [
 const MAX_BODY = 1_000_000
 
 const changeSchema = z.object({ component: z.string(), revision: z.string().optional(), ops: z.array(operationSchema).min(1) })
+
+const scalarSchema = z.union([z.string(), z.number(), z.boolean()])
+const textSchema = z.object({
+  component: z.string(), language: z.string(), file: z.string(), key: z.array(z.string()), before: scalarSchema, value: scalarSchema,
+})
 
 /** Serves the editor, the project and the MCP server to this machine only. */
 export async function startHttp(directory: string, options: HttpOptions): Promise<RunningServer> {
@@ -126,7 +132,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   /** Answers with the new state, or with `{ error }` when nothing was saved. */
   async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
-    if (!direction && pathname !== '/api/ops' && pathname !== '/api/selection') return send(response, 404, 'Not found')
+    if (!direction && !['/api/ops', '/api/text', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
     if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
     const body = await readBody(request)
     if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
@@ -144,15 +150,23 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       selections.set(selection.data)
       return sendJson(response, 200, {})
     }
+    /** Saves a change and answers with how the project is now. */
+    const answer = (component: string, change: () => Promise<Change>): Promise<void> => queueOf(directory)(async () => {
+      const result = await change()
+      if (result.ok) return sendJson(response, 200, { ...(await readAll()), component })
+      const details = result.introduced?.map(({ message }) => message).join(' ')
+      sendJson(response, result.reason === 'conflict' ? 409 : 422, { error: details || result.message })
+    })
+    if (pathname === '/api/text') {
+      const text = textSchema.safeParse(parseJson(body))
+      if (!text.success) return sendJson(response, 400, { error: z.prettifyError(text.error) })
+      const { component, ...change } = text.data
+      return answer(component, () => applyText(directory, component, change))
+    }
     const parsed = changeSchema.safeParse(parseJson(body))
     if (!parsed.success) return sendJson(response, 400, { error: z.prettifyError(parsed.error) })
     const { component, revision, ops } = parsed.data
-    await queueOf(directory)(async () => {
-      const change = await applyChange(directory, component, revision, ops)
-      if (change.ok) return sendJson(response, 200, { ...(await readAll()), component })
-      const details = change.introduced?.map(({ message }) => message).join(' ')
-      sendJson(response, change.reason === 'conflict' ? 409 : 422, { error: details || change.message })
-    })
+    await answer(component, () => applyChange(directory, component, revision, ops))
   }
 
   async function handleMcp(request: IncomingMessage, response: ServerResponse): Promise<void> {

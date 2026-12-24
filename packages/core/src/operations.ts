@@ -100,10 +100,14 @@ export function applyOperations(project: ProjectSource, component: string, opera
       throw error
     }
   })
+  return { project: current, edits: diffProjects(project, current), introduced: introducedProblems(project, current) }
+}
+
+/** Problems of a project that another version of it did not have. */
+export function introducedProblems(before: ProjectSource, after: ProjectSource): ProjectDiagnostic[] {
   const identify = ({ file, code, message }: ProjectDiagnostic): string => `${file}\n${code}\n${message}`
-  const known = new Set(validateProject(project).diagnostics.map(identify))
-  const introduced = validateProject(current).diagnostics.filter((diagnostic) => !known.has(identify(diagnostic)))
-  return { project: current, edits: diffProjects(project, current), introduced }
+  const known = new Set(validateProject(before).diagnostics.map(identify))
+  return validateProject(after).diagnostics.filter((diagnostic) => !known.has(identify(diagnostic)))
 }
 
 function applyOne(project: ProjectSource, name: string, operation: Operation): ProjectSource {

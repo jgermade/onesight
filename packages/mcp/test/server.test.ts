@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,7 +46,7 @@ const read = (path: string): Promise<string> => readFile(join(directory, path), 
 describe('MCP server', () => {
   it('offers its tools and explains the format', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map(({ name }) => name)).toEqual(['list_components', 'read_component', 'apply_ops', 'screenshot', 'check_accessibility', 'export'])
+    expect(tools.map(({ name }) => name)).toEqual(['list_components', 'read_component', 'apply_ops', 'read_content', 'set_content', 'screenshot', 'check_accessibility', 'export'])
     expect(client.getInstructions()).toContain('<template each=')
   })
 
@@ -149,6 +149,40 @@ describe('screenshot', () => {
     expect(png.subarray(1, 4).toString()).toBe('PNG')
     return [png.readUInt32BE(16), png.readUInt32BE(20)]
   }
+
+  it('reads, shows and changes the texts of the site', async () => {
+    expect((await call('read_content', { file: 'a.yml', language: 'es' })).text).toContain('no "content" in onesight.json')
+    await writeFile(join(directory, 'onesight.json'), JSON.stringify({ content: { path: 'texts/{language}', languages: ['es', 'en'] } }))
+    for (const [language, title] of [['es', 'Uno'], ['en', 'One two three four five six seven']] as const) {
+      await mkdir(join(directory, 'texts', language), { recursive: true })
+      await writeFile(join(directory, 'texts', language, 'a.yml'), `# Texts\ntitle: ${title}\n`)
+    }
+    expect((await call('list_components')).text).toContain('Languages: es, en\nFiles, in each language: a.yml')
+    const created = await call('apply_ops', { component: 'a-title', ops: [
+      { op: 'create', html: '<p>x</p>' },
+      { op: 'addProp', name: 'title', type: 'string', fixture: { $content: 'a.yml#title' } },
+      { op: 'setText', node: [0, 0], text: '{title}' },
+    ] })
+    expect(created.text).toContain('"$content": "a.yml#title"')
+    const width = 150
+    const [es] = (await shoot({ component: 'a-title', width })).images
+    const [en] = (await shoot({ component: 'a-title', width, language: 'en' })).images
+    expect(sizeOf(en!)[1]).toBeGreaterThan(sizeOf(es!)[1]!)
+    expect((await shoot({ component: 'a-title', language: 'fr' })).texts[0]).toContain('There are: es, en.')
+
+    const change = { file: 'a.yml', language: 'es', key: 'title', before: 'Uno', value: 'Dos: 2' }
+    expect(await call('set_content', change)).toEqual({ text: 'Saved: es/a.yml', failed: false })
+    expect(await read('texts/es/a.yml')).toBe("# Texts\ntitle: 'Dos: 2'\n")
+    expect((await call('set_content', change)).text).toContain('changed at the same time')
+    expect((await call('set_content', { ...change, before: 'Dos: 2', value: 3 })).text).toContain('is a string')
+    expect((await call('set_content', { ...change, file: '../en/a.yml' })).failed).toBe(true)
+    expect(await read('texts/en/a.yml')).toContain('One two')
+
+    await writeFile(join(directory, 'texts/en/a.yml'), 'title: [')
+    const broken = (await call('list_components')).text
+    expect(broken).toContain('texts/en/a.yml: ')
+    expect(broken).toContain('There is no content file "a.yml", or it cannot be read. (en)')
+  })
 
   it('shows the styles and files of the site, and names what is missing', async () => {
     const [before] = (await shoot({ component: 'app-button', fixtures: ['default'] })).images

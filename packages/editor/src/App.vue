@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { NodePath, Operation } from '@onesight/core'
+import { readFixtures, resolveFixture } from '@onesight/core'
+import type { Items } from '@onesight/render'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import CanvasView from './CanvasView.vue'
 import ContentPanel from './ContentPanel.vue'
@@ -7,17 +9,20 @@ import InsertPanel from './InsertPanel.vue'
 import NameForm from './NameForm.vue'
 import NodeTree from './NodeTree.vue'
 import StylePanel from './StylePanel.vue'
+import ValuesPanel from './ValuesPanel.vue'
 import VariantPanel from './VariantPanel.vue'
 import type { PaletteItem } from './palette'
 import { componentItems } from './palette'
 import type { Dragged, Place, Target } from './place'
 import { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, place, targetOf } from './place'
-import { fixturesOf, useProject } from './project'
+import { useProject } from './project'
 import type { Rendered } from './rendered'
 import type { Row } from './tree'
 import { contains, follow, idOf, nodeOf, rowsOf } from './tree'
+import type { ShownValue } from './values'
+import { valuesOf, withFixtureValue } from './values'
 
-const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', value: 375 },
@@ -30,6 +35,9 @@ const wanted = ref(nameInUrl())
 const fixtureName = ref('default')
 const width = ref<number>()
 const selected = ref<string>()
+/** Which of the copies of the selected node, if it is in a list. */
+const selectedItems = shallowRef<Items>()
+const wantedLanguage = ref<string>()
 const hovered = ref<string>()
 const rendered = shallowRef<Rendered>()
 const inspector = ref<HTMLElement>()
@@ -46,13 +54,20 @@ const ancestors = computed(() => {
   return row ? rows.value.filter(({ path }) => contains(path, row.path)) : []
 })
 
+const languages = computed(() => compiled.value?.source.content?.languages ?? [])
+const language = computed(() => languages.value.find((name) => name === wantedLanguage.value) ?? languages.value[0])
+function setLanguage(event: Event): void {
+  wantedLanguage.value = (event.currentTarget as HTMLSelectElement).value
+}
+
 /** What the canvas shows: the last version without errors, if it had this component. */
 const view = computed(() => {
   const name = component.value
   if (!name || !compiled.value?.project.components.has(name)) return undefined
-  const fixtures = fixturesOf(compiled.value.source, name)
+  const { source } = compiled.value
+  const fixtures = readFixtures(source, name)
   const current = Object.hasOwn(fixtures, fixtureName.value) ? fixtureName.value : 'default'
-  return { project: compiled.value.project, component: name, fixtures, current, fixture: fixtures[current]! }
+  return { project: compiled.value.project, component: name, source, fixtures, current, fixture: resolveFixture(source, fixtures[current]!, language.value) }
 })
 const failing = computed(() => new Set(diagnostics.value.map(({ file }) => file.split('/')[0])))
 
@@ -79,8 +94,43 @@ const selectedElement = computed(() => {
 })
 const isInstance = computed(() => selectedRow.value?.kind === 'instance')
 
-function select(id: string | undefined): void {
+function select(id: string | undefined, items?: Items): void {
   selected.value = id
+  selectedItems.value = items
+}
+
+/** Values of the current example that a node shows. */
+function valuesAt(path: NodePath, items: Items): ShownValue[] {
+  const node = nodeOf(html.value, path)
+  if (!view.value || !node) return []
+  const { fixtures, current, source: { content } } = view.value
+  return valuesOf(node, items, fixtures[current]!, content, language.value)
+}
+const selectedValues = computed(() => {
+  const row = selectedRow.value
+  const items = row && (selectedItems.value ?? rendered.value?.items(row.path))
+  return items ? valuesAt(row.path, items) : []
+})
+async function setValue({ label, value: before, source: place }: ShownValue, typed: string): Promise<void> {
+  const name = component.value
+  if (!name || !view.value) return
+  const value = typeof before === 'number' && typed.trim() !== '' ? Number(typed) : typed
+  if (typeof value !== typeof before || Number.isNaN(value)) {
+    problem.value = `${label} is a number.`
+  } else if (place.kind === 'content') {
+    await setText(name, { language: language.value!, file: place.file, key: place.key, before, value })
+  } else {
+    const { fixtures, current } = view.value
+    await apply(name, [{ op: 'setFixture', name: current, fixture: withFixtureValue(fixtures[current]!, place.path, value) }])
+  }
+}
+
+const siteTextAt = (path: NodePath, items: Items): ShownValue | undefined =>
+  valuesAt(path, items).find(({ source: { kind }, value }) => kind === 'content' && typeof value === 'string')
+const textAt = (path: NodePath, items: Items): string | undefined => siteTextAt(path, items)?.value as string | undefined
+async function saveText(path: NodePath, items: Items, text: string): Promise<void> {
+  const shown = siteTextAt(path, items)
+  if (shown) await setValue(shown, text)
 }
 function hover(id: string | undefined): void {
   hovered.value = id
@@ -111,7 +161,7 @@ async function create(name: string): Promise<void> {
   if (!(await apply(name, [{ op: 'create', html: `<div class="${className}"></div>` }]))) return
   isNaming.value = false
   open(name)
-  selected.value = '0'
+  select('0')
 }
 
 const paletteComponents = computed(() => (source.value && compiled.value && component.value
@@ -135,7 +185,7 @@ async function put(item: Dragged, target: Target): Promise<void> {
   const done = await apply(name, [item.path
     ? { op: 'move', node: item.path, ...target }
     : { op: 'insert', ...target, html: item.html ?? '' }])
-  if (done && component.value === name) selected.value = idOf(path)
+  if (done && component.value === name) select(idOf(path))
 }
 
 function drop(): void {
@@ -173,7 +223,7 @@ async function remove(): Promise<void> {
   const name = component.value
   if (!row || !name || row.path.length < 2) return
   const done = await apply(name, [{ op: 'remove', node: row.path }])
-  if (done && component.value === name) selected.value = idOf(row.path.slice(0, -1))
+  if (done && component.value === name) select(idOf(row.path.slice(0, -1)))
 }
 
 async function addVariant(ops: Operation[], fixture: string | undefined): Promise<void> {
@@ -227,7 +277,7 @@ watch(() => {
   const revision = component.value && revisions.value[component.value]
   return component.value && revision ? {
     component: component.value, revision,
-    node: selectedRow.value?.path ?? null, fixture: view.value?.current ?? 'default', width: width.value ?? null,
+    node: selectedRow.value?.path ?? null, fixture: view.value?.current ?? 'default', language: language.value ?? null, width: width.value ?? null,
   } : undefined
 }, (next) => {
   if (next) setView(next)
@@ -289,6 +339,12 @@ watch([component, html], ([name, after], [previous, before]) => {
             <option v-for="name in Object.keys(view.fixtures)" :key="name">{{ name }}</option>
           </select>
         </label>
+        <label v-if="languages.length > 0" class="field">
+          Language
+          <select :value="language" @change="setLanguage">
+            <option v-for="name in languages" :key="name">{{ name }}</option>
+          </select>
+        </label>
         <div class="joined" role="group" aria-label="Canvas width">
           <button v-for="{ label, value } in WIDTHS" :key="label" type="button" :aria-pressed="width === value" @click="setWidth(value)">
             {{ label }}
@@ -329,6 +385,8 @@ watch([component, html], ([name, after], [previous, before]) => {
         :holds="holds"
         :count-children="count"
         :label-of="labelOf"
+        :text-at="textAt"
+        :save-text="saveText"
         @select="select"
         @hover="hover"
         @edit="editText"
@@ -340,7 +398,7 @@ watch([component, html], ([name, after], [previous, before]) => {
 
       <nav class="crumbs" aria-label="Selection">
         <template v-if="ancestors.length > 0">
-          <button v-for="row in ancestors" :key="row.id" type="button" :aria-current="row.id === selected" @click="select(row.id)">
+          <button v-for="row in ancestors" :key="row.id" type="button" :aria-current="row.id === selected" @click="select(row.id, selectedItems)">
             {{ row.name }}
           </button>
         </template>
@@ -356,6 +414,10 @@ watch([component, html], ([name, after], [previous, before]) => {
           <button type="button" :disabled="!neighbor(1)" title="Alt+Down" @click="moveBy(1)">Move down</button>
           <button type="button" title="Delete" @click="remove">Delete</button>
         </div>
+        <ValuesPanel
+          v-if="selectedValues.length > 0" :key="`${component} ${selectedRow.id} ${language} ${view?.current} values`"
+          :values="selectedValues" :language="language" @change="setValue"
+        />
         <ContentPanel
           :key="`${component} ${selectedRow.id}`" :node="selectedNode" :path="selectedRow.path"
           :project="compiled?.project" @change="change"

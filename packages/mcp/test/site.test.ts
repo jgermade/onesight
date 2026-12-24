@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { loadSite, readSiteFile } from '../src/index.js'
+import { loadProject, loadSite, readSiteFile } from '../src/index.js'
 
 let base: string
 let root: string
@@ -86,6 +86,20 @@ describe('the settings of a site', () => {
       `onesight.json: "../../secret.css" is outside ${root}.`,
       `onesight.json: "${join(root, 'a.css')}" must be relative to the components.`,
     ])
+  })
+
+  it('say where the texts are, inside the project', async () => {
+    await settings({ content: { path: '../texts/{language}/web', languages: ['es', 'en'] } })
+    await write('texts/es/web/a/b.yml', 'x: 1')
+    await write('texts/es/web/a/no.txt', 'x: 1')
+    await writeFile(join(base, 'secret.yml'), 'secret: 1')
+    await symlink(join(base, 'secret.yml'), join(root, 'texts/es/web/link.yml'))
+    expect((await loadProject(design)).content).toEqual({ languages: ['es', 'en'], files: { es: { 'a/b.yml': { x: 1 } }, en: {} } })
+    const { problems, watched } = await loadSite(design)
+    expect(problems).toEqual(['onesight.json: there is no "../texts/en/web".'])
+    expect(watched).toEqual([join(root, 'texts/es/web'), join(root, 'texts/es/web/a')])
+    await settings({ content: { path: '../texts', languages: ['es'] } })
+    expect((await loadSite(design)).problems[0]).toContain('"{language}"')
   })
 
   it('tell what is wrong in them', async () => {

@@ -1,11 +1,6 @@
-import type { CompiledProject, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
+import type { CompiledProject, DataPath, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import { compileProject } from '@onesight/core'
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
-
-export interface Fixture {
-  readonly props: Readonly<Record<string, unknown>>
-  readonly slots?: Readonly<Record<string, string>>
-}
 
 /** The site that the components are for. */
 export interface Site {
@@ -29,7 +24,17 @@ export interface View {
   readonly revision: string
   readonly node: NodePath | null
   readonly fixture: string
+  readonly language: string | null
   readonly width: number | null
+}
+
+/** A change of one text of the site. */
+export interface TextChange {
+  readonly language: string
+  readonly file: string
+  readonly key: DataPath
+  readonly before: string | number
+  readonly value: string | number
 }
 
 /** The project in the components directory: kept up to date, and changed by operations. */
@@ -107,6 +112,10 @@ export function useProject() {
     return send('/api/ops', () => ({ component, revision: state.value?.revisions[component], ops }))
   }
 
+  function setText(component: string, change: TextChange): Promise<string | undefined> {
+    return send('/api/text', () => ({ component, ...change }))
+  }
+
   const client = crypto.randomUUID()
   let used = Date.now()
   let view: View | undefined
@@ -158,13 +167,9 @@ export function useProject() {
     revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setView,
+    compiled, diagnostics, connected, problem, apply, setText, setView,
     /** Both give the component that changed. */
     undo: () => send('/api/undo', () => ({})),
     redo: () => send('/api/redo', () => ({})),
   }
-}
-
-export function fixturesOf(source: ProjectSource, component: string): Record<string, Fixture> {
-  return JSON.parse(source.components[component]!.fixtures) as Record<string, Fixture>
 }

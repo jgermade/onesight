@@ -71,5 +71,5 @@ export function applyEdits(project: ProjectSource, edits: readonly Edit[]): Proj
     else if (before === null) files.set(file, after)
     else files.set(file, text!.slice(0, start) + after + text!.slice(start + before.length))
   }
-  return projectFrom(files)
+  return { ...projectFrom(files), ...(project.content && { content: project.content }) }
 }

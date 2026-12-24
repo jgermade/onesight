@@ -16,7 +16,7 @@ The product name is pending; `onesight` is the repository name.
 Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) and 4
 (editor) are complete. Phase 5 (Svelte and jq79 exporters) is done except for one
 thing: in jq79, slots in a table need a version later than 0.9.2, not released yet. Of phase 6 (pages), 6a (site settings)
-is done.
+and 6b (content) are done.
 
 ## Stack
 
@@ -25,7 +25,7 @@ uses Vue + Vite. Components are files in the repository; there is no remote back
 
 `core` has no file system access: callers pass it text. Its only runtime dependencies are
 `postcss` and `postcss-selector-parser`; `render` and the exporters only depend on `core`.
-`mcp` also depends on `@modelcontextprotocol/sdk`, `zod` and `playwright`. The version of
+`mcp` also depends on `@modelcontextprotocol/sdk`, `yaml`, `zod` and `playwright`. The version of
 `playwright` is exact because each one needs its own build of Chromium. Its accessibility
 checks come from `@a11y-checker/sdk`, a project of the same author, bundled in the build.
 `editor` is a static page that `mcp` serves; its dependencies are bundled in the build.
@@ -73,6 +73,10 @@ directory. All of it is optional, and nothing in it is exported:
 - `styles`: global stylesheets, in order. `@import` also finds installed packages. Only
   plain CSS: nothing is compiled.
 - `margin`: pixels around the component. 0 for sections as wide as the page.
+- `content`: the YAML files with the texts, one directory per language, as in
+  `{ "path": "../src/messages/{language}", "languages": ["es", "en"] }`. The first language
+  is the default. Fixtures take texts from there: see `docs/format.md`. A double click on
+  one in the canvas changes it in its file.
 
 Paths are relative to that directory and cannot leave the repository.
 

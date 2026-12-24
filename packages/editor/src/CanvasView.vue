@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { CompiledProject, NodePath } from '@onesight/core'
+import type { CompiledProject, Fixture, NodePath } from '@onesight/core'
+import type { Items } from '@onesight/render'
 import { renderComponent, renderStyles } from '@onesight/render'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import type { Place } from './place'
 import { dragged, endDrag, startDrag } from './place'
-import type { Fixture } from './project'
 import type { Rendered } from './rendered'
 import { renderedFrom } from './rendered'
 import { contains, idOf } from './tree'
@@ -25,8 +25,11 @@ const props = defineProps<{
   holds: (path: NodePath) => boolean
   countChildren: (path: NodePath) => number
   labelOf: (path: NodePath) => string
+  /** The text of the site that a node shows, if it can be changed in place. */
+  textAt: (path: NodePath, items: Items) => string | undefined
+  saveText: (path: NodePath, items: Items, text: string) => Promise<void>
 }>()
-const emit = defineEmits<{ select: [id: string | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; rendered: [rendered: Rendered] }>()
+const emit = defineEmits<{ select: [id: string | undefined, items: Items | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; rendered: [rendered: Rendered] }>()
 
 interface Box { left: number; top: number; width: number; height: number }
 
@@ -36,24 +39,31 @@ const frame = ref<HTMLIFrameElement>()
 const height = ref(200)
 /** Where each rendered node comes from. Replaced on every render. */
 let origins = new Map<Node, NodePath>()
+let itemsOf = new Map<Node, Items>()
+/** While a text is edited in its place, nothing else is rendered. */
+const isEditing = ref(false)
 /** Changes when the boxes have to be measured again. */
 const layout = shallowRef({})
 let observer: ResizeObserver | undefined
 
 function render(): void {
   const page = frame.value?.contentDocument
-  if (!page?.body) return
+  if (!page?.body || isEditing.value) return
   setStyles(page, 'site', props.siteStyles)
   setStyles(page, 'components', renderStyles(props.project))
   page.body.style.margin = `${margin.value}px`
   origins = new Map()
+  itemsOf = new Map()
   const { props: values, slots = {} } = props.fixture
   page.body.replaceChildren(renderComponent(props.project, props.component, {
-    props: values, slots, onNode: (node, at) => origins.set(node, at),
+    props: values, slots, onNode: (node, at, items) => {
+      origins.set(node, at)
+      itemsOf.set(node, items)
+    },
   }, page))
   showEmpty()
   measure()
-  emit('rendered', renderedFrom(origins))
+  emit('rendered', renderedFrom(origins, itemsOf))
 }
 
 /** Only when they change: with the ones of a site, the browser would load its fonts again. */
@@ -136,6 +146,74 @@ function nodeUnder(event: MouseEvent): string | undefined {
   return found && idOf(found.at)
 }
 
+function onClick(event: MouseEvent): void {
+  const found = elementUnder(event)
+  emit('select', found && idOf(found.at), found && itemsOf.get(found.element))
+}
+
+/** The text of the site under the pointer. */
+function textUnder(event: MouseEvent): Text | undefined {
+  const { offsetX: x, offsetY: y } = event
+  const element = elementUnder(event)?.element
+  const texts = [...element?.childNodes ?? []].filter((node): node is Text =>
+    node.nodeType === Node.TEXT_NODE && origins.has(node) && props.textAt(origins.get(node)!, itemsOf.get(node)!) !== undefined)
+  const isUnder = (node: Text): boolean => {
+    const range = node.ownerDocument.createRange()
+    range.selectNode(node)
+    return [...range.getClientRects()].some(({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom)
+  }
+  return texts.find(isUnder) ?? texts[0]
+}
+
+function onDblclick(event: MouseEvent): void {
+  const node = textUnder(event)
+  if (node) editInPlace(node)
+  else emit('edit')
+}
+
+/** Lets the user type over the text itself, with its own font and space. */
+function editInPlace(node: Text): void {
+  const page = node.ownerDocument
+  const [at, items] = [origins.get(node)!, itemsOf.get(node)!]
+  const before = props.textAt(at, items)!
+  const field = page.createElement('span')
+  field.contentEditable = 'plaintext-only'
+  field.setAttribute('role', 'textbox')
+  field.setAttribute('aria-label', 'Text')
+  field.style.cssText = 'outline: none; white-space: pre-wrap; cursor: text'
+  field.textContent = before
+  node.replaceWith(field)
+  // It stands for the text in the marks too.
+  origins.delete(node)
+  origins.set(field, at)
+  itemsOf.set(field, items)
+  isEditing.value = true
+  field.focus()
+  page.getSelection()?.selectAllChildren(field)
+
+  // A click must not follow the link or press the button that has the text.
+  const stop = (event: Event): void => event.preventDefault()
+  page.addEventListener('click', stop, true)
+  let isDone = false
+  const finish = async (isSaved: boolean): Promise<void> => {
+    if (isDone) return
+    isDone = true
+    page.removeEventListener('click', stop, true)
+    const text = (field.textContent ?? '').replace(/\s*\n\s*/g, ' ')
+    // The text stays in view until its answer arrives.
+    if (isSaved && text !== before) await props.saveText(at, items, text)
+    isEditing.value = false
+    render()
+  }
+  field.addEventListener('input', measure)
+  field.addEventListener('blur', () => void finish(true))
+  field.addEventListener('keydown', (event) => {
+    if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+    event.preventDefault()
+    void finish(event.key === 'Enter')
+  })
+}
+
 /** The mark of where the dragged item would go. */
 const dropBox = ref<Box & { kind: Place['kind'] }>()
 
@@ -188,7 +266,7 @@ function onDragover(event: DragEvent): void {
 function onDragstart(event: DragEvent): void {
   const found = elementUnder(event)
   if (!found || found.at.length < 2) return event.preventDefault()
-  emit('select', idOf(found.at))
+  emit('select', idOf(found.at), itemsOf.get(found.element))
   const label = props.labelOf(found.at)
   startDrag(event, { label, tag: label, path: found.at })
 }
@@ -220,10 +298,11 @@ onUnmounted(() => observer?.disconnect())
       <!-- Above the frame, so that links, fields and disabled buttons can be picked too. -->
       <div
         class="picker"
+        :class="{ off: isEditing }"
         @pointermove="emit('hover', nodeUnder($event))"
         @pointerleave="emit('hover', undefined)"
-        @click="emit('select', nodeUnder($event))"
-        @dblclick="emit('edit')"
+        @click="onClick"
+        @dblclick="onDblclick"
         draggable="true"
         @dragstart="onDragstart"
         @dragend="endDrag"

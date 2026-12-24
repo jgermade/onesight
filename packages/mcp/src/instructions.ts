@@ -23,6 +23,9 @@ The format:
 - A variant is a string union prop bound to a data-* attribute and matched in CSS; addVariant does
   the three things.
 - Every component has example data ("fixtures"); keep a useful "default" case.
+- If the project has the texts of a site, do not copy them into the fixtures: the value
+  { "$content": "components/Hero.yml#buttons.contact" } takes one, a list or an object from its
+  files. Read them with read_content and change them with set_content.
 
 If there is a get_selection tool, the user works in an editor next to you: call it when they say
 "this" without naming it.

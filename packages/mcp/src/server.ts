@@ -5,7 +5,8 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { ComponentSource, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import {
-  compileProject, nodeAt, outline, parse, positionAt, printNodePath, printProp, printType, projectFiles, serialize, validateProject,
+  compileProject, nodeAt, outline, parse, positionAt, printNodePath, printProp, printType, projectFiles, readFixtures, resolveFixture,
+  serialize, validateProject,
 } from '@onesight/core'
 import { exportJq79 } from '@onesight/export-jq79'
 import { exportReact } from '@onesight/export-react'
@@ -13,15 +14,17 @@ import { exportSvelte } from '@onesight/export-svelte'
 import { exportVue } from '@onesight/export-vue'
 import { z } from 'zod'
 import { checkAccessibility, takeScreenshots } from './browser.js'
+import { loadContent } from './content.js'
 import { loadProject, saveFiles } from './files.js'
 import { describeFindings } from './findings.js'
 import { INSTRUCTIONS } from './instructions.js'
 import type { Shot } from './page.js'
 import { operationSchema } from './schema.js'
 import type { Selection } from './selection.js'
+import { SETTINGS } from './settings.js'
 import type { Site } from './site.js'
-import { SETTINGS, loadSite } from './site.js'
-import { applyChange, queueOf, revisionOf } from './workspace.js'
+import { loadSite } from './site.js'
+import { applyChange, applyText, queueOf, revisionOf } from './workspace.js'
 
 const EXPORTERS = { vue: exportVue, react: exportReact, svelte: exportSvelte, jq79: exportJq79 }
 const TARGETS = Object.keys(EXPORTERS) as (keyof typeof EXPORTERS)[]
@@ -29,6 +32,9 @@ const MAX_SHOTS = 8
 /** How long the editor may take to follow a change, in milliseconds. */
 const EDITOR_DELAY = 2000
 const PAGE_SCRIPTS = fileURLToPath(new URL('../dist/', import.meta.url))
+
+const NO_CONTENT = `The project has no texts of a site: there is no "content" in ${SETTINGS}.`
+const languageSchema = z.string().optional().describe('Of the texts of the site. The first one if omitted.')
 
 export interface ServerOptions {
   /** Where `export` writes. Without it, `export` returns the code. */
@@ -68,6 +74,7 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
       section('types.ts', project.types),
       section('tokens.css', project.tokens),
       ...describeSite(site),
+      ...describeContent(project),
       ...problems(project, diagnostics),
     ])
   }))
@@ -113,6 +120,37 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
     ])
   }))
 
+  server.registerTool('read_content', {
+    title: 'Read texts of the site',
+    description: 'Read a file with texts of the site, in one language. list_components names the files.',
+    inputSchema: { file: z.string(), language: z.string() },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, ({ file, language }) => run(async () => {
+    const { data, files } = await loadContent(directory)
+    const found = files[language]?.get(file)
+    if (found) return text([section(`${language}/${file}`, found.text)])
+    return failure(data ? `There is no "${file}" in "${language}". Call list_components to see the files.` : NO_CONTENT)
+  }))
+
+  server.registerTool('set_content', {
+    title: 'Change a text of the site',
+    description:
+      'Change one value in a file with texts of the site, in one language, and nothing else in it. The other languages ' +
+      'stay as they are: say so to the user, or change them too.',
+    inputSchema: {
+      file: z.string(),
+      language: z.string(),
+      key: z.string().describe('Such as "buttons.contact" or "facts.0.label".'),
+      before: z.union([z.string(), z.number(), z.boolean()]).describe('The value it has now.'),
+      value: z.union([z.string(), z.number(), z.boolean()]),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  }, ({ file, language, key, before, value }) => run(async () => {
+    const change = await applyText(directory, file, { file, language, key: key.split('.'), before, value })
+    if (change.ok) return text([change.files.length > 0 ? `Saved: ${change.files.join(', ')}` : 'It already had that value.'])
+    return failure([`${change.message} Nothing was saved.`, ...problems(change.project, change.introduced ?? [])].join('\n\n'))
+  }))
+
   server.registerTool('screenshot', {
     title: 'See a component',
     description: 'Render a component with its fixtures and return one image per case. Use it to check a design.',
@@ -120,11 +158,12 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
       component: z.string(),
       fixtures: z.array(z.string()).optional().describe(`Cases to show. If omitted, all of them, up to ${MAX_SHOTS}.`),
       width: z.number().int().min(100).max(2000).optional().describe('Viewport width in pixels. 800 if omitted.'),
+      language: languageSchema,
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
-  }, ({ component, fixtures, width = 800 }) => run(async () => {
+  }, ({ component, fixtures, width = 800, language }) => run(async () => {
     const project = await loadProject(directory)
-    const examples = examplesOf(project, component, fixtures)
+    const examples = examplesOf(project, component, fixtures, language)
     if ('problem' in examples) return failure(examples.problem)
     const { names, shots } = examples
     const site = await loadSite(directory)
@@ -153,11 +192,12 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
       fixtures: z.array(z.string()).optional().describe('Cases to check. All of them if omitted.'),
       level: z.enum(['A', 'AA', 'AAA']).optional().describe('AA if omitted.'),
       width: z.number().int().min(100).max(2000).optional().describe('Viewport width in pixels. 800 if omitted.'),
+      language: languageSchema,
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
-  }, ({ component, fixtures, level = 'AA', width = 800 }) => run(async () => {
+  }, ({ component, fixtures, level = 'AA', width = 800, language }) => run(async () => {
     const project = await loadProject(directory)
-    const examples = examplesOf(project, component, fixtures)
+    const examples = examplesOf(project, component, fixtures, language)
     if ('problem' in examples) return failure(examples.problem)
     const { names, shots } = examples
     const findings = await checkAccessibility(project, await loadSite(directory), shots, width, level, scripts)
@@ -226,8 +266,8 @@ function registerSelection(server: McpServer, directory: string, selection: () =
   })
 }
 
-function describeSelection({ component, node, fixture, width }: Selection, source: ComponentSource): string[] {
-  const view = `The user has ${component} open, with the example "${fixture}"${width === null ? '' : ` at ${width} pixels`}.`
+function describeSelection({ component, node, fixture, language, width }: Selection, source: ComponentSource): string[] {
+  const view = `The user has ${component} open, with the example "${fixture}"${language ? ` in "${language}"` : ''}${width === null ? '' : ` at ${width} pixels`}.`
   if (!node) return [`${view} No node is selected.`, ...describe(component, source)]
   // With the same revision, the path is that of the document that the editor has.
   const root = parse(source.html).find((item) => item.type === 'element')!
@@ -240,21 +280,28 @@ function describeSelection({ component, node, fixture, width }: Selection, sourc
 
 /** The fixtures of a component, ready to show, or why there are none. */
 function examplesOf(
-  project: ProjectSource, component: string, wanted: readonly string[] | undefined,
+  project: ProjectSource, component: string, wanted: readonly string[] | undefined, language: string | undefined,
 ): { names: readonly string[]; shots: readonly Shot[] } | { problem: string } {
   if (!Object.hasOwn(project.components, component)) return { problem: unknownComponent(project, component) }
   const compiled = compileProject(project)
   if (!compiled.ok) return { problem: problems(project, compiled.diagnostics).join('\n\n') }
-  // Validation guarantees this shape.
-  const cases = JSON.parse(project.components[component]!.fixtures) as Record<
-    string, { props: Record<string, unknown>; slots?: Record<string, string> }
-  >
+  const languages = project.content?.languages ?? []
+  if (language !== undefined && !languages.includes(language)) {
+    return { problem: languages.length > 0 ? `There is no language "${language}". There are: ${languages.join(', ')}.` : NO_CONTENT }
+  }
+  const cases = readFixtures(project, component)
   const unknown = wanted?.find((name) => !Object.hasOwn(cases, name))
   if (unknown !== undefined) {
     return { problem: `There is no fixture "${unknown}". There are: ${Object.keys(cases).join(', ')}.` }
   }
   const names = wanted?.length ? wanted : Object.keys(cases)
-  return { names, shots: names.map((name) => ({ component, props: cases[name]!.props, slots: cases[name]!.slots ?? {} })) }
+  return {
+    names,
+    shots: names.map((name) => {
+      const { props, slots = {} } = resolveFixture(project, cases[name]!, language)
+      return { component, props, slots }
+    }),
+  }
 }
 
 function listWarnings(warnings: readonly string[]): string[] {
@@ -304,6 +351,14 @@ function describeSite({ styles, publicDirectory, problems, root }: Site): string
     ...(publicDirectory ? [section('files of the site', `The site serves ${relative(root, publicDirectory) || '.'} at "/": <img src="/…">.`)] : []),
     ...(problems.length > 0 ? [section(`problems in ${SETTINGS}`, problems.join('\n'))] : []),
   ]
+}
+
+function describeContent({ content }: ProjectSource): string[] {
+  if (!content) return []
+  const files = new Set(Object.values(content.files).flatMap((names) => Object.keys(names)))
+  return [section('texts of the site', [
+    `Languages: ${content.languages.join(', ')}`, `Files, in each language: ${[...files].sort().join(', ')}`,
+  ].join('\n'))]
 }
 
 function unknownComponent(project: ProjectSource, name: string): string {

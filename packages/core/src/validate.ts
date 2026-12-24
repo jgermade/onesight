@@ -1,3 +1,5 @@
+import type { ProjectContent } from './content.js'
+import { ContentError, hasContent, resolveContent } from './content.js'
 import type { Attribute, ElementNode, Node, Span } from './ast.js'
 import { getAttribute, isBlank } from './ast.js'
 import { checkCss } from './css.js'
@@ -25,6 +27,8 @@ export interface ProjectSource {
   /** Text of `tokens.css`. */
   readonly tokens: string
   readonly components: Readonly<Record<string, ComponentSource>>
+  /** What `$content` in the fixtures refers to. */
+  readonly content?: ProjectContent | undefined
 }
 
 export interface ProjectDiagnostic extends Diagnostic {
@@ -94,7 +98,7 @@ export function validateProject(project: ProjectSource): ProjectAnalysis {
     reportCss(`${name}/${name}.css`, css)
     if (signature) {
       signatures.set(name, signature)
-      const problems = validateFixtures(fixtures, signature, types)
+      const problems = validateFixtures(fixtures, signature, types, project.content)
       diagnostics.push(...problems.map((diagnostic) => ({ ...diagnostic, file: `${name}/${name}.fixtures.json` })))
     }
     state.set(name, 'done')
@@ -421,7 +425,9 @@ function acceptsText(type: Type, text: string | undefined): boolean {
   }
 }
 
-function validateFixtures(source: string, signature: Signature, types: TypeTable): Diagnostic[] {
+function validateFixtures(
+  source: string, signature: Signature, types: TypeTable, content: ProjectContent | undefined,
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = []
   const report = (message: string): void => void diagnostics.push({ code: 'invalid-fixture', message })
   let cases: unknown
@@ -446,8 +452,8 @@ function validateFixtures(source: string, signature: Signature, types: TypeTable
     for (const prop of signature.props.values()) {
       if (!Object.hasOwn(fixture.props, prop.name)) {
         if (!prop.optional && prop.default === undefined) report(`"${name}" is missing the prop "${prop.name}".`)
-      } else if (!unknownType(prop.type, types) && !matchesType(fixture.props[prop.name], prop.type, types)) {
-        report(`"${name}": the prop "${prop.name}" is not a valid ${printType(prop.type)}.`)
+      } else if (!unknownType(prop.type, types)) {
+        reportValue(name, prop, fixture.props[prop.name])
       }
     }
     for (const key of Object.keys(fixture.props)) {
@@ -460,6 +466,29 @@ function validateFixtures(source: string, signature: Signature, types: TypeTable
     }
   }
   return diagnostics
+
+  /** A text must be right in every language, not only in the one on screen. */
+  function reportValue(name: string, prop: Prop, value: unknown): void {
+    const languages = hasContent(value) ? content?.languages ?? [] : []
+    const problems = new Map<string, string[]>()
+    for (const language of languages.length > 0 ? languages : [undefined]) {
+      const problem = valueProblem(prop, value, language)
+      if (problem) problems.set(problem, [...(problems.get(problem) ?? []), ...(language === undefined ? [] : [language])])
+    }
+    for (const [problem, found] of problems) {
+      report(`"${name}": the prop "${prop.name}" ${problem}${found.length < languages.length ? ` (${found.join(', ')})` : ''}`)
+    }
+  }
+
+  function valueProblem(prop: Prop, value: unknown, language: string | undefined): string | undefined {
+    try {
+      const resolved = resolveContent(value, content, language)
+      return matchesType(resolved, prop.type, types) ? undefined : `is not a valid ${printType(prop.type)}.`
+    } catch (error) {
+      if (error instanceof ContentError) return `has no value. ${error.message}`
+      throw error
+    }
+  }
 }
 
 function staticHtmlProblem(html: string): string | undefined {

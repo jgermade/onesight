@@ -63,7 +63,7 @@ gantt
     Svelte and jq79      :done, f5, after f4, 10d
     section Pages
     Site settings        :done, f6a, after f5, 4d
-    Content in YAML      :f6b, after f6a, 6d
+    Content in YAML      :done, f6b, after f6a, 6d
     Rich text            :f6c, after f6a, 4d
     Astro exporter       :f6d, after f6c, 4d
     Migration of a page  :f6e, after f6d f6b, 5d

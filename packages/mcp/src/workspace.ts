@@ -1,6 +1,10 @@
 import { createHash } from 'node:crypto'
-import type { ComponentSource, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
-import { OperationError, applyOperations, projectFiles } from '@onesight/core'
+import { readFile } from 'node:fs/promises'
+import { isAbsolute, relative } from 'node:path'
+import type { ComponentSource, DataPath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
+import { ContentError, OperationError, applyOperations, introducedProblems, projectFiles, readContent } from '@onesight/core'
+import type { Scalar } from './content.js'
+import { TextError, loadContent, replaceValue, withValue } from './content.js'
 import { loadProject, writeFiles } from './files.js'
 
 type Queue = <T>(task: () => Promise<T>) => Promise<T>
@@ -83,14 +87,67 @@ export async function applyChange(
   const files = [...new Set(result.edits.map(({ file }) => file))]
   if (files.length > 0) {
     await writeFiles(directory, new Map(files.map((file) => [file, after.get(file) ?? null])))
-    const history = historyOf(directory)
-    history.undo.push({
+    remember(directory, {
       component, files: new Map(files.map((file) => [file, { before: before.get(file) ?? null, after: after.get(file) ?? null }])),
     })
-    if (history.undo.length > MAX_STEPS) history.undo.shift()
-    history.redo = []
   }
   return { ok: true, project: result.project, files }
+}
+
+function remember(directory: string, step: Step): void {
+  const history = historyOf(directory)
+  history.undo.push(step)
+  if (history.undo.length > MAX_STEPS) history.undo.shift()
+  history.redo = []
+}
+
+export interface TextChange {
+  readonly language: string
+  readonly file: string
+  readonly key: DataPath
+  /** The value it had for who changes it: it is not saved over another one. */
+  readonly before: Scalar
+  readonly value: Scalar
+}
+
+/**
+ * Changes one value of the texts of the site. `component` is where it was changed, for the
+ * history. Call it inside the queue of the directory.
+ */
+export async function applyText(directory: string, component: string, { language, file, key, before, value }: TextChange): Promise<Change> {
+  const project = await loadProject(directory)
+  const refuse = (reason: 'conflict' | 'missing' | 'invalid', message: string): Change => ({ ok: false, reason, project, message })
+  const { data: content, files } = await loadContent(directory)
+  const source = files[language]?.get(file)
+  let current: unknown
+  try {
+    current = readContent({ file, key }, content, language)
+  } catch (error) {
+    if (error instanceof ContentError) return refuse('missing', error.message)
+    throw error
+  }
+  if (!source || !content) return refuse('missing', `There is no content file "${file}".`)
+  if (current !== before) return refuse('conflict', 'The text changed at the same time, so your change was not saved.')
+  if (typeof value !== typeof current) return refuse('invalid', `"${key.join('.')}" is a ${typeof current}.`)
+  if (value === current) return { ok: true, project, files: [] }
+
+  const values = content.files[language]!
+  const changed: ProjectSource = {
+    ...project,
+    content: { ...content, files: { ...content.files, [language]: { ...values, [file]: withValue(values[file], key, value) } } },
+  }
+  const introduced = introducedProblems(project, changed)
+  if (introduced.length > 0) return { ok: false, reason: 'invalid', project: changed, message: 'The text leaves errors.', introduced }
+  let text: string
+  try {
+    text = replaceValue(source.text, key, value)
+  } catch (error) {
+    if (error instanceof TextError) return refuse('invalid', error.message)
+    throw error
+  }
+  await writeFiles(directory, new Map([[source.path, text]]))
+  remember(directory, { component, files: new Map([[source.path, { before: source.text, after: text }]]) })
+  return { ok: true, project: changed, files: [`${language}/${file}`] }
 }
 
 export type StepResult = { readonly ok: true; readonly component: string } | { readonly ok: false; readonly message: string }
@@ -102,11 +159,15 @@ export async function takeStep(directory: string, direction: 'undo' | 'redo'): P
   if (!step) return { ok: false, message: `There is nothing to ${direction}.` }
   const [from, to] = direction === 'undo' ? (['after', 'before'] as const) : (['before', 'after'] as const)
   const current = projectFiles(await loadProject(directory))
-  const changed = [...step.files].find(([file, texts]) => (current.get(file) ?? null) !== texts[from])
+  // The texts of the site are not files of the project.
+  const textNow = async (file: string): Promise<string | null> =>
+    current.get(file) ?? (isAbsolute(file) ? await readFile(file, 'utf8').catch(() => null) : null)
+  const now = new Map(await Promise.all([...step.files.keys()].map(async (file) => [file, await textNow(file)] as const)))
+  const changed = [...step.files].find(([file, texts]) => now.get(file) !== texts[from])
   if (changed) {
     // The steps under it start from files that no longer exist either.
     history[direction] = []
-    return { ok: false, message: `${changed[0]} was changed outside the editor, so there is nothing safe to ${direction}.` }
+    return { ok: false, message: `${isAbsolute(changed[0]) ? relative(directory, changed[0]) : changed[0]} was changed outside the editor, so there is nothing safe to ${direction}.` }
   }
   await writeFiles(directory, new Map([...step.files].map(([file, texts]) => [file, texts[to]])))
   history[direction].pop()

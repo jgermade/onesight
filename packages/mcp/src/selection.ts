@@ -12,6 +12,8 @@ export const selectionSchema = z.object({
   revision: z.string(),
   node: z.array(z.number().int().min(0)).nullable(),
   fixture: z.string(),
+  /** Of the texts, if the project has them. */
+  language: z.string().nullish(),
   /** Of the canvas, in pixels. `null` if it fills the space. */
   width: z.number().nullable(),
 })

@@ -1,11 +1,10 @@
 import { existsSync } from 'node:fs'
-import { readFile, realpath } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { bundleCss } from '@onesight/core'
-import { z } from 'zod'
-
-export const SETTINGS = 'onesight.json'
+import { loadContent } from './content.js'
+import { loadSettings, within } from './settings.js'
 
 /** The site that the components are for, so that they are shown as they will look there. */
 export interface Site {
@@ -18,7 +17,7 @@ export interface Site {
   readonly publicDirectory: string | undefined
   /** Files that the styles use, by the address given to them. */
   readonly files: ReadonlyMap<string, string>
-  /** Directories with styles that the user may edit. */
+  /** Directories with styles and texts that the user may edit. */
   readonly watched: readonly string[]
   /** Nothing outside this directory is read. */
   readonly root: string
@@ -26,13 +25,6 @@ export interface Site {
 
 /** What the browser needs to show a component. */
 export type SiteView = Pick<Site, 'styles' | 'margin' | 'problems'>
-
-const settingsSchema = z.strictObject({
-  $schema: z.string().optional(),
-  public: z.string().optional(),
-  styles: z.array(z.string()).optional(),
-  margin: z.number().int().min(0).max(200).optional(),
-})
 
 /** Files that a design can show. No HTML and no scripts: the editor would run them. */
 const TYPES: Readonly<Record<string, string>> = {
@@ -46,37 +38,17 @@ const FILES = '/@files/'
 
 /** Reads `onesight.json` and what it names. What is wrong in it goes to `problems`. */
 export async function loadSite(directory: string): Promise<Site> {
-  const root = await repositoryOf(directory)
-  const problems: string[] = []
+  const { settings, problems: found, root, locate: find } = await loadSettings(directory)
+  const content = await loadContent(directory)
+  const problems = [...found, ...content.problems]
   const files = new Map<string, string>()
-  const watched = new Set<string>()
-  const none = { styles: '', margin: null, problems, publicDirectory: undefined, files, watched: [], root }
-
-  const text = await readFile(join(directory, SETTINGS), 'utf8').catch(() => undefined)
-  if (text === undefined) return none
-  let json: unknown
-  try {
-    json = JSON.parse(text)
-  } catch (error) {
-    problems.push(`${SETTINGS}: ${(error as Error).message}`)
-    return none
-  }
-  const settings = settingsSchema.safeParse(json)
-  if (!settings.success) {
-    problems.push(...settings.error.issues.map(({ path, message }) => `${[SETTINGS, ...path].join(' ')}: ${message}`))
-    return none
-  }
-
-  const { public: publicPath, styles = [], margin = null } = settings.data
-  /** The real path of something in the settings, if it can be used. */
+  const watched = new Set(content.watched)
+  const { public: publicPath, styles = [], margin = null } = settings
   const locate = async (path: string): Promise<string | undefined> => {
-    const wanted = resolve(directory, path)
-    const found = isAbsolute(path) ? undefined : await within(root, wanted)
-    if (found === undefined) {
-      problems.push(`${SETTINGS}: ${isAbsolute(path) ? `"${path}" must be relative to the components`
-        : existsSync(wanted) ? `"${path}" is outside ${root}` : `there is no "${path}"`}.`)
-    }
-    return found
+    const result = await find(path)
+    if ('path' in result) return result.path
+    problems.push(result.problem)
+    return undefined
   }
   const show = (path: string): string => relative(root, path).split(sep).join('/')
 
@@ -125,24 +97,6 @@ export async function readSiteFile(site: Site, pathname: string): Promise<{ cont
   const found = await within(site.root, path)
   if (found === undefined || extname(found).toLowerCase() !== extname(pathname).toLowerCase()) return undefined
   return readFile(found).then((content) => ({ content, type }), () => undefined)
-}
-
-/** The closest directory above with a repository or a package: what the settings can reach. */
-async function repositoryOf(directory: string): Promise<string> {
-  const start = await realpath(directory)
-  for (const mark of ['.git', 'package.json']) {
-    for (let current = start; ; current = dirname(current)) {
-      if (existsSync(join(current, mark))) return current
-      if (dirname(current) === current) break
-    }
-  }
-  return start
-}
-
-/** The real path of a file, or `undefined` if it does not exist or is out of the root. */
-async function within(root: string, path: string | undefined): Promise<string | undefined> {
-  const found = path === undefined ? undefined : await realpath(path).catch(() => undefined)
-  return found !== undefined && (found === root || found.startsWith(root + sep)) ? found : undefined
 }
 
 /** Like the bundlers: next to the file first, then in the installed packages. */

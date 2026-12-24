@@ -219,6 +219,17 @@ static HTML. Each case must satisfy the declared props, without unknown members.
 }
 ```
 
+A value inside `props`, at any depth, may come from the texts of a site instead:
+
+```json
+{ "default": { "props": { "title": { "$content": "components/Hero.yml#title" }, "users": [] } } }
+```
+
+After `#` goes the key, with `.` between names and list indexes (`facts.0.label`). It may be
+a text, a list or an object; without `#`, it is the whole file. It must satisfy the type of
+the prop in every language. Where the files are is in `onesight.json`. Exported code has no
+trace of this: the site passes its own texts as props.
+
 ## Parsing and serializing
 
 - `parse → serialize` returns the same bytes for an unmodified document: quotes,

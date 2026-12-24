@@ -1,7 +1,8 @@
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import type { ComponentSource, ProjectSource } from '@onesight/core'
 import { COMPONENT_NAME } from '@onesight/core'
+import { loadContent } from './content.js'
 
 /** Reads a components directory. A missing file reads as empty text. */
 export async function loadProject(directory: string): Promise<ProjectSource> {
@@ -21,7 +22,8 @@ export async function loadProject(directory: string): Promise<ProjectSource> {
     if (html === '') continue
     components[name] = { html, css: await read(`${name}/${name}.css`), fixtures: await read(`${name}/${name}.fixtures.json`) }
   }
-  return { types: await read('types.ts'), tokens: await read('tokens.css'), components }
+  const { data } = await loadContent(directory)
+  return { types: await read('types.ts'), tokens: await read('tokens.css'), components, ...(data && { content: data }) }
 }
 
 /** Writes generated files, and returns the paths of the ones that changed. */
@@ -37,11 +39,11 @@ export async function saveFiles(directory: string, files: Readonly<Record<string
   return changed
 }
 
-/** Writes files by their path in the directory. `null` deletes one. */
+/** Writes files by their path, absolute or in the directory. `null` deletes one. */
 export async function writeFiles(directory: string, files: ReadonlyMap<string, string | null>): Promise<void> {
   for (const [file, text] of files) {
-    if (text === null) await rm(join(directory, file), { force: true })
-    else await write(join(directory, file), text)
+    if (text === null) await rm(resolve(directory, file), { force: true })
+    else await write(resolve(directory, file), text)
   }
 }
 

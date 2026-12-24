@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import type { CompiledProject, Operation } from '@onesight/core'
+import type { CompiledProject, Fixture, Operation } from '@onesight/core'
 import { computed, ref } from 'vue'
-import type { Fixture } from './project'
 
 const props = defineProps<{ project: CompiledProject; component: string; fixtures: Readonly<Record<string, Fixture>> }>()
 const emit = defineEmits<{ add: [ops: Operation[], fixture: string | undefined] }>()
