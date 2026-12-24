@@ -1,0 +1,28 @@
+/** What a client needs to know about the format. The full specification is docs/format.md. */
+export const INSTRUCTIONS = `Design components in a generic HTML format that exports to Vue and React.
+Change them only with apply_ops, never by editing files. Start with list_components to reuse
+components, types and tokens, and call read_component before changing one.
+
+The format:
+- A component has one root element. Names are kebab-case with a hyphen: user-card.
+- {user.name} prints a string or number. An attribute is static or exactly one {path}, which "!"
+  may negate. There are no other expressions: no comparisons, calls or indexes. When a choice
+  depends on a comparison, the data must carry it, as in tab.active.
+- <template if="path"> or <template if="!path">. There is no else.
+- <template each="user of users" key="user.id">. The key is required.
+- <slot></slot> and <slot name="footer">fallback</slot>, each once and never inside a list.
+- on-click="select(user.id)" emits the event "select". One argument at most: a path, $value (the
+  value of a field) or $checked. Inline handlers and styles are not allowed.
+- A tag with a hyphen is another component: <app-button size="sm" on-press="save()">Save</app-button>.
+  <template slot="footer"> inside it fills a named slot.
+- Tags close explicitly, except void elements: <slot></slot>, not <slot />.
+- Write markup as people do: one element per line, indented two spaces, unless it is short.
+- Write literal braces as &#123; and &#125;.
+- Styles are plain CSS scoped to the component. Use tokens: var(--color-accent).
+- A variant is a string union prop bound to a data-* attribute and matched in CSS; addVariant does
+  the three things.
+- Every component has example data ("fixtures"); keep a useful "default" case.
+
+Node paths are lists of child indexes, as printed under "nodes": 0.1 is [0, 1]. [] is the component
+itself and [0] its root element. A failed call saves nothing.
+`

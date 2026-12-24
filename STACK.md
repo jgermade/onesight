@@ -13,7 +13,8 @@ The product name is pending; `onesight` is the repository name.
 
 ## Status
 
-Phases 0 (format), 1 (core) and 2 (preview, Vue and React) are complete.
+Phases 0 (format), 1 (core), 2 (preview, Vue and React) and 3a (operations and MCP) are
+complete.
 
 ## Stack
 
@@ -22,6 +23,7 @@ will use Vue + Vite. Components are files in the repository; there is no backend
 
 `core` has no file system access: callers pass it text. Its only runtime dependencies are
 `postcss` and `postcss-selector-parser`; `render` and the exporters only depend on `core`.
+`mcp` also depends on `@modelcontextprotocol/sdk` and `zod`.
 Vue, React, Vite and Playwright are development dependencies, used by `tests/parity`.
 
 ## Commands
@@ -37,6 +39,13 @@ Packages declare a `source` export condition, so checks and tests need no build.
 `tests/parity` needs Chromium: run `npx playwright install chromium` once if it is missing.
 It writes the exported code to `.tmp/parity/`.
 
+To use the MCP server from Claude Code, build it and register it with a components
+directory:
+
+```sh
+claude mcp add onesight -- node "$PWD/packages/mcp/dist/cli.js" "$PWD/examples"
+```
+
 The verification commands are `check`, `test` and `build`.
 
 ## Boundaries
@@ -47,7 +56,7 @@ The verification commands are `check`, `test` and `build`.
 | `render` | AST + fixtures → DOM | `core` |
 | `export-vue`, `export-react` | AST → code | `core` |
 | `editor` | Iframe canvas, selection layer, panels | `core`, `render`, exporters |
-| `mcp` | Tools over `core` | `core`, `render`, exporters |
+| `mcp` | Tools over `core`, and the only file system access | `core`, `render`, exporters |
 
 Ask before: adding a dependency, adding syntax to the format, or adding a package.
 

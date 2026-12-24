@@ -4,7 +4,13 @@
       "total": "1,350.00 €",
       "lines": [
         { "id": "l1", "concept": "Design", "quantity": 3, "amount": "900.00 €" },
-        { "id": "l2", "concept": "Review", "quantity": 1, "amount": "450.00 €", "note": "Remote session" }
+        {
+          "id": "l2",
+          "concept": "Review",
+          "quantity": 1,
+          "amount": "450.00 €",
+          "note": "Remote session"
+        }
       ]
     }
   },

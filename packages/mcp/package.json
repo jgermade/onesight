@@ -1,0 +1,28 @@
+{
+  "name": "@onesight/mcp",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@onesight/core": "0.0.0",
+    "zod": "^4.6.7"
+  },
+  "bin": {
+    "onesight-mcp": "./dist/cli.js"
+  }
+}

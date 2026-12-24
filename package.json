@@ -6,7 +6,8 @@
     "packages/core",
     "packages/render",
     "packages/export-vue",
-    "packages/export-react"
+    "packages/export-react",
+    "packages/mcp"
   ],
   "engines": {
     "node": ">=22"

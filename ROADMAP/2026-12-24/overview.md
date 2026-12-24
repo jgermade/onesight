@@ -25,7 +25,7 @@ Packages, boundaries and invariants are in [`STACK.md`](../../STACK.md).
 The format is specified in [`docs/format.md`](../../docs/format.md).
 
 - Operations, all reversible: `insert`, `move`, `remove`, `setAttr`, `setText`,
-  `setStyle`, `addProp`, `addVariant`.
+  `setStyle`, `addProp`, `addVariant`, plus `create`, `setFixture` and `setType`.
 - MCP tools: `list_components`, `read_component`, `get_selection`, `apply_ops`,
   `screenshot`, `export`.
 
@@ -56,7 +56,7 @@ gantt
     Format               :done, f0, 2026-12-28, 7d
     Core                 :done, f1, after f0, 14d
     Render and export    :done, f2, after f1, 14d
-    Operations and MCP   :f3a, after f1, 5d
+    Operations and MCP   :done, f3a, after f1, 5d
     MCP output           :f3b, after f2, 2d
     Editor               :f4, after f2, 30d
     Svelte and jq79      :f5, after f2, 10d

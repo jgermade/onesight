@@ -47,7 +47,7 @@ export interface ProjectAnalysis {
   readonly signatures: ReadonlyMap<string, Signature>
 }
 
-const COMPONENT_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/
+export const COMPONENT_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/
 
 export const BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
   'allowfullscreen', 'async', 'autofocus', 'autoplay', 'checked', 'controls', 'default', 'defer', 'disabled',

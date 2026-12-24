@@ -7,6 +7,11 @@
     "props": { "id": "email", "label": "Email", "value": "ada@example.com", "required": true }
   },
   "error": {
-    "props": { "id": "email", "label": "Email", "value": "ada@", "error": "Enter a complete address" }
+    "props": {
+      "id": "email",
+      "label": "Email",
+      "value": "ada@",
+      "error": "Enter a complete address"
+    }
   }
 }

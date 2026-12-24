@@ -1,3 +1,4 @@
+import type { Span } from './ast.js'
 import { FormatError } from './diagnostics.js'
 import type { Path } from './expression.js'
 import { isCamelCase } from './expression.js'
@@ -57,10 +58,28 @@ export function parseProps(source: string): readonly Prop[] {
 
 /** Parses `types.ts`: exported interfaces only. Throws `FormatError`. */
 export function parseTypes(source: string): TypeTable {
+  const { table } = scanInterfaces(source)
+  for (const [name, members] of table) {
+    for (const [member, { type }] of members) {
+      const unknown = unknownType(type, table)
+      if (unknown) throw new FormatError('unknown-type', `${name}.${member} uses "${unknown}", which is not declared.`)
+    }
+  }
+  return table
+}
+
+/** Where each interface of `types.ts` is. Throws `FormatError`. */
+export function interfaceSpans(source: string): ReadonlyMap<string, Span> {
+  return scanInterfaces(source).spans
+}
+
+function scanInterfaces(source: string): { table: Map<string, Members>; spans: Map<string, Span> } {
   const scanner = new Scanner(source, 'invalid-types')
   const table = new Map<string, Members>()
+  const spans = new Map<string, Span>()
   while (!scanner.done()) {
     if (scanner.take(';')) continue
+    const start = scanner.offset()
     if (scanner.identifier('"export interface"') !== 'export' || scanner.identifier('"interface"') !== 'interface') {
       scanner.fail('Only "export interface" declarations are allowed.')
     }
@@ -80,14 +99,9 @@ export function parseTypes(source: string): TypeTable {
       }
     }
     table.set(name, members)
+    spans.set(name, { start, end: scanner.offset() })
   }
-  for (const [name, members] of table) {
-    for (const [member, { type }] of members) {
-      const unknown = unknownType(type, table)
-      if (unknown) throw new FormatError('unknown-type', `${name}.${member} uses "${unknown}", which is not declared.`)
-    }
-  }
-  return table
+  return { table, spans }
 }
 
 /** The name of a type that is referenced but not declared, if any. */
@@ -151,7 +165,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 export function printType(type: Type): string {
   switch (type.kind) {
     case 'union':
-      return type.values.map((value) => `'${value}'`).join(' | ')
+      return type.values.map(printString).join(' | ')
     case 'named':
       return type.name
     case 'array':
@@ -159,6 +173,16 @@ export function printType(type: Type): string {
     default:
       return type.kind
   }
+}
+
+/** A prop as it is written in `props`. */
+export function printProp({ name, type, optional, default: value }: Prop): string {
+  const suffix = value === undefined ? '' : ` = ${typeof value === 'string' ? printString(value) : value}`
+  return `${name}${optional ? '?' : ''}: ${printType(type)}${suffix}`
+}
+
+function printString(value: string): string {
+  return value.includes("'") ? `"${value}"` : `'${value}'`
 }
 
 const PRIMITIVES: ReadonlyMap<string, Type> = new Map<string, Type>([
@@ -174,6 +198,11 @@ class Scanner {
 
   fail(message: string): never {
     throw new FormatError(this.code, message, { start: this.position, end: this.position })
+  }
+
+  /** Position after the last token taken, or of the next one after `done`. */
+  offset(): number {
+    return this.position
   }
 
   done(): boolean {
