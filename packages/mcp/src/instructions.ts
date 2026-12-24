@@ -1,5 +1,5 @@
 /** What a client needs to know about the format. The full specification is docs/format.md. */
-export const INSTRUCTIONS = `Design components in a generic HTML format that exports to Vue and React.
+export const INSTRUCTIONS = `Design components in a generic HTML format that exports to Vue, React, Svelte and jq79.
 Change them only with apply_ops, never by editing files. Start with list_components to reuse
 components, types and tokens, and call read_component before changing one.
 

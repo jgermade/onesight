@@ -40,6 +40,7 @@ The format is specified in [`docs/format.md`](../../docs/format.md).
 | 3b. MCP output | `screenshot`, `export` | Both tools work on every example |
 | 4. Editor | Selection, tree, flex/grid styles, undo; `get_selection` | A component with two variants is created with the mouse only |
 | 5. Extras | Svelte and jq79 exporters | The examples export and render |
+| 6. Pages | Sections of an Astro site, with its content: see [`pages.md`](./pages.md) | The home page of `igermade-web` is edited in onesight |
 
 The MCP comes before the editor because it is cheaper and exercises the operations.
 
@@ -59,7 +60,14 @@ gantt
     Operations and MCP   :done, f3a, after f1, 5d
     MCP output           :done, f3b, after f2, 2d
     Editor               :done, f4, after f2, 30d
-    Svelte and jq79      :f5, after f2, 10d
+    Svelte and jq79      :active, f5, after f4, 10d
+    section Pages
+    Site settings        :f6a, after f5, 4d
+    Content in YAML      :f6b, after f6a, 6d
+    Rich text            :f6c, after f6a, 4d
+    Astro exporter       :f6d, after f6c, 4d
+    Migration of a page  :f6e, after f6d f6b, 5d
+    Responsive styles    :f6f, after f6e, 3d
 ```
 
 Durations are indicative and were not re-estimated after composition was added, which

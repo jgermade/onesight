@@ -122,6 +122,28 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
       hidden: { props: { people: [], show: false }, slots: { inner: 'inner', default: '<b>given</b>' } },
     }),
   },
+  // Its slots have the names of those that it fills.
+  'x-forward': {
+    html: `<template component="x-forward" props="event: string; value: string">
+      <div>
+        <x-box on-toggle="open(value)"><template slot="icon"><slot name="icon">{event}</slot></template><slot></slot></x-box>
+        <x-field value="{value}" text="plain" on-pageChange="open($value)"></x-field>
+        <input type="text" value="{value}" on-input="typed($value)">
+      </div>
+    </template>`,
+    css: '',
+    fixtures: JSON.stringify({
+      default: { props: { event: 'e', value: 'v {{ x }} "q"' } },
+      filled: { props: { event: 'e', value: '' }, slots: { icon: '<b>i</b>', default: 'content' } },
+    }),
+  },
+  'x-field': {
+    html: `<template component="x-field" props="value: string; text: string">
+      <p title="&#125;&#125; &#123;&#123; value">{value} {text} <button type="button" on-click="pageChange(value)">&#123;&#123; go &#125;&#125;</button></p>
+    </template>`,
+    css: '',
+    fixtures: JSON.stringify({ default: { props: { value: 'a', text: 'b' } } }),
+  },
   // The documented way to hide the wrapper of a slot that nobody filled.
   'x-footer': {
     html: `<template component="x-footer" props="label: string">

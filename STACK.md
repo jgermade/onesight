@@ -14,7 +14,8 @@ The product name is pending; `onesight` is the repository name.
 ## Status
 
 Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) and 4
-(editor) are complete. Phase 5 (Svelte and jq79 exporters) has not started.
+(editor) are complete. Phase 5 (Svelte and jq79 exporters) is in progress: in
+jq79, components with slots in a table do not work. Phase 6 (pages) is planned.
 
 ## Stack
 
@@ -27,7 +28,7 @@ uses Vue + Vite. Components are files in the repository; there is no remote back
 `playwright` is exact because each one needs its own build of Chromium. Its accessibility
 checks come from `@a11y-checker/sdk`, a project of the same author, bundled in the build.
 `editor` is a static page that `mcp` serves; its dependencies are bundled in the build.
-Vue, React, Vite and Playwright are development dependencies of the root.
+Vue, React, Svelte, jq79, Vite and Playwright are development dependencies of the root.
 
 ## Commands
 
@@ -72,7 +73,7 @@ The verification commands are `check`, `test` and `build`.
 |---|---|---|
 | `core` | Parser, AST, validation, serializer, model, scoped CSS, operations | nothing in the repo |
 | `render` | AST + fixtures → DOM | `core` |
-| `export-vue`, `export-react` | AST → code | `core` |
+| `export-vue`, `export-react`, `export-svelte`, `export-jq79` | AST → code | `core` |
 | `editor` | Iframe canvas, selection layer, panels | `core`, `render`, exporters |
 | `mcp` | Tools over `core`, and the only file system access | `core`, `render`, exporters, the built `editor` |
 

@@ -238,10 +238,10 @@ describe('check_accessibility', () => {
 })
 
 describe('export', () => {
-  it.each(['vue', 'react'])('returns the %s code of a component', async (target) => {
+  it.each([['vue', 'vue'], ['react', 'tsx'], ['svelte', 'svelte'], ['jq79', 'html']])('returns the %s code of a component', async (target, extension) => {
     const { text, failed } = await call('export', { target, component: 'user-list' })
     expect(failed).toBe(false)
-    expect(text).toContain(`--- user-list/user-list.${target === 'vue' ? 'vue' : 'tsx'} ---`)
+    expect(text).toContain(`--- user-list/user-list.${extension} ---`)
     expect(text).not.toContain('app-button')
   })
 

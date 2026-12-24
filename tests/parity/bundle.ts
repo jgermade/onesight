@@ -2,7 +2,9 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { ProjectSource } from '@onesight/core'
+import { jq79 } from 'jq79/vite'
 import { pascalCase } from '@onesight/core'
+import { svelte } from '@sveltejs/vite-plugin-svelte'
 import vue from '@vitejs/plugin-vue'
 import { build } from 'vite'
 import type { Case } from './cases.js'
@@ -10,7 +12,7 @@ import type { Case } from './cases.js'
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 const work = join(root, '.tmp/parity')
 
-export type Target = 'preview' | 'vue' | 'react'
+export type Target = 'preview' | 'vue' | 'react' | 'svelte' | 'jq79'
 
 export interface Page {
   readonly script: string
@@ -36,7 +38,7 @@ export async function bundle(target: Target, directory: string, entry: string): 
     root: directory,
     configFile: false,
     logLevel: 'error',
-    plugins: [vue()],
+    plugins: [vue(), ...(target === 'svelte' ? [svelte({ configFile: false, compilerOptions: { dev: true } })] : []), ...(target === 'jq79' ? [jq79()] : [])],
     resolve: { conditions: ['onesight-source', 'module', 'browser', 'import', 'default'] },
     // Development builds, so that the frameworks report their warnings.
     mode: 'development',
@@ -98,5 +100,39 @@ let root: any
   const listeners = Object.fromEntries(events[name].map((event: string) => ['on' + event[0]!.toUpperCase() + event.slice(1), (value: unknown) => log(event, value)]))
   root = createRoot(element)
   flushSync(() => root.render(createElement(components[name], { ...props, ...listeners })))
+}`
+}
+
+export function svelteEntry(cases: readonly Case[], events: Readonly<Record<string, readonly string[]>>): string {
+  return `
+import { flushSync, mount, unmount } from 'svelte'
+import './tokens.css'
+${cases.map(({ wrapper }) => `import ${pascalCase(wrapper)} from './${wrapper}/${wrapper}.svelte'`).join('\n')}
+const components = { ${cases.map(({ wrapper }) => `'${wrapper}': ${pascalCase(wrapper)}`).join(', ')} }
+const events = ${JSON.stringify(events)}
+let app
+window.mount = (name, props, element, log) => {
+  if (app) unmount(app)
+  const listeners = Object.fromEntries(events[name].map((event) => ['on' + event[0].toUpperCase() + event.slice(1), (value) => log(event, value)]))
+  app = mount(components[name], { target: element, props: { ...props, ...listeners } })
+  flushSync()
+}`
+}
+
+export function jq79Entry(cases: readonly Case[], events: Readonly<Record<string, readonly string[]>>): string {
+  return `
+import './tokens.css'
+${cases.map(({ wrapper }) => `import ${pascalCase(wrapper)} from './${wrapper}/${wrapper}.html'`).join('\n')}
+const components = { ${cases.map(({ wrapper }) => `'${wrapper}': ${pascalCase(wrapper)}`).join(', ')} }
+const events = ${JSON.stringify(events)}
+const kebab = (name) => name.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase())
+let app
+window.mount = async (name, props, element, log) => {
+  app?.destroy()
+  element.replaceChildren()
+  app = components[name].clone?.() ?? components[name]
+  for (const event of events[name]) app.on(kebab(event), (_, value) => log(event, value))
+  app.mount(element, props)
+  await new Promise((resolve) => setTimeout(resolve, 20))
 }`
 }

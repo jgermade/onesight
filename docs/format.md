@@ -232,18 +232,21 @@ static HTML. Each case must satisfy the declared props, without unknown members.
 
 Exporters and the preview work from the model that `compileProject` builds, which has
 whitespace, types and optional paths already resolved. `tests/parity` runs the preview,
-Vue and React in Chromium and compares DOM, pixels and events.
+Vue, React, Svelte and jq79 in Chromium and compares DOM, pixels and events.
 
 | Case | Difference | What the exporter does |
 |---|---|---|
-| Whitespace | JSX drops line breaks, jq79 keeps all | Print text and its neighbors on one line; jq79: strip dropped whitespace |
+| Whitespace | JSX drops line breaks, Svelte makes them a space, jq79 keeps all | Print text and its neighbors on one line; Svelte and jq79: break lines inside the tags |
 | `if="users.length"` | `0 && …` prints `0` in React | Ternary |
 | Path through a missing value | Throws in Vue and React | `?.` where a step is optional |
 | Missing optional boolean prop | Vue makes it `false` | Default of `undefined` |
 | Filled slot that renders nothing | Vue shows the fallback | Vue: an empty text in the slot |
 | `value` and `checked` without a listener | React warns | Empty `onChange` |
-| `<template if>`, `<template each>` | jq79 does not render a nested `<template>` | jq79: move the directive onto each child |
-| `<slot>` in `<table>` | jq79 parses as HTML, which moves it out of the table | jq79: unresolved, phase 5 |
+| A slot filled with its own name | In Svelte, a snippet hides the prop of the same name | Svelte: declare the snippet before the tag |
+| `<template if>`, `<template each>` | jq79 does not render a nested `<template>` | jq79: move the directive onto each child, or a `Group` component |
+| Props named `value`, `text`, … | jq79 reads them as directives | jq79: `:props="{ value: … }"` |
+| Events of a component | In jq79 they also go up through the DOM | jq79: `.stop` where they are heard |
+| `<slot>` in `<table>` | jq79 parses as HTML, which moves it out of the table | jq79: unresolved, reported on export |
 
 Known differences that remain. The first three are reported as warnings on export:
 
@@ -253,6 +256,14 @@ Known differences that remain. The first three are reported as warnings on expor
 - **React:** `focus` and `blur` bubble, so on a container they also fire for its children.
 - **React:** a field with a `value` expression goes back to it if the parent does not
   update it. In Vue and the preview the typed text stays.
+- **Svelte:** elements where HTML does not allow them, such as a `<div>` in a `<p>`, do
+  not compile.
+- **jq79:** event names are written `page-change`, because HTML does not keep their case.
+- **jq79:** each component has a box, `<c79-user-card>`, with `display: contents`. CSS that
+  depends on what is next to the root element, such as `.item + .item`, does not match.
+  Reported on export.
+- **jq79:** a slot, a component or a list of several elements directly in a `<table>`,
+  `<tbody>`, `<tr>` or `<select>` ends up out of place. Reported on export.
 
 ## Examples
 

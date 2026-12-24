@@ -7,7 +7,9 @@ import type { ComponentSource, ProjectDiagnostic, ProjectSource } from '@onesigh
 import {
   compileProject, nodeAt, outline, parse, positionAt, printNodePath, printProp, printType, projectFiles, serialize, validateProject,
 } from '@onesight/core'
+import { exportJq79 } from '@onesight/export-jq79'
 import { exportReact } from '@onesight/export-react'
+import { exportSvelte } from '@onesight/export-svelte'
 import { exportVue } from '@onesight/export-vue'
 import { z } from 'zod'
 import { checkAccessibility, takeScreenshots } from './browser.js'
@@ -19,6 +21,8 @@ import { operationSchema } from './schema.js'
 import type { Selection } from './selection.js'
 import { applyChange, queueOf, revisionOf } from './workspace.js'
 
+const EXPORTERS = { vue: exportVue, react: exportReact, svelte: exportSvelte, jq79: exportJq79 }
+const TARGETS = Object.keys(EXPORTERS) as (keyof typeof EXPORTERS)[]
 const MAX_SHOTS = 8
 /** How long the editor may take to follow a change, in milliseconds. */
 const EDITOR_DELAY = 2000
@@ -157,21 +161,21 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
   server.registerTool('export', {
     title: 'Export to a framework',
     description: output === undefined
-      ? 'Return the code of a component for Vue or React. Never edit exported code by hand.'
-      : 'Write all components as Vue or React code to the output directory. Never edit exported code by hand.',
+      ? 'Return the code of a component for Vue, React, Svelte or jq79. Never edit exported code by hand.'
+      : 'Write all components as Vue, React, Svelte or jq79 code to the output directory. Never edit exported code by hand.',
     inputSchema: {
-      target: z.enum(['vue', 'react']),
+      target: z.enum(TARGETS),
       ...(output === undefined && { component: z.string() }),
     },
     annotations: { readOnlyHint: output === undefined, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  }, ({ target, component }: { target: 'vue' | 'react'; component?: string | undefined }) => run(async () => {
+  }, ({ target, component }: { target: keyof typeof EXPORTERS; component?: string | undefined }) => run(async () => {
     const project = await loadProject(directory)
     if (component !== undefined && !Object.hasOwn(project.components, component)) {
       return failure(unknownComponent(project, component))
     }
     const compiled = compileProject(project)
     if (!compiled.ok) return failure(problems(project, compiled.diagnostics).join('\n\n'))
-    const { files, warnings } = target === 'vue' ? exportVue(compiled.project) : exportReact(compiled.project)
+    const { files, warnings } = EXPORTERS[target](compiled.project)
     if (output === undefined) {
       const own = Object.entries(files).filter(([file]) => file.startsWith(`${component}/`))
       const ownWarnings = warnings.filter((warning) => warning.startsWith(`${component}: `))

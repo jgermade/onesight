@@ -2,14 +2,16 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compileProject } from '@onesight/core'
+import { exportJq79 } from '@onesight/export-jq79'
 import { exportReact } from '@onesight/export-react'
+import { exportSvelte } from '@onesight/export-svelte'
 import { exportVue } from '@onesight/export-vue'
 import type { Browser, Page as BrowserPage } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadExamples } from '../../packages/core/test/examples.js'
 import type { Target } from './bundle.js'
-import { bundle, previewEntry, reactEntry, root, vueEntry, writeFiles } from './bundle.js'
+import { bundle, jq79Entry, previewEntry, reactEntry, root, svelteEntry, vueEntry, writeFiles } from './bundle.js'
 import { withCases } from './cases.js'
 import { STRESS, STRESS_TYPES } from './stress.js'
 
@@ -24,11 +26,16 @@ if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics, null, 2))
 const events = Object.fromEntries([...compiled.project.components].map(([name, model]) => [name, [...model.events.keys()]]))
 const vue = exportVue(compiled.project)
 const react = exportReact(compiled.project)
-const TARGETS: readonly Target[] = ['preview', 'vue', 'react']
+const svelte = exportSvelte(compiled.project)
+const jq79 = exportJq79(compiled.project)
+const TARGETS: readonly Target[] = ['preview', 'vue', 'react', 'svelte', 'jq79']
+
+/** The browser parses the files of jq79 as HTML, which does not allow a slot in a table. */
+const JQ79_CANNOT = new Set(['invoice-table'])
 
 let browser: Browser
 const pages = {} as Record<Target, BrowserPage>
-const messages: Record<Target, string[]> = { preview: [], vue: [], react: [] }
+const messages: Record<Target, string[]> = { preview: [], vue: [], react: [], svelte: [], jq79: [] }
 let reactDirectory: string
 
 beforeAll(async () => {
@@ -37,6 +44,8 @@ beforeAll(async () => {
     preview: await bundle('preview', writeFiles('preview', { 'empty.txt': '' }), previewEntry(project)),
     vue: await bundle('vue', writeFiles('vue', vue.files), vueEntry(cases)),
     react: await bundle('react', reactDirectory, reactEntry(cases, events)),
+    svelte: await bundle('svelte', writeFiles('svelte', svelte.files), svelteEntry(cases, events)),
+    jq79: await bundle('jq79', writeFiles('jq79', jq79.files), jq79Entry(cases, events)),
   }
   browser = await chromium.launch()
   for (const target of TARGETS) {
@@ -70,10 +79,12 @@ async function capture(target: Target, name: string, props: unknown, slots: unkn
     state.log = []
     await state.mount(name, props, element, (event: string, value: unknown) => state.log.push(`${event}: ${JSON.stringify(value)}`), slots)
 
-    /** The DOM as text, without comments, scope marks or how a field got its value. */
+    /** The DOM as text, without comments, scope marks, boxes of jq79 or how a field got its value. */
     const print = (node: Node): string => {
       if (node.nodeType === Node.TEXT_NODE) return (node as Text).data
       if (!(node instanceof Element)) return ''
+      // jq79 renders each component in a box, which its styles make invisible.
+      if (node.hasAttribute('data-c79-box')) return [...node.childNodes].map(print).join('')
       const field = node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
       const attributes = [...node.attributes]
         .filter(({ name }) => !/^data-[vc]-/.test(name) && !(field && ['value', 'checked'].includes(name)))
@@ -131,10 +142,10 @@ async function pixelDifference(a: string, b: string): Promise<number> {
 }
 
 describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
-  it('looks and behaves the same in the preview, Vue and React', async () => {
+  it('looks and behaves the same in the preview and every framework', async () => {
     const preview = await capture('preview', wrapper, props)
     expect(preview.dom).not.toBe('')
-    for (const target of ['vue', 'react'] as const) {
+    for (const target of TARGETS.slice(1).filter((name) => name !== 'jq79' || !JQ79_CANNOT.has(component))) {
       const shot = await capture(target, wrapper, props)
       expect(messages[target], `${target} warnings`).toEqual([])
       expect(shot.dom, `${target} DOM`).toBe(preview.dom)
@@ -203,7 +214,12 @@ describe('exported code', () => {
   })
 
   it('reports where a framework cannot follow the format', () => {
-    expect([...react.warnings, ...vue.warnings]).toEqual([])
+    expect([...react.warnings, ...vue.warnings, ...svelte.warnings]).toEqual([])
+    const own = jq79.warnings.filter((warning) => !warning.startsWith('case-'))
+    expect(own.filter((warning) => warning.includes('cannot parse')).every((warning) => warning.startsWith('invoice-table: '))).toBe(true)
+    expect(own.filter((warning) => !warning.includes('cannot parse'))).toEqual([
+      'x-names: "p:first-child::before" depends on what is next to the component, which in jq79 has a box of its own.',
+    ])
     const fixtures = JSON.stringify({ default: { props: {} } })
     const result = compileProject({
       types: '',
