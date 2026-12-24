@@ -12,6 +12,8 @@ exports to several frameworks.
 - Component-oriented, with MCP and a good WYSIWYG editor.
 - Own generic format: HTML with markup for slots, conditionals, lists and events.
 - Exportable to React, Vue, Svelte and jq79.
+- Version 1 includes composition: a component can use other components.
+- Data types live in one shared `types.ts`; slots have no per-item or "is filled" support.
 
 ## Proposed
 
@@ -63,7 +65,8 @@ gantt
     Svelte and jq79      :f5, after f2, 10d
 ```
 
-Durations are indicative.
+Durations are indicative and were not re-estimated after composition was added, which
+affects phases 1, 2 and 4.
 
 ## Out of the MVP
 

@@ -1,6 +1,6 @@
 # Component format
 
-Version 0, draft. Sections marked **[open]** depend on a question in the last section.
+Version 1. Changes to the syntax need a decision in `RECORD/`.
 
 ## Files
 
@@ -10,7 +10,7 @@ attribute are the same name.
 ```
 components/
 ├── tokens.css                  shared design tokens (CSS custom properties)
-├── types.ts                    shared data types [open: Q1]
+├── types.ts                    shared data types
 └── user-list/
     ├── user-list.html
     ├── user-list.css
@@ -61,6 +61,15 @@ string  = "'" , { character } , "'" ;
 - Props, slots and exported event handlers share one namespace, because in React all
   three are props. A prop `header` and a slot `header`, or a prop `onSelect` and an
   event `select`, are an error.
+
+## Data types
+
+`types.ts` holds the types that props refer to, one file per project.
+
+- Only `export interface` declarations: no imports, `extends`, generics or functions.
+- Members use the prop types above and may be optional (`note?: string`).
+- A type name that is not declared there, or a path through a member that does not
+  exist (`user.emial`), is a validation error.
 
 ## Expressions
 
@@ -117,8 +126,9 @@ second `if` with the negated condition.
 - `<slot></slot>` is the default slot and `<slot name="header">…</slot>` a named one.
   Names are camelCase; children are the fallback.
 - Each name appears at most once in a component.
-- A slot inside `each` is an error. **[open: Q3]**
-- A component cannot ask whether a slot was filled. **[open: Q3]**
+- A slot inside `each` is an error. To customize rows, use a component inside the list.
+- A component cannot ask whether a slot was filled. Hide an empty wrapper with CSS
+  (`.footer:empty { display: none }`); to be tested in phase 2.
 - Slot content belongs to whoever writes it: the component's scoped CSS does not
   reach it. Fallback content belongs to the component.
 
@@ -225,12 +235,3 @@ behavior, to be tested in phase 2.
 | [`invoice-table`](../examples/invoice-table/invoice-table.html) | Table with slots, lists and conditionals where HTML would not allow them; composition |
 | [`tab-bar`](../examples/tab-bar/tab-bar.html) | Selection without comparisons, `aria-*` |
 | [`text-field`](../examples/text-field/text-field.html) | Form value in an event, optional props |
-
-## Open questions
-
-The draft follows the first option of each.
-
-- **Q1. Where do data types live?** A shared `types.ts` holding interfaces only; or
-  inline object types in `props`; or names left opaque, which gives up checking paths.
-- **Q3. Slots: do we need per-item slots and "was it filled"?** Neither in version 1;
-  or `if="$slots.footer"` only; or both.

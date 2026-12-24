@@ -13,7 +13,7 @@ The product name is pending; `onesight` is the repository name.
 
 ## Status
 
-Phase 0 (format). There is no code, no package manifest and no toolchain yet.
+Phase 0 (format) is complete. There is no code, no package manifest and no toolchain yet.
 
 ## Stack (proposed, not confirmed)
 
