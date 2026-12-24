@@ -68,7 +68,7 @@ gantt
     Rich text            :done, f6c, after f7a, 4d
     Astro exporter       :done, f6d, after f6c, 4d
     Site as test bench   :done, f6e, after f6d f6b, 5d
-    Responsive styles    :f6f, after f6e, 3d
+    Responsive styles    :done, f6f, after f6e, 3d
     section Direct editing
     Box handles          :done, f7a, after f6b, 3d
     Size and text        :f7b, after f6f, 3d

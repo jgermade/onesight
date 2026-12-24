@@ -41,7 +41,7 @@ The hero of the site was written as a component, with the site's stylesheet as
 | 6c. Rich text (done) | The new type in `core`, the preview and all exporters | The title of the hero keeps its `<em>`, and unsafe tags are refused |
 | 6d. Astro exporter (done) | `export-astro`, checked against the preview like the others | The examples and the hero match |
 | 6e. Test bench (done) | The whole site of `igermade-web` in a local copy, with the code exported by the editor. It is for trying onesight on a real site and is not pushed | Every built page matches the current one in the 4 languages, at 3 widths |
-| 6f. Responsive styles | New `@media` rules from the style panel | A section is adapted to mobile without writing CSS |
+| 6f. Responsive styles (done) | New `@media` rules from the style panel | A section is adapted to mobile without writing CSS |
 
 6a to 6d do not touch `igermade-web`. 6e works on a copy and never pushes there.
 

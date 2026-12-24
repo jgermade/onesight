@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { DataPath, ListChange, NodePath, Operation } from '@onesight/core'
-import { readFixtures, resolveFixture, serialize } from '@onesight/core'
+import { readFixtures, resolveFixture, serialize, widthLimit } from '@onesight/core'
 import type { Items } from '@onesight/render'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import CanvasView from './CanvasView.vue'
@@ -21,7 +21,7 @@ import { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, pla
 import { useProject } from './project'
 import type { Rendered } from './rendered'
 import type { Row } from './tree'
-import { freeClass } from './rules'
+import { freeClass, keyOf, queryFor } from './rules'
 import { classesOf, contains, follow, idOf, nodeOf, rowsOf } from './tree'
 import type { ShownValue } from './values'
 import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
@@ -145,6 +145,14 @@ const previewCss = ref<string>()
 /** The same while it is being saved: the next change starts from it. */
 const savingCss = ref<string>()
 const hint = ref('')
+/** While the canvas is narrow, whether style changes are still for every width. */
+const isEveryWidth = ref(false)
+const narrowQuery = computed(() => (width.value === undefined || !files.value ? undefined : queryFor(files.value.css, width.value)))
+const media = computed(() => (isEveryWidth.value ? undefined : narrowQuery.value))
+function setEveryWidth(value: boolean): void {
+  isEveryWidth.value = value
+  chosenRule.value = undefined
+}
 function setRule(key: string): void {
   chosenRule.value = key
 }
@@ -153,7 +161,7 @@ function styleAlone(): void {
   const [node, row] = [selectedNode.value, selectedRow.value]
   if (node?.type !== 'element' || !row || !files.value) return
   const name = freeClass(node.name, files.value.html, files.value.css)
-  chosenRule.value = `.${name}`
+  chosenRule.value = keyOf({ selector: `.${name}`, ...(media.value !== undefined && { media: media.value }) })
   change([{ op: 'setAttr', node: row.path, name: 'class', value: [...classesOf(node), name].join(' ') }])
 }
 function setPreview(css: string | undefined): void {
@@ -223,6 +231,7 @@ function setRendered(value: Rendered): void {
 }
 function setWidth(value: number | undefined): void {
   width.value = value
+  setEveryWidth(false)
 }
 function setFixture(event: Event): void {
   fixtureName.value = (event.currentTarget as HTMLSelectElement).value
@@ -511,6 +520,12 @@ watch([component, html], ([name, after], [previous, before]) => {
             {{ label }}
           </button>
         </div>
+        <div v-if="narrowQuery" class="joined" role="group" aria-label="Style changes are for">
+          <button type="button" :aria-pressed="!isEveryWidth" :title="`Style changes only apply with ${narrowQuery}`" @click="setEveryWidth(false)">
+            Up to {{ widthLimit(narrowQuery) }}px
+          </button>
+          <button type="button" :aria-pressed="isEveryWidth" title="Style changes apply at every width" @click="setEveryWidth(true)">Every width</button>
+        </div>
       </header>
 
       <p v-if="!connected" class="alert" role="alert">Not connected. Check that the onesight process is running.</p>
@@ -560,12 +575,12 @@ watch([component, html], ([name, after], [previous, before]) => {
           <HandlesLayer
             v-if="selectedElement && !isInstance && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected}`"
             :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
-            :rendered="rendered" :rule="chosenRule" :layout="layout" @preview="setPreview" @save="saveStyle" @hint="setHint"
+            :rendered="rendered" :rule="chosenRule" :media="media" :layout="layout" @preview="setPreview" @save="saveStyle" @hint="setHint"
           />
           <QuickMenu
             v-if="selectedElement && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected} menu`" @alone="styleAlone"
             :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
-            :rendered="rendered" :rule="chosenRule" :layout="layout" @preview="setPreview" @save="saveStyle"
+            :rendered="rendered" :rule="chosenRule" :media="media" :layout="layout" @preview="setPreview" @save="saveStyle"
           >
             <NodeTools
               v-if="canRemove" :what="selectedItem ? 'item' : 'element'" :can-move-back="canMove(-1)" :can-move-forward="canMove(1)"
@@ -609,8 +624,8 @@ watch([component, html], ([name, after], [previous, before]) => {
         />
         <StylePanel
           v-if="selectedNode.type === 'element' && selectedElement && !isInstance && rendered"
-          :key="`${component} ${selectedRow.id} styles`" :node="selectedNode" :element="selectedElement" :root="rootNode"
-          :path="selectedRow.path" :html="html" :css="files.css" :tokens="`${source!.tokens}\n${siteStyles}`" :rendered="rendered" :rule="chosenRule" @change="change" @rule="setRule" @alone="styleAlone"
+          :key="`${component} ${selectedRow.id} ${width} ${isEveryWidth} styles`" :node="selectedNode" :element="selectedElement" :root="rootNode"
+          :path="selectedRow.path" :html="html" :css="files.css" :tokens="`${source!.tokens}\n${siteStyles}`" :rendered="rendered" :rule="chosenRule" :media="media" @change="change" @rule="setRule" @alone="styleAlone"
         />
         <section v-else-if="isInstance" class="group">
           <h3>Styles</h3>

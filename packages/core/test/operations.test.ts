@@ -125,6 +125,17 @@ describe('setStyle', () => {
     )
   })
 
+  it('puts a rule for some widths where it wins', () => {
+    const red = { selector: '.a', declarations: { color: 'red' } }
+    const block = (media: string): string => `@media ${media} {\n  .a {\n    color: red;\n  }\n}\n`
+    // The block that is there goes before the rule for every width.
+    const early = '@media (max-width: 767px) {\n  .b { gap: 1px }\n}\n.a { gap: 2px }\n'
+    expect(style(early, { ...red, media: '(max-width: 767px)' })).toBe(early + block('(max-width: 767px)'))
+    // A phone also matches the query for a tablet.
+    const phone = '.a { gap: 2px }\n@media (width < 768px) {\n  .a { gap: 1px }\n}\n'
+    expect(style(phone, { ...red, media: '(max-width: 1023px)' })).toBe(phone.replace('@media', `${block('(max-width: 1023px)')}@media`))
+  })
+
   it('removes a rule that becomes empty, and its media query', () => {
     const css = '.b { gap: 1px }\n@media (width < 9px) {\n  .a { color: red }\n}\n'
     expect(style(css, { selector: '.a', media: '(width <  9px)', declarations: { color: null } })).toBe('.b { gap: 1px }\n')

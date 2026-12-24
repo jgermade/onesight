@@ -20,6 +20,8 @@ const props = defineProps<{
   rendered: Rendered
   /** The rule that the user chose in the panel, if any. */
   rule: string | undefined
+  /** Query for the changes, if they are not for every width. */
+  media: string | undefined
   /** Changes when the canvas may have moved. */
   layout: object
 }>()

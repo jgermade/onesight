@@ -1,5 +1,6 @@
-import type { AtRule, Container, Root, Rule } from 'postcss'
+import type { AtRule, ChildNode, Container, Root, Rule } from 'postcss'
 import postcss from 'postcss'
+import { widthLimit } from './css.js'
 import type { Attribute, AttributeValue, ElementNode, Node } from './ast.js'
 import { getAttribute } from './ast.js'
 import { FormatError } from './diagnostics.js'
@@ -251,11 +252,20 @@ export function setStyle(
   let container: Root | AtRule = root
   let atRule: AtRule | undefined
   if (media !== undefined) {
-    atRule = root.nodes.find((node): node is AtRule =>
+    const isRule = (node: ChildNode): boolean => node.type === 'rule' && normalize(node.selector) === normalize(selector)
+    const blocks = root.nodes.filter((node): node is AtRule =>
       node.type === 'atrule' && node.name === 'media' && normalize(node.params) === normalize(media))
+    // A new rule only wins over the one for every width if it goes after it.
+    const plain = root.nodes.findLastIndex(isRule)
+    atRule = blocks.find((block) => block.nodes?.some(isRule)) ?? blocks.findLast((block) => root.index(block) > plain)
     if (!atRule) {
       atRule = postcss.atRule({ name: 'media', params: normalize(media), nodes: [], raws: { before: '\n', between: ' ', after: '\n' } })
-      append(root, atRule)
+      const limit = widthLimit(media)
+      // And before the ones for narrower screens, which have to win over it.
+      const narrower = limit === undefined ? undefined : root.nodes.find((node, index) =>
+        index > plain && node.type === 'atrule' && node.name === 'media' && (widthLimit(node.params) ?? Infinity) < limit)
+      if (narrower) root.insertBefore(narrower, atRule)
+      else append(root, atRule)
     }
     container = atRule
   }

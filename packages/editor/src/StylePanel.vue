@@ -23,6 +23,8 @@ const props = defineProps<{
   rendered: Rendered
   /** The rule chosen for the element, here or in the canvas. */
   rule: string | undefined
+  /** Query for the changes, if they are not for every width. */
+  media: string | undefined
 }>()
 const emit = defineEmits<{ change: [ops: Operation[]]; rule: [key: string]; alone: [] }>()
 
@@ -37,6 +39,9 @@ function matches(selector: string): boolean {
 
 const rules = computed(() => styleRules(props.css).filter(({ selector }) => matches(selector)))
 
+/** The plain look, not the one of a variant or a state. */
+const plain = computed(() => rules.value.findLast(({ selector, media }) => media === undefined && !/[[:]/.test(selector)))
+const narrow = computed<Target | undefined>(() => (props.media === undefined ? undefined : { selector: plain.value?.selector ?? suggestion.value, media: props.media }))
 const suggestion = computed(() => ownSelector(props.node, props.root))
 const targets = computed<Target[]>(() => {
   const quotes = (selector: string): string => selector.replaceAll('"', "'")
@@ -46,16 +51,15 @@ const targets = computed<Target[]>(() => {
     const shown = name.startsWith('data-') && value.kind === 'expression' ? props.element.getAttribute(name) : null
     return shown === null || !/^[\w-]+$/.test(shown) ? [] : [`${suggestion.value}[${name}='${shown}']`]
   })
-  return [...rules.value, ...[suggestion.value, ...classesOf(props.node).slice(1).map((name) => `.${name}`), ...variants].filter((selector) => !known.has(selector)).map((selector) => ({ selector }))]
+  const added = narrow.value && !rules.value.some((rule) => keyOf(rule) === keyOf(narrow.value!)) ? [narrow.value] : []
+  return [...rules.value, ...added, ...[suggestion.value, ...classesOf(props.node).slice(1).map((name) => `.${name}`), ...variants].filter((selector) => !known.has(selector)).map((selector) => ({ selector }))]
 })
 
 const chosen = ref(props.rule)
 watch(() => props.rule, (key) => { if (key !== undefined) chosen.value = key })
 const target = computed<Target>(() => {
   const found = targets.value.find((candidate) => keyOf(candidate) === chosen.value)
-  // By default the plain look, not the one of a variant or a state.
-  const plain = rules.value.findLast(({ selector, media }) => media === undefined && !/[[:]/.test(selector))
-  return found ?? plain ?? { selector: suggestion.value }
+  return found ?? narrow.value ?? plain.value ?? { selector: suggestion.value }
 })
 const rule = computed(() => rules.value.find((candidate) => keyOf(candidate) === keyOf(target.value)))
 const affected = computed(() => props.rendered.matching(target.value.selector))

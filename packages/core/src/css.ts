@@ -223,3 +223,10 @@ async function bundle(file: CssFile, reader: CssReader, parents: readonly string
   }
   return root
 }
+
+/** The widest viewport, in pixels, of a query that only has an upper limit. */
+export function widthLimit(media: string): number | undefined {
+  const [, wide, sign, narrow] = /^\(\s*(?:max-width\s*:\s*([\d.]+)px|width\s*(<=?)\s*([\d.]+)px)\s*\)$/.exec(media.trim()) ?? []
+  if (wide !== undefined) return Number(wide)
+  return narrow === undefined ? undefined : Number(narrow) - (sign === '<' ? 1 : 0)
+}

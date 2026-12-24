@@ -168,7 +168,8 @@ describe('the texts of the site', () => {
     await page.getByRole('button', { name: 'Link', pressed: true }).waitFor()
     await page.keyboard.press('Enter')
     await expect.poll(saved).toBe('<strong>Un</strong> gran <a href="/equipo/">equipo</a>')
-    expect(await preview('h2 [contenteditable]').count()).toBe(0)
+    // The file is written before the editor has its answer.
+    await expect.poll(() => preview('h2 [contenteditable]').count()).toBe(0)
   })
 
   const PAGE = '<template component="crew-page" props="title: string; users: User[]"><div class="page"><p>Static</p><user-list title="{title}" users="{users}"></user-list></div></template>'
@@ -870,6 +871,36 @@ describe('quick menu', () => {
     await expect.poll(() => css('app-button')).toBe(before.replace('background: var(--color-accent)', 'background: var(--color-danger)'))
     await page.getByRole('button', { name: 'Undo' }).click()
     await expect.poll(() => css('app-button')).toBe(before)
+  })
+
+  it('changes styles only for narrow screens, unless told otherwise', async () => {
+    await open('user-list')
+    const before = await css('user-list')
+    const scope = page.getByRole('group', { name: 'Style changes are for' })
+    expect(await scope.count()).toBe(0)
+    await page.getByRole('button', { name: 'Phone' }).click()
+    await pick('h2')
+    await menu().getByRole('button', { name: 'Text', exact: true }).click()
+    await menu().getByRole('button', { name: 'Center' }).click()
+    await expect.poll(() => css('user-list')).toBe(`${before}@media (max-width: 767px) {\n  .list h2 {\n    text-align: center;\n  }\n}\n`)
+    await expect.poll(() => style('h2', 'text-align')).toBe('center')
+    expect(await field('Rule').inputValue()).toBe('.list h2  @media (max-width: 767px)')
+    // The value of every width is not lost.
+    await page.keyboard.press('Escape')
+    await page.locator('.crumbs').getByRole('button', { name: 'section' }).click()
+    await fill('Color', 'red')
+    await expect.poll(() => css('user-list')).toContain('  .list {\n    color: red;')
+    expect(await css('user-list')).toContain(before)
+    await page.setViewportSize({ width: 1600, height: 800 })
+    await page.getByRole('button', { name: 'Fill' }).click()
+    await expect.poll(() => style('h2', 'text-align')).toBe('start')
+    expect(await scope.count()).toBe(0)
+    expect(await style('section', 'color')).not.toBe('rgb(255, 0, 0)')
+
+    await page.getByRole('button', { name: 'Tablet' }).click()
+    await scope.getByRole('button', { name: 'Every width' }).click()
+    await fill('Color', 'blue')
+    await expect.poll(() => css('user-list')).toContain(before.replace('color: var(--color-text)', 'color: blue'))
   })
 
   it('works with the keyboard, and refuses what is not a value', async () => {

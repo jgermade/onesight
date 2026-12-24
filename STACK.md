@@ -116,6 +116,10 @@ file in every language, or in the fixture. The copy gets an `id` of its own.
 A double click on a section, away from its texts, goes into its component. Escape, or the
 names at the top, go back to where the user was.
 
+With the canvas at the width of a phone or a tablet, style changes (panel, handles and quick
+menu) are only for screens up to that size: they go in an `@media` rule, with the step that the
+component already uses if it has one. "Every width", next to the widths, changes the plain rule.
+
 With the focus on a handle, the arrows change it by 1 and Page Up and Page Down by 10.
 
 With `--out <directory>` the `export` tool writes there; without it, it returns the code.
