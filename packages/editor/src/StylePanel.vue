@@ -6,6 +6,8 @@ import AddPair from './AddPair.vue'
 import ValueField from './ValueField.vue'
 import type { Rendered } from './rendered'
 import type { StyleField, StyleGroup } from './styles'
+import type { Target } from './rules'
+import { keyOf, ownSelector } from './rules'
 import { STYLE_GROUPS, tokensOf } from './styles'
 import { classesOf } from './tree'
 
@@ -20,10 +22,7 @@ const props = defineProps<{
   tokens: string
   rendered: Rendered
 }>()
-const emit = defineEmits<{ change: [ops: Operation[]] }>()
-
-type Target = Pick<StyleRule, 'selector' | 'media'>
-const keyOf = ({ selector, media }: Target): string => (media === undefined ? selector : `${selector}  @media ${media}`)
+const emit = defineEmits<{ change: [ops: Operation[]]; rule: [key: string] }>()
 
 /** `:hover` and the like cannot match now, but their rules are for this element. */
 function matches(selector: string): boolean {
@@ -36,13 +35,7 @@ function matches(selector: string): boolean {
 
 const rules = computed(() => styleRules(props.css).filter(({ selector }) => matches(selector)))
 
-/** Selector for a first rule of its own. */
-const suggestion = computed(() => {
-  const own = classesOf(props.node)[0]
-  if (own) return `.${own}`
-  const root = classesOf(props.root)[0]
-  return props.node === props.root || !root ? props.node.name : `.${root} ${props.node.name}`
-})
+const suggestion = computed(() => ownSelector(props.node, props.root))
 const targets = computed<Target[]>(() => {
   const quotes = (selector: string): string => selector.replaceAll('"', "'")
   const known = new Set(rules.value.filter(({ media }) => media === undefined).map(({ selector }) => quotes(selector)))
@@ -51,7 +44,7 @@ const targets = computed<Target[]>(() => {
     const shown = name.startsWith('data-') && value.kind === 'expression' ? props.element.getAttribute(name) : null
     return shown === null || !/^[\w-]+$/.test(shown) ? [] : [`${suggestion.value}[${name}='${shown}']`]
   })
-  return [...rules.value, ...[suggestion.value, ...variants].filter((selector) => !known.has(selector)).map((selector) => ({ selector }))]
+  return [...rules.value, ...[suggestion.value, ...classesOf(props.node).slice(1).map((name) => `.${name}`), ...variants].filter((selector) => !known.has(selector)).map((selector) => ({ selector }))]
 })
 
 const chosen = ref<string>()
@@ -86,6 +79,8 @@ const CLASS_NAMES: Readonly<Record<string, string>> = {
   div: 'box', p: 'text', h1: 'title', h2: 'title', h3: 'title', a: 'link', img: 'image', ul: 'list', ol: 'list', li: 'item',
 }
 const isPlain = computed(() => !props.node.attributes.some(({ name }) => name === 'class'))
+/** Whether another class would tell it apart from the other nodes with this rule. */
+const isShared = computed(() => affected.value.length > 1 && classesOf(props.node).length > 0)
 
 function addClass(): void {
   const base = CLASS_NAMES[props.node.name] ?? props.node.name
@@ -93,7 +88,9 @@ function addClass(): void {
   for (const [, names] of props.html.matchAll(/\sclass="([^"]*)"/g)) names!.split(/\s+/).forEach((name) => used.add(name))
   let name = base
   for (let number = 2; used.has(name); number++) name = `${base}-${number}`
-  emit('change', [{ op: 'setAttr', node: props.path, name: 'class', value: name }])
+  chosen.value = `.${name}`
+  emit('rule', chosen.value)
+  emit('change', [{ op: 'setAttr', node: props.path, name: 'class', value: [...classesOf(props.node), name].join(' ') }])
 }
 
 const problem = ref<string>()
@@ -117,6 +114,7 @@ function setStyle(property: string, value: string): void {
 
 function choose(event: Event): void {
   chosen.value = (event.currentTarget as HTMLSelectElement).value
+  emit('rule', chosen.value)
 }
 </script>
 
@@ -132,7 +130,7 @@ function choose(event: Event): void {
       </select>
     </div>
     <p v-if="affected.length > 1" class="hint">Changes {{ affected.length }} nodes.</p>
-    <button v-if="isPlain" type="button" class="action" @click="addClass">Add a class to style it alone</button>
+    <button v-if="isPlain || isShared" type="button" class="action" @click="addClass">Add a class to style it alone</button>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
   </section>
   <section v-for="group in groups" :key="`${group.name} ${keyOf(target)}`" class="group" :aria-label="group.name">

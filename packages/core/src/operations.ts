@@ -234,7 +234,8 @@ function setText(root: ElementNode, path: NodePath, text: string): ElementNode {
   })
 }
 
-function setStyle(
+/** Sets declarations of one rule, and creates it if needed. `null` removes one. Throws `TreeError`. */
+export function setStyle(
   css: string,
   selector: string,
   media: string | undefined,

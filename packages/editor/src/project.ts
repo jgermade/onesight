@@ -1,5 +1,5 @@
 import type { CompiledProject, DataPath, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
-import { compileProject } from '@onesight/core'
+import { compileProject, readContent } from '@onesight/core'
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 
 /** The site that the components are for. */
@@ -108,12 +108,35 @@ export function useProject() {
     return result
   }
 
-  function apply(component: string, ops: readonly Operation[]): Promise<string | undefined> {
-    return send('/api/ops', () => ({ component, revision: state.value?.revisions[component], ops }))
+  /** With a function, the operations start from what the changes before them left. */
+  function apply(component: string, ops: readonly Operation[] | ((project: ProjectSource) => Operation[])): Promise<string | undefined> {
+    return send('/api/ops', () => ({
+      component, revision: state.value?.revisions[component],
+      ops: typeof ops === 'function' ? ops(state.value!.project) : ops,
+    }))
   }
 
-  function setText(component: string, change: TextChange): Promise<string | undefined> {
-    return send('/api/text', () => ({ component, ...change }))
+  let lastText: TextChange | undefined
+
+  async function setText(component: string, change: TextChange): Promise<string | undefined> {
+    const addressOf = ({ language, file, key }: TextChange): string => JSON.stringify([language, file, key])
+    const saved = await send('/api/text', () => {
+      // Typed while the previous change of the same text was on its way: it goes after that
+      // one. Over a change of somebody else, it is still refused.
+      const isNext = lastText && addressOf(lastText) === addressOf(change) && lastText.before === change.before
+      const before = isNext && currentText(change) === lastText!.value ? lastText!.value : change.before
+      return { component, ...change, before }
+    })
+    if (saved !== undefined) lastText = change
+    return saved
+  }
+
+  function currentText({ language, file, key }: TextChange): unknown {
+    try {
+      return readContent({ file, key }, state.value?.project.content, language)
+    } catch {
+      return undefined
+    }
   }
 
   const client = crypto.randomUUID()

@@ -5,6 +5,7 @@ import type { Items } from '@onesight/render'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import CanvasView from './CanvasView.vue'
 import ContentPanel from './ContentPanel.vue'
+import HandlesLayer from './HandlesLayer.vue'
 import InsertPanel from './InsertPanel.vue'
 import NameForm from './NameForm.vue'
 import NodeTree from './NodeTree.vue'
@@ -90,8 +91,32 @@ const rootNode = computed(() => {
 /** The selected element in the canvas, if the example shows it. */
 const selectedElement = computed(() => {
   const row = selectedRow.value
-  return row?.kind === 'element' ? rendered.value?.element(row.path) : undefined
+  return row?.kind === 'element' ? rendered.value?.element(row.path, selectedItems.value) : undefined
 })
+/** The rule that the user chose for the selected element. */
+const chosenRule = ref<string>()
+/** Styles with a change from the canvas that is not saved yet. */
+const previewCss = ref<string>()
+/** The same while it is being saved: the next change starts from it. */
+const savingCss = ref<string>()
+const hint = ref('')
+function setRule(key: string): void {
+  chosenRule.value = key
+}
+function setPreview(css: string | undefined): void {
+  previewCss.value = css
+}
+function setHint(text: string): void {
+  hint.value = text
+}
+async function saveStyle(op: Operation): Promise<void> {
+  const shown = previewCss.value
+  savingCss.value = shown
+  if (component.value) await apply(component.value, [op])
+  if (savingCss.value === shown) savingCss.value = undefined
+  // If it was not saved, the canvas goes back. Another change may have started meanwhile.
+  if (previewCss.value === shown) previewCss.value = undefined
+}
 const isInstance = computed(() => selectedRow.value?.kind === 'instance')
 
 function select(id: string | undefined, items?: Items): void {
@@ -120,8 +145,9 @@ async function setValue({ label, value: before, source: place }: ShownValue, typ
   } else if (place.kind === 'content') {
     await setText(name, { language: language.value!, file: place.file, key: place.key, before, value })
   } else {
-    const { fixtures, current } = view.value
-    await apply(name, [{ op: 'setFixture', name: current, fixture: withFixtureValue(fixtures[current]!, place.path, value) }])
+    const { current } = view.value
+    await apply(name, (project) =>
+      [{ op: 'setFixture', name: current, fixture: withFixtureValue(readFixtures(project, name)[current]!, place.path, value) }])
   }
 }
 
@@ -283,6 +309,8 @@ watch(() => {
   if (next) setView(next)
 }, { immediate: true })
 
+watch([component, () => selectedRow.value?.id], () => { chosenRule.value = undefined })
+
 // Paths move when the document changes: follow the node.
 watch([component, html], ([name, after], [previous, before]) => {
   // What is being dragged is a path too.
@@ -377,6 +405,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         :component="view.component"
         :fixture="view.fixture"
         :site-styles="siteStyles"
+        :preview-css="previewCss"
         :margin="siteMargin"
         :width="width"
         :selected="selectedRow?.path"
@@ -393,7 +422,15 @@ watch([component, html], ([name, after], [previous, before]) => {
         @place="setPlace"
         @drop="drop"
         @rendered="setRendered"
-      />
+      >
+        <template #default="{ layout }">
+          <HandlesLayer
+            v-if="selectedElement && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected}`"
+            :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
+            :rendered="rendered" :rule="chosenRule" :layout="layout" @preview="setPreview" @save="saveStyle" @hint="setHint"
+          />
+        </template>
+      </CanvasView>
       <div v-else class="canvas"></div>
 
       <nav class="crumbs" aria-label="Selection">
@@ -403,6 +440,7 @@ watch([component, html], ([name, after], [previous, before]) => {
           </button>
         </template>
         <span v-else class="note">Click an element to select it.</span>
+        <span v-if="hint" class="keys">{{ hint }}</span>
       </nav>
     </main>
 
@@ -429,7 +467,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         <StylePanel
           v-if="selectedNode.type === 'element' && selectedElement && rendered"
           :key="`${component} ${selectedRow.id} styles`" :node="selectedNode" :element="selectedElement" :root="rootNode"
-          :path="selectedRow.path" :html="html" :css="files.css" :tokens="`${source!.tokens}\n${siteStyles}`" :rendered="rendered" @change="change"
+          :path="selectedRow.path" :html="html" :css="files.css" :tokens="`${source!.tokens}\n${siteStyles}`" :rendered="rendered" @change="change" @rule="setRule"
         />
         <section v-else-if="isInstance" class="group">
           <h3>Styles</h3>

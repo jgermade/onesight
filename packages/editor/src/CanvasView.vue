@@ -14,6 +14,8 @@ const props = defineProps<{
   component: string
   fixture: Fixture
   siteStyles: string
+  /** Styles of the component with a change that is not saved yet. */
+  previewCss: string | undefined
   /** Pixels around the component, or `undefined` for the usual space. */
   margin: number | undefined
   /** Viewport width in pixels, or `undefined` to fill the space. */
@@ -50,7 +52,7 @@ function render(): void {
   const page = frame.value?.contentDocument
   if (!page?.body || isEditing.value) return
   setStyles(page, 'site', props.siteStyles)
-  setStyles(page, 'components', renderStyles(props.project))
+  setStyles(page, 'components', componentStyles())
   page.body.style.margin = `${margin.value}px`
   origins = new Map()
   itemsOf = new Map()
@@ -64,6 +66,13 @@ function render(): void {
   showEmpty()
   measure()
   emit('rendered', renderedFrom(origins, itemsOf))
+}
+
+function componentStyles(): string {
+  const { project, component, previewCss } = props
+  const model = project.components.get(component)!
+  if (previewCss === undefined) return renderStyles(project)
+  return renderStyles({ ...project, components: new Map(project.components).set(component, { ...model, css: previewCss }) })
 }
 
 /** Only when they change: with the ones of a site, the browser would load its fonts again. */
@@ -276,6 +285,13 @@ const pixels = ({ left, top, width, height }: Box): Record<string, string> => ({
 })
 
 watch(() => [props.project, props.component, props.fixture, props.siteStyles, props.margin], render)
+// The nodes stay, so that a handle that is being pulled keeps its element.
+watch(() => props.previewCss, () => {
+  const page = frame.value?.contentDocument
+  if (!page?.body || isEditing.value) return
+  setStyles(page, 'components', componentStyles())
+  measure()
+}, { flush: 'sync' })
 onMounted(() => {
   // An empty frame may have loaded before the listener was there.
   if (frame.value?.contentDocument?.readyState === 'complete') onLoad()
@@ -315,6 +331,7 @@ onUnmounted(() => observer?.disconnect())
         <div v-for="(box, index) in selectedBoxes" :key="index" class="mark selection" :style="pixels(box)"></div>
         <div v-if="place && dropBox" class="mark" :class="`drop-${dropBox.kind}`" :style="pixels(dropBox)"></div>
       </div>
+      <slot v-if="!isEditing && !dragged" :layout="layout"></slot>
     </div>
   </div>
 </template>

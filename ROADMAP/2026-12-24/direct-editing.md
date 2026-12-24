@@ -1,0 +1,35 @@
+# Direct editing in the canvas
+
+Phase 7. The references are Shapr3D (an arrow on the thing itself, with its value beside it
+and a field to type it) and the modifier keys of `jgermade/spriteman` (a key held is a tool
+borrowed, and a corner of the screen says what each one does).
+
+## Phases
+
+| Phase | Deliverable | Done when |
+|---|---|---|
+| 7a. Box (done) | Handles for radius, padding and gap; typing; Shift, Ctrl and Alt | A button is adjusted without going to the panel |
+| 7b. Size and text | Handles for width, height, font size and line height | The hero of the site is adjusted without going to the panel |
+| 7c. Canvas | Space pans and Ctrl+Space zooms; Shift+click selects the container; Ctrl+drag copies; Alt measures distances | A section is composed without going to the tree |
+
+6f (responsive styles) can use the same handles to write in the `@media` rule of the width
+on screen.
+
+```mermaid
+gantt
+    title Direct editing
+    dateFormat YYYY-MM-DD
+    Box handles          :done, a, 2027-04-05, 3d
+    Size and text        :b, after a, 3d
+    Zoom, pan and copies :c, after b, 4d
+```
+
+The order with phase 6 is in [`overview.md`](./overview.md).
+
+## Risks
+
+- A value belongs to a rule, and a rule may be for many elements. Each handle says which
+  rule it changes and how many nodes have it.
+- Too many handles hide the design. Only one radius is shown, and the rest with Shift.
+- Browsers and systems keep some keys: on a Mac, Ctrl and a click is the right button (Cmd
+  is used instead), and some Linux desktops move the window with Alt.

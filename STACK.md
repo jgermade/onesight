@@ -80,6 +80,18 @@ directory. All of it is optional, and nothing in it is exported:
 
 Paths are relative to that directory and cannot leave the repository.
 
+In the editor, the selected element has handles for its radius, its padding and the gap
+between its children. Pull one, or click it (or focus it and type) to write any CSS value:
+
+| Key held | Radius | Padding | Gap |
+|---|---|---|---|
+| none | the four corners | that side | both directions |
+| Shift | only that corner | the four sides | only that direction |
+| Ctrl or Cmd | with Shift, also the opposite corner | also the opposite side | |
+| Alt | any size, without snapping to the custom properties | same | same |
+
+With the focus on a handle, the arrows change it by 1 and Page Up and Page Down by 10.
+
 With `--out <directory>` the `export` tool writes there; without it, it returns the code.
 `screenshot` and `check_accessibility` need Chromium (`npx playwright install chromium`) and
 have no network access.

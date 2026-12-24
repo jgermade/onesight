@@ -150,6 +150,18 @@ describe('the texts of the site', () => {
     expect(await file('texts/es/team.yml')).toContain('title: Suyo')
   })
 
+  it('take two changes in a row, before the first is answered', async () => {
+    await page.route('**/api/text', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await route.continue()
+    })
+    await open('user-list')
+    await pick('h2')
+    await fill('title', 'Uno')
+    await fill('title', 'Dos')
+    await expect.poll(() => file('texts/es/team.yml')).toBe(ES.replace('title: Equipo', 'title: Dos'))
+  })
+
   it('do not include the values written in an example', async () => {
     const path = 'user-list/user-list.fixtures.json'
     const users = [{ id: 'a', name: 'Ana', email: 'a@example.com' }]
@@ -560,6 +572,154 @@ describe('structure', () => {
     await field('Rule').selectOption('.small')
     await fill('Color', 'red')
     await expect.poll(() => file('user-list/user-list.css')).toContain('.small {\n  color: red;\n}')
+  })
+})
+
+describe('handles', () => {
+  const handle = (name: string) => page.getByRole('slider', { name, exact: true })
+  const css = (name: string): Promise<string> => file(`${name}/${name}.css`)
+  /** Pulls a handle some pixels, and stops before letting go. */
+  async function pull(name: string, x: number, y: number): Promise<void> {
+    const box = (await handle(name).boundingBox())!
+    await page.mouse.move(box.x + 10, box.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(box.x + 10 + x / 2, box.y + 10 + y / 2)
+    await page.mouse.move(box.x + 10 + x, box.y + 10 + y)
+  }
+
+  it('change a value by pulling, in one step', async () => {
+    await open('app-button')
+    const before = await css('app-button')
+    await pick('button')
+    await pull('Radius', -10, 10)
+    // Seen before it is saved, with what it will change.
+    await expect.poll(() => style('button', 'border-top-left-radius')).toBe('16px')
+    expect(await page.locator('.amount').textContent()).toContain('16px')
+    expect(await page.locator('.amount').textContent()).toContain('.button')
+    expect(await css('app-button')).toBe(before)
+    await page.mouse.up()
+    await expect.poll(() => css('app-button')).toBe(before.replace('border-radius: var(--radius)', 'border-radius: 16px'))
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect.poll(() => css('app-button')).toBe(before)
+    await expect.poll(() => style('button', 'border-top-left-radius')).toBe('6px')
+  })
+
+  it('write in the rule that gives the value, and snap to its tokens', async () => {
+    await open('app-button')
+    const before = await css('app-button')
+    await pick('button')
+    // The padding is the one of the variant: 8px 16px. Another 3 pixels are close to 12.
+    await pull('Padding top', 0, 3)
+    await expect.poll(() => style('button', 'padding-top')).toBe('12px')
+    await page.keyboard.down('Alt')
+    await expect.poll(() => style('button', 'padding-top')).toBe('11px')
+    await page.keyboard.down('Shift')
+    await expect.poll(() => style('button', 'padding-left')).toBe('11px')
+    await page.keyboard.up('Shift')
+    await page.keyboard.up('Alt')
+    await page.keyboard.down('Control')
+    await expect.poll(async () => [await style('button', 'padding-bottom'), await style('button', 'padding-left')]).toEqual(['12px', '16px'])
+    await page.keyboard.up('Control')
+    await page.mouse.up()
+    await expect.poll(() => css('app-button')).toBe(before.replace(
+      'padding: var(--space-2) var(--space-4);', 'padding: var(--space-3) var(--space-4) var(--space-2);'))
+  })
+
+  it('go back with Escape', async () => {
+    await open('app-button')
+    const before = await css('app-button')
+    await pick('button')
+    await pull('Radius', -10, 10)
+    await expect.poll(() => style('button', 'border-top-left-radius')).toBe('16px')
+    await page.keyboard.press('Escape')
+    await expect.poll(() => style('button', 'border-top-left-radius')).toBe('6px')
+    await page.mouse.up()
+    expect(await css('app-button')).toBe(before)
+    await handle('Radius').waitFor()
+  })
+
+  it('take a value from the keyboard', async () => {
+    await open('app-button')
+    const before = await css('app-button')
+    await pick('button')
+    await handle('Radius').focus()
+    await page.keyboard.type('nope')
+    await page.keyboard.press('Enter')
+    await page.getByRole('alert').getByText('Not a value').waitFor()
+    await page.locator('.amount input').fill('9')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => css('app-button')).toBe(before.replace('var(--radius)', '9px'))
+
+    // Shift is one corner, as with the mouse.
+    await page.keyboard.type('var(--radius)')
+    await page.keyboard.press('Shift+Enter')
+    await expect.poll(() => css('app-button')).toContain('border-radius: 9px var(--radius) 9px 9px')
+    // The next handle, and an arrow held is one change.
+    await page.keyboard.type('5')
+    await page.keyboard.press('Tab')
+    await expect.poll(() => css('app-button')).toContain('border-radius: 5px')
+    expect(await handle('Padding top').evaluate((element) => element === document.activeElement)).toBe(true)
+    await page.keyboard.down('ArrowUp')
+    await page.keyboard.down('ArrowUp')
+    await expect.poll(() => style('button', 'padding-top')).toBe('10px')
+    expect(await css('app-button')).toContain('padding: var(--space-2) var(--space-4);')
+    await page.keyboard.up('ArrowUp')
+    await expect.poll(() => css('app-button')).toContain('padding: 10px var(--space-4) var(--space-2);')
+    // The keys that delete an element do not when a handle has the focus.
+    await page.keyboard.press('Backspace')
+    expect(await preview('button').count()).toBe(1)
+  })
+
+  it('take two changes in a row, before the first is answered', async () => {
+    await page.route('**/api/ops', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      await route.continue()
+    })
+    await open('app-button')
+    await pick('button')
+    await handle('Padding top').focus()
+    await page.keyboard.type('1')
+    await page.keyboard.press('Tab')
+    await page.keyboard.type('2')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => css('app-button')).toContain('padding: 1px 2px var(--space-2) var(--space-4);')
+  })
+
+  it('open the field with a click, and show each corner with Shift', async () => {
+    await open('app-button')
+    await pick('button')
+    await handle('Radius').click()
+    expect(await page.locator('.amount input').inputValue()).toBe('var(--radius)')
+    await page.keyboard.press('Escape')
+    await page.locator('.amount input').waitFor({ state: 'detached' })
+    await page.keyboard.down('Shift')
+    await handle('Radius bottom left').waitFor()
+    expect(await page.getByRole('slider').count()).toBe(8)
+    await page.keyboard.up('Shift')
+    await expect.poll(() => page.getByRole('slider').count()).toBe(5)
+  })
+
+  it('change the gap, and tell how many nodes it is for', async () => {
+    await open('user-list')
+    await row('0.1').click()
+    await pull('Gap between rows', 0, 20)
+    await expect.poll(() => style('ul', 'row-gap')).toBe('32px')
+    await page.mouse.up()
+    await expect.poll(() => css('user-list')).toContain('display: grid;\n  gap: 32px;')
+
+    await writeFile(join(directory, 'user-list/user-list.css'), `${await css('user-list')}\n.list :is(h2, small) { padding: 4px }\n`)
+    await expect.poll(() => style('h2', 'padding-top')).toBe('4px')
+    await pick('h2')
+    await handle('Padding top').hover()
+    await expect.poll(() => page.locator('.amount').textContent()).toContain('changes 2 nodes')
+  })
+
+  it('follow the copy of the list that was picked', async () => {
+    await open('user-list')
+    await pick('li:nth-child(2)')
+    const [list, row] = [(await preview('li').nth(1).boundingBox())!, (await handle('Gap between columns').boundingBox())!]
+    expect(row.y).toBeGreaterThan(list.y - 10)
+    expect(row.y).toBeLessThan(list.y + list.height)
   })
 })
 

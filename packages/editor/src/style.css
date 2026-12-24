@@ -124,6 +124,27 @@ ul { list-style: none; }
 .mark.hover { outline: 1px solid var(--mark); }
 .mark.selection { outline: 2px solid var(--mark); outline-offset: 1px; }
 
+.handles { position: absolute; inset: 0; pointer-events: none; }
+.handle {
+  position: absolute; width: 20px; height: 20px; padding: 0; border: 0; background: none; pointer-events: auto;
+  transform: translate(-50%, -50%) rotate(var(--turn)); touch-action: none; cursor: grab;
+}
+.handle:active { cursor: grabbing; }
+.handle svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.handle path { fill: #fff; stroke: var(--mark); stroke-width: 1.5; stroke-linejoin: round; }
+.handle:is(:hover, :focus-visible, :active) path { fill: var(--mark); stroke: #fff; }
+.handle:focus-visible:not(:active) { outline: 2px solid var(--mark); outline-offset: 1px; }
+.amount {
+  position: absolute; z-index: 1; display: grid; width: max-content; max-width: 280px; padding: 4px 8px; border-radius: 6px;
+  background: #1d2024; color: #fff; pointer-events: none;
+}
+.amount strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.amount small { overflow: hidden; color: #c4cad1; text-overflow: ellipsis; white-space: nowrap; }
+.amount.field { gap: 4px; color: #fff; pointer-events: auto; }
+.amount input { width: 140px; padding: 4px 6px; border: 1px solid #5a616b; border-radius: 4px; background: #fff; color: #1c1e21; }
+.amount input[aria-invalid='true'] { border-color: #d0432f; outline-color: #d0432f; }
+
+.keys { margin-left: auto; padding-left: 16px; color: var(--muted); white-space: nowrap; }
 .crumbs { display: flex; min-height: 34px; align-items: center; padding: 0 12px; overflow-x: auto; border-top: 1px solid var(--line); }
 .crumbs .note { padding: 0; }
 .crumbs button { padding: 4px 6px; border: 0; background: none; color: var(--muted); white-space: nowrap; }
