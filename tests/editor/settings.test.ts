@@ -1,0 +1,47 @@
+import { describe, expect, it } from 'vitest'
+import type { Page } from '../../packages/editor/src/settings.js'
+import { background, border, single, splitBorder } from '../../packages/editor/src/settings.js'
+
+const rule = (css: string): Map<string, string> =>
+  new Map(css.split(';').filter(Boolean).map((line) => line.split(':').map((text) => text.trim()) as [string, string]))
+const isColor = (value: string): boolean => /^(#|rgb\(|red$|blue$|var\(--c)/.test(value)
+const page: Page = { isColor, isBorderless: false }
+const bare: Page = { isColor, isBorderless: true }
+
+describe('the settings of the quick menu', () => {
+  it('reads a border in any order', () => {
+    expect(splitBorder('var(--c-line) solid var(--w)', isColor)).toEqual({ width: 'var(--w)', style: 'solid', color: 'var(--c-line)' })
+    expect(splitBorder('0', isColor)).toEqual({ width: '0' })
+    expect(border('color').read(rule('border: 1px solid rgb(1 2 3 / 0.4)'), page)).toBe('rgb(1 2 3 / 0.4)')
+  })
+
+  it.each([
+    ['color', 'border: 1px solid red', 'blue', page, { border: '1px solid blue' }],
+    ['width', 'border: 1px dashed red !important', '4px', page, { border: '4px dashed red !important' }],
+    ['style', 'border: 1px solid red', 'none', page, { border: 'none' }],
+    // One that is not seen gets what it needs to be seen.
+    ['color', 'border: 0', 'blue', bare, { border: '1px solid blue' }],
+    ['width', 'border: none', '2px', bare, { border: '2px solid' }],
+    ['color', '', 'blue', bare, { border: '1px solid blue' }],
+    ['color', 'border-style: none; border-color: red', 'blue', bare, { 'border-color': 'blue', 'border-style': 'solid' }],
+    // The sides that have none stay without it.
+    ['color', 'border-top: 1px solid red', 'blue', page, { 'border-color': 'blue' }],
+    ['color', 'border: 1px solid red; border-color: red', 'blue', page, { 'border-color': 'blue' }],
+  ] as const)('changes the %s of { %s } to %s', (part, css, value, on, expected) => {
+    expect(border(part).write(value, rule(css), on)).toEqual(expected)
+  })
+
+  it('finds a border, but not a radius', () => {
+    expect(['border: 0', 'border-top: 0', 'border-left-color: red', 'border-width: 0'].every((css) => border('color').gives(rule(css)))).toBe(true)
+    expect(['border-radius: 0', 'border-top-left-radius: 0', 'border-collapse: collapse'].some((css) => border('color').gives(rule(css)))).toBe(false)
+  })
+
+  it('keeps the image of a background', () => {
+    expect(background.write('red', rule('background: url(a.png)'), page)).toEqual({ 'background-color': 'red' })
+    expect(background.write('red', rule('background: blue'), page)).toEqual({ background: 'red' })
+    expect(background.write('red', rule('background-color: blue !important'), page)).toEqual({ 'background-color': 'red !important' })
+    expect(background.write('linear-gradient(red, blue)', rule('background-color: blue'), page)).toEqual({ background: 'linear-gradient(red, blue)' })
+    expect(background.remove(rule('background: url(a.png); background-color: red'))).toEqual({ 'background-color': null })
+    expect(single('color').remove(rule('width: 0'))).toEqual({})
+  })
+})

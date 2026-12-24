@@ -6,7 +6,7 @@ import type { FontSizes, Held, Kind } from './box-values'
 import { FAMILIES, changeOf, lengthOf, partsFor, pixelsOf, snapTo, splitValue, tokensFor, valuesIn } from './box-values'
 import type { Rendered } from './rendered'
 import type { Target } from './rules'
-import { activeRules, keyOf, ownSelector } from './rules'
+import { keyOf, ruleGiving } from './rules'
 
 const props = defineProps<{
   node: Node & { type: 'element' }
@@ -137,15 +137,9 @@ interface Change {
   readonly written: string | undefined
 }
 
-/** Where a value is written: in the rule that gives it now, unless the user chose another. */
 function ruleFor({ kind, part }: Pick<Handle, 'kind' | 'part'>): Pick<Change, 'target' | 'declarations' | 'written'> {
-  const rules = activeRules(props.css, props.element)
-  const chosen = rules.find((rule) => keyOf(rule) === props.rule)
-  const setter = rules.findLast(({ declarations }) => valuesIn(kind, declarations)[part] !== undefined)
-  const plain = rules.findLast(({ selector, media }) => media === undefined && !/[[:]/.test(selector))
-  const rule = chosen ?? setter ?? plain
-  const declarations = rule?.declarations ?? new Map<string, string>()
-  return { target: rule ?? { selector: ownSelector(props.node, props.root) }, declarations, written: valuesIn(kind, declarations)[part] }
+  const found = ruleGiving(props, (declarations) => valuesIn(kind, declarations)[part] !== undefined)
+  return { ...found, written: valuesIn(kind, found.declarations)[part] }
 }
 
 /** The change in course. It is seen in the canvas and saved when it ends. */

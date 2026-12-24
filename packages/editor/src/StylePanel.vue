@@ -21,8 +21,10 @@ const props = defineProps<{
   css: string
   tokens: string
   rendered: Rendered
+  /** The rule chosen for the element, here or in the canvas. */
+  rule: string | undefined
 }>()
-const emit = defineEmits<{ change: [ops: Operation[]]; rule: [key: string] }>()
+const emit = defineEmits<{ change: [ops: Operation[]]; rule: [key: string]; alone: [] }>()
 
 /** `:hover` and the like cannot match now, but their rules are for this element. */
 function matches(selector: string): boolean {
@@ -47,7 +49,8 @@ const targets = computed<Target[]>(() => {
   return [...rules.value, ...[suggestion.value, ...classesOf(props.node).slice(1).map((name) => `.${name}`), ...variants].filter((selector) => !known.has(selector)).map((selector) => ({ selector }))]
 })
 
-const chosen = ref<string>()
+const chosen = ref(props.rule)
+watch(() => props.rule, (key) => { if (key !== undefined) chosen.value = key })
 const target = computed<Target>(() => {
   const found = targets.value.find((candidate) => keyOf(candidate) === chosen.value)
   // By default the plain look, not the one of a variant or a state.
@@ -74,24 +77,9 @@ const others = computed(() => {
   return [...(rule.value?.declarations ?? [])].filter(([property]) => !shown.has(property))
 })
 
-/** Names for the first class of an element. */
-const CLASS_NAMES: Readonly<Record<string, string>> = {
-  div: 'box', p: 'text', h1: 'title', h2: 'title', h3: 'title', a: 'link', img: 'image', ul: 'list', ol: 'list', li: 'item',
-}
 const isPlain = computed(() => !props.node.attributes.some(({ name }) => name === 'class'))
 /** Whether another class would tell it apart from the other nodes with this rule. */
 const isShared = computed(() => affected.value.length > 1 && classesOf(props.node).length > 0)
-
-function addClass(): void {
-  const base = CLASS_NAMES[props.node.name] ?? props.node.name
-  const used = new Set([...props.css.matchAll(/\.([\w-]+)/g)].map(([, name]) => name))
-  for (const [, names] of props.html.matchAll(/\sclass="([^"]*)"/g)) names!.split(/\s+/).forEach((name) => used.add(name))
-  let name = base
-  for (let number = 2; used.has(name); number++) name = `${base}-${number}`
-  chosen.value = `.${name}`
-  emit('rule', chosen.value)
-  emit('change', [{ op: 'setAttr', node: props.path, name: 'class', value: [...classesOf(props.node), name].join(' ') }])
-}
 
 const problem = ref<string>()
 watch(() => [props.css, target.value], () => { problem.value = undefined })
@@ -130,7 +118,7 @@ function choose(event: Event): void {
       </select>
     </div>
     <p v-if="affected.length > 1" class="hint">Changes {{ affected.length }} nodes.</p>
-    <button v-if="isPlain || isShared" type="button" class="action" @click="addClass">Add a class to style it alone</button>
+    <button v-if="isPlain || isShared" type="button" class="action" @click="emit('alone')">Add a class to style it alone</button>
     <p v-if="problem" class="problem" role="alert">{{ problem }}</p>
   </section>
   <section v-for="group in groups" :key="`${group.name} ${keyOf(target)}`" class="group" :aria-label="group.name">

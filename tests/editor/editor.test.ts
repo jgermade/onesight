@@ -723,6 +723,127 @@ describe('handles', () => {
   })
 })
 
+describe('quick menu', () => {
+  const menu = () => page.getByRole('group', { name: 'Quick styles' })
+  const css = (name: string): Promise<string> => file(`${name}/${name}.css`)
+
+  it('shows a background before it is chosen, and saves it in its rule', async () => {
+    await open('app-button')
+    const before = await css('app-button')
+    await pick('button')
+    await menu().getByRole('button', { name: 'Background' }).click()
+    const color = menu().getByRole('button', { name: '--color-danger' })
+    // Spaces are not colors.
+    expect(await menu().getByRole('button', { name: '--space-1' }).count()).toBe(0)
+    expect(await menu().getByRole('button', { name: '--color-accent' }).getAttribute('aria-pressed')).toBe('true')
+    await color.hover()
+    await expect.poll(() => style('button', 'background-color')).toBe('rgb(179, 38, 30)')
+    expect(await css('app-button')).toBe(before)
+    await menu().getByRole('textbox', { name: 'Value: Background' }).hover()
+    await expect.poll(() => style('button', 'background-color')).toBe('rgb(31, 95, 208)')
+    await color.click()
+    await expect.poll(() => css('app-button')).toBe(before.replace('background: var(--color-accent)', 'background: var(--color-danger)'))
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect.poll(() => css('app-button')).toBe(before)
+  })
+
+  it('works with the keyboard, and refuses what is not a value', async () => {
+    await open('app-button')
+    const before = await css('app-button')
+    await pick('button')
+    await page.keyboard.press('w')
+    await expect.poll(() => menu().getByRole('button', { name: '--color-accent' }).evaluate((element) => element === document.activeElement)).toBe(true)
+    // It does not delete the element.
+    await page.keyboard.press('Delete')
+    expect(await css('app-button')).toBe(before)
+    await menu().getByRole('textbox', { name: 'Value: Background' }).fill('nope')
+    await page.keyboard.press('Enter')
+    await menu().getByRole('alert').waitFor()
+    await menu().getByRole('textbox', { name: 'Value: Background' }).fill('#123456')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => css('app-button')).toContain('background: #123456')
+    await page.keyboard.press('Escape')
+    await expect.poll(() => menu().getByRole('textbox').count()).toBe(0)
+    expect(await selectedNode().count()).toBe(1)
+  })
+
+  it('keeps a gradient, and can remove a color', async () => {
+    await writeFile(join(directory, 'user-list/user-list.css'), `${await css('user-list')}\nh2 { background: linear-gradient(red, blue) }\n`)
+    await open('user-list')
+    await pick('h2')
+    await menu().getByRole('button', { name: 'Background' }).click()
+    await menu().getByRole('button', { name: '--color-surface' }).click()
+    await expect.poll(() => css('user-list')).toMatch(/background: linear-gradient\(red, blue\);\s+background-color: var\(--color-surface\)/)
+    await menu().getByRole('button', { name: 'Remove' }).click()
+    await expect.poll(() => css('user-list')).not.toContain('background-color')
+    expect(await css('user-list')).toContain('linear-gradient')
+  })
+
+  it('changes text, border and effects', async () => {
+    await open('app-button')
+    await pick('button')
+    await menu().getByRole('button', { name: 'Border', exact: true }).click()
+    await menu().getByRole('button', { name: '4px' }).click()
+    await expect.poll(() => css('app-button')).toContain('border: 4px solid var(--color-accent);')
+    await menu().getByRole('button', { name: '--color-danger' }).click()
+    await expect.poll(() => css('app-button')).toContain('border: 4px solid var(--color-danger);')
+    await menu().getByRole('button', { name: 'None' }).click()
+    await expect.poll(() => css('app-button')).toContain('border: none;')
+    await menu().getByRole('button', { name: '--color-danger' }).click()
+    await expect.poll(() => css('app-button')).toContain('border: 1px solid var(--color-danger);')
+
+    await menu().getByRole('button', { name: 'Text', exact: true }).click()
+    await menu().getByRole('button', { name: 'Bold', exact: true }).click()
+    await expect.poll(() => css('app-button')).toContain('font-weight: 700')
+    await menu().getByRole('slider', { name: 'Size' }).fill('24')
+    await expect.poll(() => style('button', 'font-size')).toBe('24px')
+
+    await menu().getByRole('button', { name: 'Effects' }).click()
+    await menu().getByRole('button', { name: 'Medium' }).click()
+    await menu().getByRole('slider', { name: 'Opacity' }).fill('50')
+    await expect.poll(() => css('app-button')).toMatch(/box-shadow: 0 4px 12px[^;]+;[^}]*opacity: 0\.5/)
+  })
+
+  it('can change only one of several', async () => {
+    await writeFile(join(directory, 'tab-bar/tab-bar.html'),
+      '<template component="tab-bar"><nav class="tabs"><b class="tab">One</b><b class="tab">Two</b></nav></template>\n')
+    await writeFile(join(directory, 'tab-bar/tab-bar.css'), '.tab {\n  color: red;\n}\n')
+    await writeFile(join(directory, 'tab-bar/tab-bar.fixtures.json'), '{ "default": { "props": {} } }\n')
+    await open('tab-bar')
+    await pick('b:nth-child(2)')
+    await menu().getByRole('button', { name: 'Text', exact: true }).click()
+    await menu().getByText('.tab · changes 2 nodes').waitFor()
+    await menu().getByRole('button', { name: 'Only this one' }).click()
+    await expect.poll(() => file('tab-bar/tab-bar.html')).toContain('<b class="tab b">Two</b>')
+    await menu().getByRole('button', { name: '--color-danger' }).click()
+    await expect.poll(() => css('tab-bar')).toMatch(/\.tab \{\s+color: red;\s+\}\s+\.b \{\s+color: var\(--color-danger\);/)
+    await expect.poll(() => style('b:nth-child(2)', 'color')).toBe('rgb(179, 38, 30)')
+    expect(await style('b:nth-child(1)', 'color')).toBe('rgb(255, 0, 0)')
+  })
+
+  it('does not wait for the animations of the design', async () => {
+    await writeFile(join(directory, 'app-button/app-button.css'),
+      `${await css('app-button')}\n.button { animation: rise 60s both; transition: all 60s }\n@keyframes rise { from { transform: translateY(80px) } }\n`)
+    await open('app-button')
+    const [button, frame] = [(await preview('button').boundingBox())!, (await page.locator('iframe').boundingBox())!]
+    expect(button.y - frame.y).toBeLessThan(40)
+    await pick('button')
+    await menu().getByRole('button', { name: 'Background' }).click()
+    await menu().getByRole('button', { name: '--color-danger' }).hover()
+    await expect.poll(() => style('button', 'background-color')).toBe('rgb(179, 38, 30)')
+  })
+
+  it('leaves the handles free', async () => {
+    await open('app-button')
+    await pick('button')
+    const bar = (await page.locator('.quick-bar').boundingBox())!
+    for (const handle of await page.locator('.handle').all()) {
+      const box = (await handle.boundingBox())!
+      expect(box.y + box.height <= bar.y || box.y >= bar.y + bar.height || box.x >= bar.x + bar.width || box.x + box.width <= bar.x).toBe(true)
+    }
+  })
+})
+
 describe('get_selection', () => {
   let client: Client
   beforeEach(async () => {

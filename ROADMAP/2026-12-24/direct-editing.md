@@ -9,6 +9,7 @@ borrowed, and a corner of the screen says what each one does).
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 7a. Box (done) | Handles for radius, padding and gap; typing; Shift, Ctrl and Alt | A button is adjusted without going to the panel |
+| 7a. Quick menu (done) | Background, text, border and effects next to the element, with a preview on hover | A card is styled without going to the panel |
 | 7b. Size and text | Handles for width, height, font size and line height | The hero of the site is adjusted without going to the panel |
 | 7c. Canvas | Space pans and Ctrl+Space zooms; Shift+click selects the container; Ctrl+drag copies; Alt measures distances | A section is composed without going to the tree |
 
@@ -20,7 +21,8 @@ gantt
     title Direct editing
     dateFormat YYYY-MM-DD
     Box handles          :done, a, 2027-04-05, 3d
-    Size and text        :b, after a, 3d
+    Quick menu           :done, m, after a, 2d
+    Size and text        :b, after m, 3d
     Zoom, pan and copies :c, after b, 4d
 ```
 

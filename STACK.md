@@ -90,6 +90,11 @@ between its children. Pull one, or click it (or focus it and type) to write any 
 | Ctrl or Cmd | with Shift, also the opposite corner | also the opposite side | |
 | Alt | any size, without snapping to the custom properties | same | same |
 
+A quick menu next to the element (`W` opens it) has its background, text, border and effects.
+Each icon shows what the element has now. Pointing at an option previews it and a click saves
+it; the colors and shadows offered are the custom properties of the project and the site.
+"Only this one" gives the element a class of its own when its rule is shared.
+
 With the focus on a handle, the arrows change it by 1 and Page Up and Page Down by 10.
 
 With `--out <directory>` the `export` tool writes there; without it, it returns the code.

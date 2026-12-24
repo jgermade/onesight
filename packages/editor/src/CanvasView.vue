@@ -101,9 +101,17 @@ function showEmpty(): void {
   }
 }
 
+/** Entrances would play again with each change, and boxes would be measured on their way. */
+function settle(page: Document): void {
+  for (const animation of page.getAnimations()) {
+    if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish()
+  }
+}
+
 function measure(): void {
   const page = frame.value?.contentDocument
   if (!page?.body) return
+  settle(page)
   const bottoms = [...page.body.querySelectorAll('*')].map((element) => element.getBoundingClientRect().bottom)
   height.value = Math.ceil(Math.max(120, ...bottoms) + margin.value)
   layout.value = {}

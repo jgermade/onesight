@@ -9,6 +9,7 @@ import HandlesLayer from './HandlesLayer.vue'
 import InsertPanel from './InsertPanel.vue'
 import NameForm from './NameForm.vue'
 import NodeTree from './NodeTree.vue'
+import QuickMenu from './QuickMenu.vue'
 import StylePanel from './StylePanel.vue'
 import ValuesPanel from './ValuesPanel.vue'
 import VariantPanel from './VariantPanel.vue'
@@ -19,7 +20,8 @@ import { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, pla
 import { useProject } from './project'
 import type { Rendered } from './rendered'
 import type { Row } from './tree'
-import { contains, follow, idOf, nodeOf, rowsOf } from './tree'
+import { freeClass } from './rules'
+import { classesOf, contains, follow, idOf, nodeOf, rowsOf } from './tree'
 import type { ShownValue } from './values'
 import { valuesOf, withFixtureValue } from './values'
 
@@ -102,6 +104,14 @@ const savingCss = ref<string>()
 const hint = ref('')
 function setRule(key: string): void {
   chosenRule.value = key
+}
+/** Gives the selected element a class that no other has, and changes go there. */
+function styleAlone(): void {
+  const [node, row] = [selectedNode.value, selectedRow.value]
+  if (node?.type !== 'element' || !row || !files.value) return
+  const name = freeClass(node.name, files.value.html, files.value.css)
+  chosenRule.value = `.${name}`
+  change([{ op: 'setAttr', node: row.path, name: 'class', value: [...classesOf(node), name].join(' ') }])
 }
 function setPreview(css: string | undefined): void {
   previewCss.value = css
@@ -429,6 +439,11 @@ watch([component, html], ([name, after], [previous, before]) => {
             :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
             :rendered="rendered" :rule="chosenRule" :layout="layout" @preview="setPreview" @save="saveStyle" @hint="setHint"
           />
+          <QuickMenu
+            v-if="selectedElement && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected} menu`" @alone="styleAlone"
+            :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
+            :rendered="rendered" :rule="chosenRule" :layout="layout" @preview="setPreview" @save="saveStyle"
+          />
         </template>
       </CanvasView>
       <div v-else class="canvas"></div>
@@ -467,7 +482,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         <StylePanel
           v-if="selectedNode.type === 'element' && selectedElement && rendered"
           :key="`${component} ${selectedRow.id} styles`" :node="selectedNode" :element="selectedElement" :root="rootNode"
-          :path="selectedRow.path" :html="html" :css="files.css" :tokens="`${source!.tokens}\n${siteStyles}`" :rendered="rendered" @change="change" @rule="setRule"
+          :path="selectedRow.path" :html="html" :css="files.css" :tokens="`${source!.tokens}\n${siteStyles}`" :rendered="rendered" :rule="chosenRule" @change="change" @rule="setRule" @alone="styleAlone"
         />
         <section v-else-if="isInstance" class="group">
           <h3>Styles</h3>

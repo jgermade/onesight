@@ -73,3 +73,24 @@ export function tokensOf(css: string): Record<'color' | 'other', string[]> {
   }
   return tokens
 }
+
+interface Found {
+  /** As a value: `var(--name)`. */
+  readonly reference: string
+  /** As the element sees it. */
+  readonly value: string
+}
+
+/** The custom properties with a color. */
+export const colorsOf = (css: string, style: CSSStyleDeclaration): Found[] => propertiesFor('color', css, style)
+/** The custom properties with a shadow. A length or `none` is not one. */
+export const shadowsOf = (css: string, style: CSSStyleDeclaration): Found[] =>
+  propertiesFor('box-shadow', css, style).filter(({ value }) => value.includes(' '))
+
+function propertiesFor(property: string, css: string, style: CSSStyleDeclaration): Found[] {
+  const names = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map(([, name]) => name!))
+  return [...names].flatMap((name) => {
+    const value = style.getPropertyValue(name).trim()
+    return value !== '' && CSS.supports(property, value) ? [{ reference: `var(${name})`, value }] : []
+  })
+}

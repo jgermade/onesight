@@ -1,0 +1,385 @@
+<script setup lang="ts">
+import type { Node, Operation } from '@onesight/core'
+import { setStyle } from '@onesight/core'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import { lengthOf } from './box-values'
+import type { Rendered } from './rendered'
+import type { Target } from './rules'
+import { keyOf, ruleGiving } from './rules'
+import type { Page, Setting } from './settings'
+import { background, border, single } from './settings'
+import { colorsOf, shadowsOf } from './styles'
+
+const props = defineProps<{
+  node: Node & { type: 'element' }
+  root: Node | undefined
+  /** The element in the canvas. */
+  element: Element
+  css: string
+  tokens: string
+  rendered: Rendered
+  /** The rule that the user chose in the panel, if any. */
+  rule: string | undefined
+  /** Changes when the canvas may have moved. */
+  layout: object
+}>()
+const emit = defineEmits<{
+  /** The styles with a change that is not saved yet, or `undefined` to go back. */
+  preview: [css: string | undefined]
+  save: [op: Operation]
+  /** Give the element a class of its own, for the next changes. */
+  alone: []
+}>()
+
+interface Option {
+  readonly value: string
+  readonly label: string
+  /** How the button shows it. */
+  readonly look: Readonly<Record<string, string>>
+}
+interface Field {
+  readonly name: string
+  readonly kind: 'color' | 'options' | 'range'
+  readonly setting: Setting
+  /** Where the browser tells the value. */
+  readonly shown: string
+  readonly options?: readonly Option[]
+  readonly max?: number
+}
+interface Item {
+  readonly name: string
+  readonly fields: readonly Field[]
+}
+
+const options = (values: readonly (string | readonly [string, string])[], look: (value: string) => Record<string, string>): Option[] =>
+  values.map((value) => (typeof value === 'string' ? [value, value] as const : value)).map(([value, label]) => ({ value, label, look: look(value) }))
+
+const BACKGROUND: Item = { name: 'Background', fields: [{ name: 'Background', kind: 'color', setting: background, shown: 'background-color' }] }
+const TEXT: Item = {
+  name: 'Text',
+  fields: [
+    { name: 'Text color', kind: 'color', setting: single('color'), shown: 'color' },
+    { name: 'Size', kind: 'range', setting: single('font-size'), shown: 'font-size', max: 96 },
+    {
+      name: 'Weight', kind: 'options', setting: single('font-weight'), shown: 'font-weight',
+      options: options([['400', 'Regular'], ['500', 'Medium'], ['600', 'Semibold'], ['700', 'Bold']], (value) => ({ 'font-weight': value })),
+    },
+    {
+      name: 'Align', kind: 'options', setting: single('text-align'), shown: 'text-align',
+      options: options([['start', 'Start'], ['center', 'Center'], ['end', 'End']], (value) => ({ 'justify-items': value })),
+    },
+  ],
+}
+const BORDER: Item = {
+  name: 'Border',
+  fields: [
+    { name: 'Border color', kind: 'color', setting: border('color'), shown: 'border-top-color' },
+    {
+      name: 'Width', kind: 'options', setting: border('width'), shown: 'border-top-width',
+      options: options(['1px', '2px', '4px', '8px'], (value) => ({ 'border-top': `${value} solid` })),
+    },
+    {
+      name: 'Line', kind: 'options', setting: border('style'), shown: 'border-top-style',
+      options: options([['none', 'None'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']], (value): Record<string, string> => (value === 'none' ? {} : { 'border-top': `3px ${value}` })),
+    },
+  ],
+}
+const SHADOWS = [
+  ['0 1px 2px rgb(0 0 0 / 0.2)', 'Small'], ['0 4px 12px rgb(0 0 0 / 0.2)', 'Medium'], ['0 16px 40px rgb(0 0 0 / 0.25)', 'Large'],
+] as const
+const effects = computed<Item>(() => {
+  void props.layout
+  const own = shadowsOf(props.tokens, styleNow())
+  return {
+    name: 'Effects',
+    fields: [
+      {
+        name: 'Shadow', kind: 'options', setting: single('box-shadow'), shown: 'box-shadow',
+        options: [
+          { value: 'none', label: 'No shadow', look: {} },
+          ...own.length > 0
+            ? own.map(({ reference, value }) => ({ value: reference, label: nameOf(reference), look: { 'box-shadow': value } }))
+            : SHADOWS.map(([value, label]) => ({ value, label, look: { 'box-shadow': value } })),
+        ],
+      },
+      { name: 'Opacity', kind: 'range', setting: single('opacity'), shown: 'opacity', max: 100 },
+    ],
+  }
+})
+const items = computed(() => {
+  const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
+  return [BACKGROUND, ...hasText ? [TEXT] : [], BORDER, effects.value]
+})
+/** `var(--name)` without the function. */
+const nameOf = (reference: string): string => reference.slice(4, -1)
+
+const openName = ref<string>()
+const open = computed(() => items.value.find(({ name }) => name === openName.value))
+const menu = useTemplateRef<HTMLElement>('menu')
+const panel = useTemplateRef<HTMLElement>('panel')
+
+const styleNow = (): CSSStyleDeclaration => props.element.ownerDocument.defaultView!.getComputedStyle(props.element)
+const shown = computed(() => {
+  void props.layout
+  void props.css
+  const style = styleNow()
+  const read = (property: string): string => style.getPropertyValue(property)
+  return {
+    of: new Map(items.value.flatMap(({ fields }) => fields.map((field) => [field.name, read(field.shown)]))),
+    background: read('background'), color: read('color'), shadow: read('box-shadow'), opacity: read('opacity'),
+    border: `${Math.min(4, Number.parseFloat(read('border-top-width')))}px ${read('border-top-style')} ${read('border-top-color')}`,
+  }
+})
+const colors = computed(() => (open.value ? colorsOf(props.tokens, styleNow()) : []))
+
+const page = computed<Page>(() => {
+  void props.layout
+  const style = styleNow()
+  return {
+    isColor: (value) => CSS.supports('color', /^var\((--[\w-]+)\)$/.exec(value)?.[1] ? style.getPropertyValue(nameOf(value)).trim() : value),
+    isBorderless: ['top', 'right', 'bottom', 'left'].every((side) => style.getPropertyValue(`border-${side}-style`) === 'none'),
+  }
+})
+
+interface State {
+  readonly target: Target
+  readonly declarations: ReadonlyMap<string, string>
+  /** As it is in the rule. */
+  readonly written: string
+  readonly canRemove: boolean
+}
+const states = computed(() => new Map(open.value?.fields.map(({ name, setting }): [string, State] => {
+  const { target, declarations } = ruleGiving(props, setting.gives)
+  const canRemove = Object.keys(setting.remove(declarations)).length > 0
+  return [name, { target, declarations, written: setting.read(declarations, page.value) ?? '', canRemove }]
+})))
+const rules = computed(() => {
+  const targets = new Map([...states.value.values()].map(({ target }) => [keyOf(target), target]))
+  return [...targets].map(([key, { selector }]) => ({ key, count: props.rendered.matching(selector).length }))
+})
+const isShared = computed(() => rules.value.some(({ count }) => count > 1))
+
+/** The operation that gives a value, or removes it if it is empty. */
+function operationFor({ name, setting }: Field, value: string): Operation & { op: 'setStyle' } | undefined {
+  const { target: { selector, media }, declarations } = states.value.get(name)!
+  const change = value === '' ? setting.remove(declarations) : setting.write(value, declarations, page.value)
+  if (Object.entries(change).every(([property, text]) => (declarations.get(property) ?? null) === text)) return undefined
+  return { op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: change }
+}
+
+function preview(field: Field, value: string): void {
+  const op = operationFor(field, value)
+  emit('preview', op && setStyle(props.css, op.selector, op.media, op.declarations))
+}
+const goBack = (): void => emit('preview', undefined)
+
+/** The field with something typed that is not a value for it. */
+const wrong = ref<string>()
+function pick(field: Field, value: string): void {
+  wrong.value = value !== '' && !CSS.supports(field.setting.property, value) ? field.name : undefined
+  if (wrong.value) return
+  const op = operationFor(field, value)
+  if (op) emit('save', op)
+  else goBack()
+}
+const valueOf = (event: Event): string => (event.currentTarget as HTMLInputElement).value.trim()
+
+/** What the color field of the browser takes. */
+function hexOf({ name }: Field): string {
+  const [r, g, b] = (shown.value.of.get(name) ?? '').match(/[\d.]+/g) ?? []
+  return `#${[r, g, b].map((part) => Math.round(Number(part ?? 0)).toString(16).padStart(2, '0')).join('')}`
+}
+
+const isOpacity = ({ shown: property }: Field): boolean => property === 'opacity'
+const amountOf = (field: Field): number =>
+  Math.round(Number.parseFloat(shown.value.of.get(field.name) ?? '0') * (isOpacity(field) ? 100 : 1))
+function amountFor(field: Field, amount: string): string {
+  if (isOpacity(field)) return `${Number(amount) / 100}`
+  const view = props.element.ownerDocument.defaultView!
+  const sizeOf = (element: Element): number => Number.parseFloat(view.getComputedStyle(element).fontSize)
+  // The `em` of a font size is the one of the parent.
+  const sizes = { root: sizeOf(props.element.ownerDocument.documentElement), own: sizeOf(props.element.parentElement ?? props.element) }
+  return lengthOf(Number(amount), states.value.get(field.name)!.written, sizes)
+}
+
+const isPressed = ({ name }: Field, { value }: Option): boolean =>
+  states.value.get(name)!.written === value || shown.value.of.get(name) === value
+
+/* Where it goes. It stays there while it is open, although the element changes its size. */
+interface Box { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
+const box = shallowRef<Box>({ left: 0, top: 0, right: 0, bottom: 0 })
+/** The part of the design in view. */
+const view = shallowRef<Box>(box.value)
+const panelHeight = ref(0)
+
+function look(): void {
+  const canvas = menu.value?.closest('.canvas')
+  const sheet = menu.value?.closest('.sheet')
+  if (!canvas || !sheet) return
+  const [outer, inner] = [canvas.getBoundingClientRect(), sheet.getBoundingClientRect()]
+  const [left, top] = [outer.left - inner.left, outer.top - inner.top]
+  view.value = { left, top, right: left + canvas.clientWidth, bottom: top + canvas.clientHeight }
+  if (open.value) return
+  const { left: x, top: y, right, bottom } = props.element.getBoundingClientRect()
+  box.value = { left: x, top: y, right, bottom }
+}
+watch(() => [props.layout, props.element], look, { flush: 'post' })
+
+const BAR = 36
+const PANEL = 264
+/** Room for the handles around the element. */
+const AROUND = 28
+
+const bar = computed(() => {
+  const { left, top, bottom } = box.value
+  const above = top - BAR - AROUND
+  const below = bottom + AROUND
+  const isBelow = above < view.value.top && below + BAR <= view.value.bottom
+  const inside = Math.max(top, view.value.top) + 8
+  const x = Math.max(view.value.left + 4, Math.min(left, view.value.right - PANEL - 4))
+  return { x, y: above >= view.value.top ? above : isBelow ? below : inside, isBelow }
+})
+/** Next to the bar, and off the element if there is room: what changes has to be seen. */
+const place = computed(() => {
+  const { x, y, isBelow } = bar.value
+  const { left, top, right, bottom } = box.value
+  const height = panelHeight.value
+  const limit = view.value
+  const beside = Math.max(limit.top + 4, Math.min(top, limit.bottom - height - 4))
+  const under = isBelow || y > bottom ? y + BAR + 4 : bottom + AROUND
+  const over = isBelow ? top - AROUND - height : Math.min(y, top) - height - 4
+  const spots = [
+    ...isBelow ? [{ x, y: under }, { x, y: over }] : [{ x, y: over }, { x, y: under }],
+    { x: right + AROUND, y: beside }, { x: left - AROUND - PANEL, y: beside },
+  ]
+  const fits = (spot: { x: number; y: number }): boolean =>
+    spot.y >= limit.top && spot.y + height <= limit.bottom && spot.x >= limit.left && spot.x + PANEL <= limit.right
+  return spots.find(fits) ?? { x, y: Math.max(limit.top + 4, Math.min(y + BAR + 4, limit.bottom - height - 4)) }
+})
+const at = ({ x, y }: { x: number; y: number }): Record<string, string> => ({ left: `${x}px`, top: `${y}px` })
+
+async function toggle(name: string): Promise<void> {
+  openName.value = openName.value === name ? undefined : name
+  wrong.value = undefined
+  goBack()
+  await nextTick()
+  panelHeight.value = panel.value?.offsetHeight ?? 0
+  look()
+  await nextTick()
+  const first = panel.value?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? panel.value?.querySelector<HTMLElement>('button, input')
+  first?.focus({ preventScroll: true })
+}
+function leave(): void {
+  openName.value = undefined
+  wrong.value = undefined
+  goBack()
+  void nextTick(look)
+}
+function close(): void {
+  const name = openName.value
+  leave()
+  menu.value?.querySelector<HTMLElement>(`[data-item="${name}"]`)?.focus({ preventScroll: true })
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  // Its keys are not for the selected element: Delete, or Alt and an arrow.
+  if (event.ctrlKey || event.metaKey) return
+  if (event.key === 'Escape') {
+    if (!open.value) return
+    close()
+  }
+  if (event.key.toLowerCase() !== 'w') event.stopPropagation()
+}
+function onPointerdown(event: PointerEvent): void {
+  if (open.value && !menu.value?.contains(event.target as globalThis.Node)) leave()
+}
+/** `W`, as in spriteman. */
+function onShortcut(event: KeyboardEvent): void {
+  const isTyping = event.target instanceof Element && event.target.closest('input:not([type="range"]), textarea, select') !== null
+  if (isTyping || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== 'w') return
+  event.preventDefault()
+  if (open.value) close()
+  else void toggle(items.value[0]!.name)
+}
+
+let canvas: Element | null = null
+onMounted(() => {
+  look()
+  canvas = menu.value!.closest('.canvas')
+  canvas?.addEventListener('scroll', look)
+  window.addEventListener('resize', look)
+  window.addEventListener('pointerdown', onPointerdown)
+  window.addEventListener('keydown', onShortcut)
+})
+onUnmounted(() => {
+  canvas?.removeEventListener('scroll', look)
+  window.removeEventListener('resize', look)
+  window.removeEventListener('pointerdown', onPointerdown)
+  window.removeEventListener('keydown', onShortcut)
+  if (open.value) goBack()
+})
+</script>
+
+<template>
+  <div ref="menu" class="quick" role="group" aria-label="Quick styles" @keydown="onKeydown">
+    <div class="quick-bar" :style="at(bar)">
+      <button
+        v-for="(item, index) in items" :key="item.name" type="button" :data-item="item.name" :aria-label="item.name"
+        :aria-expanded="open === item" :title="index === 0 ? `${item.name} (W)` : item.name" @click="toggle(item.name)"
+      >
+        <span v-if="item.name === 'Background'" class="tool checks"><i :style="{ background: shown.background }"></i></span>
+        <span v-else-if="item.name === 'Text'" class="letter" :style="{ '--color': shown.color }">A</span>
+        <span v-else-if="item.name === 'Border'" class="tool line" :style="{ border: shown.border }"></span>
+        <span v-else class="tool card"><i :style="{ boxShadow: shown.shadow, opacity: shown.opacity }"></i></span>
+      </button>
+    </div>
+    <div v-if="open" ref="panel" :key="open.name" class="quick-panel" role="group" :aria-label="open.name" :style="at(place)">
+      <fieldset v-for="field in open.fields" :key="field.name">
+        <legend>{{ field.name }}</legend>
+        <template v-if="field.kind === 'color'">
+          <div class="swatches">
+            <button
+              v-for="color in colors" :key="color.reference" type="button" class="swatch" :style="{ '--color': color.value }"
+              :title="nameOf(color.reference)" :aria-label="nameOf(color.reference)" :aria-pressed="states.get(field.name)!.written === color.reference"
+              @pointerenter="preview(field, color.reference)" @pointerleave="goBack" @click="pick(field, color.reference)"
+            ></button>
+          </div>
+          <div class="custom">
+            <input
+              type="color" :aria-label="`Pick: ${field.name}`" :value="hexOf(field)"
+              @input="preview(field, valueOf($event))" @change="pick(field, valueOf($event))"
+            >
+            <input
+              type="text" :aria-label="`Value: ${field.name}`" :value="states.get(field.name)!.written" :aria-invalid="wrong === field.name"
+              :placeholder="shown.of.get(field.name)" autocomplete="off" spellcheck="false" @change="pick(field, valueOf($event))"
+            >
+            <button type="button" :disabled="!states.get(field.name)!.canRemove" @click="pick(field, '')">Remove</button>
+          </div>
+          <small v-if="wrong === field.name" role="alert">Not a value for {{ field.setting.property }}.</small>
+        </template>
+        <div v-else-if="field.kind === 'options'" class="options" :class="field.name.toLowerCase()">
+          <button
+            v-for="option in field.options" :key="option.value" type="button" :title="option.label" :aria-label="option.label"
+            :aria-pressed="isPressed(field, option)"
+            @pointerenter="preview(field, option.value)" @pointerleave="goBack" @click="pick(field, option.value)"
+          >
+            <span v-if="field.name === 'Weight'" :style="option.look">Ag</span>
+            <span v-else-if="field.name === 'Align'" class="lines" :style="option.look"><i></i><i></i><i></i></span>
+            <span v-else :class="field.name === 'Shadow' ? 'sample' : 'stroke'" :style="option.look"></span>
+          </button>
+        </div>
+        <label v-else class="range">
+          <input
+            type="range" :aria-label="field.name" :min="isOpacity(field) ? 0 : 8" :max="Math.max(field.max!, amountOf(field))" :value="amountOf(field)"
+            @input="preview(field, amountFor(field, valueOf($event)))" @change="pick(field, amountFor(field, valueOf($event)))"
+          >
+          <output>{{ amountOf(field) }}{{ isOpacity(field) ? '%' : 'px' }}</output>
+        </label>
+      </fieldset>
+      <footer>
+        <small v-for="{ key, count } in rules" :key="key">{{ key }}{{ count > 1 ? ` · changes ${count} nodes` : '' }}</small>
+        <button v-if="isShared" type="button" @click="emit('alone')">Only this one</button>
+      </footer>
+    </div>
+  </div>
+</template>
