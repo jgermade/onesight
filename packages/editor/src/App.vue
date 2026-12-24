@@ -1,12 +1,20 @@
 <script setup lang="ts">
-import type { Operation } from '@onesight/core'
+import type { NodePath, Operation } from '@onesight/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import CanvasView from './CanvasView.vue'
 import ContentPanel from './ContentPanel.vue'
+import InsertPanel from './InsertPanel.vue'
+import NameForm from './NameForm.vue'
 import NodeTree from './NodeTree.vue'
 import StylePanel from './StylePanel.vue'
+import VariantPanel from './VariantPanel.vue'
+import type { PaletteItem } from './palette'
+import { componentItems } from './palette'
+import type { Dragged, Place, Target } from './place'
+import { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, place, targetOf } from './place'
 import { fixturesOf, useProject } from './project'
 import type { Rendered } from './rendered'
+import type { Row } from './tree'
 import { contains, follow, idOf, nodeOf, rowsOf } from './tree'
 
 const { source, compiled, diagnostics, connected, problem, undoable, redoable, apply, undo, redo } = useProject()
@@ -17,7 +25,8 @@ const WIDTHS = [
   { label: 'Fill', value: undefined },
 ]
 
-const wanted = ref(decodeURIComponent(location.hash.slice(1)))
+const nameInUrl = (): string => decodeURIComponent(location.hash.slice(1))
+const wanted = ref(nameInUrl())
 const fixtureName = ref('default')
 const width = ref<number>()
 const selected = ref<string>()
@@ -43,7 +52,7 @@ const view = computed(() => {
   if (!name || !compiled.value?.project.components.has(name)) return undefined
   const fixtures = fixturesOf(compiled.value.source, name)
   const current = Object.hasOwn(fixtures, fixtureName.value) ? fixtureName.value : 'default'
-  return { project: compiled.value.project, component: name, fixtures: Object.keys(fixtures), current, fixture: fixtures[current]! }
+  return { project: compiled.value.project, component: name, fixtures, current, fixture: fixtures[current]! }
 })
 const failing = computed(() => new Set(diagnostics.value.map(({ file }) => file.split('/')[0])))
 
@@ -93,6 +102,84 @@ function change(ops: Operation[]): void {
   if (component.value) void apply(component.value, ops)
 }
 
+const isNaming = ref(false)
+function toggleNaming(): void {
+  isNaming.value = !isNaming.value
+}
+async function create(name: string): Promise<void> {
+  const className = name.split('-').at(-1)
+  if (!(await apply(name, [{ op: 'create', html: `<div class="${className}"></div>` }]))) return
+  isNaming.value = false
+  open(name)
+  selected.value = '0'
+}
+
+const paletteComponents = computed(() => (source.value && compiled.value && component.value
+  ? componentItems(source.value, compiled.value.project, component.value) : []))
+
+const holds = (path: NodePath): boolean => canHold(html.value, path, compiled.value?.project)
+const holdsRow = (row: Row): boolean => holds(row.path)
+const count = (path: NodePath): number => countChildren(html.value, path)
+const labelOf = (path: NodePath): string => rows.value.find(({ id }) => id === idOf(path))?.name ?? ''
+
+function setPlace(wantedPlace: Place | undefined): void {
+  const item = dragged.value
+  place.value = wantedPlace && item && targetOf(html.value, wantedPlace, item) ? wantedPlace : undefined
+}
+
+/** Inserts or moves something, and selects it where it ends up. */
+async function put(item: Dragged, target: Target): Promise<void> {
+  const name = component.value
+  const path = item.path ? movedPath(item.path, target) : [...target.parent, target.index]
+  if (!name || !path) return
+  const done = await apply(name, [item.path
+    ? { op: 'move', node: item.path, ...target }
+    : { op: 'insert', ...target, html: item.html ?? '' }])
+  if (done && component.value === name) selected.value = idOf(path)
+}
+
+function drop(): void {
+  const [item, at] = [dragged.value, place.value]
+  endDrag()
+  const target = item && at && targetOf(html.value, at, item)
+  if (target) void put(item, target)
+}
+
+/** Without a mouse: inside the selection, or after it if it is text or cannot hold anything. */
+function insert(item: PaletteItem): void {
+  const path = selectedRow.value?.path ?? [0]
+  const isInside = path.length < 2 || (holds(path) && !isTextElement(html.value, path))
+  const target = targetOf(html.value, { kind: isInside ? 'inside' : 'after', path }, item)
+  if (target) void put(item, target)
+  else problem.value = `${item.label} cannot go there. Select another element.`
+}
+
+const canRemove = computed(() => (selectedRow.value?.path.length ?? 0) > 1)
+/** Where the selection goes when it moves one place among its siblings. */
+function neighbor(direction: -1 | 1): Target | undefined {
+  const path = selectedRow.value?.path
+  if (!path || path.length < 2) return undefined
+  const parent = path.slice(0, -1)
+  const index = path.at(-1)! + (direction === 1 ? 2 : -1)
+  return index < 0 || index > count(parent) ? undefined : { parent, index }
+}
+function moveBy(direction: -1 | 1): void {
+  const target = neighbor(direction)
+  const row = selectedRow.value
+  if (row && target) void put({ label: row.name, tag: row.name, path: row.path }, target)
+}
+async function remove(): Promise<void> {
+  const row = selectedRow.value
+  const name = component.value
+  if (!row || !name || row.path.length < 2) return
+  const done = await apply(name, [{ op: 'remove', node: row.path }])
+  if (done && component.value === name) selected.value = idOf(row.path.slice(0, -1))
+}
+
+async function addVariant(ops: Operation[], fixture: string | undefined): Promise<void> {
+  if (component.value && (await apply(component.value, ops)) && fixture) fixtureName.value = fixture
+}
+
 async function step(direction: 'undo' | 'redo'): Promise<void> {
   const changed = await (direction === 'undo' ? undo() : redo())
   // Show what changed, which may be in another component.
@@ -107,6 +194,18 @@ async function editText(): Promise<void> {
 }
 
 function onShortcut(event: KeyboardEvent): void {
+  const isTyping = (event.target as Element).closest?.('input, textarea, select') !== null
+  if (!isTyping && !event.ctrlKey && !event.metaKey) {
+    const direction = event.altKey && event.key === 'ArrowUp' ? -1 : event.altKey && event.key === 'ArrowDown' ? 1 : undefined
+    if (direction) {
+      event.preventDefault()
+      moveBy(direction)
+    } else if (event.key === 'Delete' || event.key === 'Backspace') {
+      event.preventDefault()
+      void remove()
+    }
+    return
+  }
   if (!(event.ctrlKey || event.metaKey) || event.altKey) return
   const key = event.key.toLowerCase()
   const direction = key === 'y' || (key === 'z' && event.shiftKey) ? 'redo' : key === 'z' ? 'undo' : undefined
@@ -114,11 +213,20 @@ function onShortcut(event: KeyboardEvent): void {
   event.preventDefault()
   void step(direction)
 }
-onMounted(() => window.addEventListener('keydown', onShortcut))
-onUnmounted(() => window.removeEventListener('keydown', onShortcut))
+const onHashchange = (): void => open(nameInUrl())
+onMounted(() => {
+  window.addEventListener('keydown', onShortcut)
+  window.addEventListener('hashchange', onHashchange)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', onShortcut)
+  window.removeEventListener('hashchange', onHashchange)
+})
 
 // Paths move when the document changes: follow the node.
 watch([component, html], ([name, after], [previous, before]) => {
+  // What is being dragged is a path too.
+  endDrag()
   const row = rowsOf(before).find(({ id }) => id === selected.value)
   if (!row || name !== previous) return
   const path = follow(before, after, row.path)
@@ -130,7 +238,11 @@ watch([component, html], ([name, after], [previous, before]) => {
   <div class="app" @keydown.esc="select(undefined)">
     <aside class="side">
       <section class="components">
-        <h2 id="components">Components</h2>
+        <div class="heading">
+          <h2 id="components">Components</h2>
+          <button type="button" :aria-expanded="isNaming" @click="toggleNaming">New</button>
+        </div>
+        <NameForm v-if="isNaming" @create="create" />
         <ul aria-labelledby="components">
           <li v-for="name in names" :key="name">
             <button type="button" class="component" :aria-current="name === component" @click="open(name)">
@@ -140,9 +252,16 @@ watch([component, html], ([name, after], [previous, before]) => {
         </ul>
         <p v-if="source && names.length === 0" class="note">This directory has no components yet.</p>
       </section>
+      <section v-if="view" class="insert">
+        <h2>Insert</h2>
+        <InsertPanel :components="paletteComponents" @insert="insert" />
+      </section>
       <section class="nodes">
         <h2>Nodes</h2>
-        <NodeTree :rows="rows" :selected="selected" :hovered="hovered" @select="select" @hover="hover" />
+        <NodeTree
+          :rows="rows" :selected="selected" :hovered="hovered" :place="place" :holds="holdsRow"
+          @select="select" @hover="hover" @place="setPlace" @drop="drop"
+        />
         <p v-if="component && rows.length === 0" class="note">The HTML of this component cannot be read.</p>
       </section>
     </aside>
@@ -157,7 +276,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         <label v-if="view" class="field">
           Example
           <select :value="view.current" @change="setFixture">
-            <option v-for="name in view.fixtures" :key="name">{{ name }}</option>
+            <option v-for="name in Object.keys(view.fixtures)" :key="name">{{ name }}</option>
           </select>
         </label>
         <div class="joined" role="group" aria-label="Canvas width">
@@ -187,9 +306,15 @@ watch([component, html], ([name, after], [previous, before]) => {
         :width="width"
         :selected="selectedRow?.path"
         :hovered="hoveredRow?.path"
+        :place="place"
+        :holds="holds"
+        :count-children="count"
+        :label-of="labelOf"
         @select="select"
         @hover="hover"
         @edit="editText"
+        @place="setPlace"
+        @drop="drop"
         @rendered="setRendered"
       />
       <div v-else class="canvas"></div>
@@ -207,14 +332,23 @@ watch([component, html], ([name, after], [previous, before]) => {
     <aside ref="inspector" class="inspector" aria-label="Inspector">
       <template v-if="selectedRow && selectedNode && files">
         <h2>{{ selectedRow.name }}</h2>
+        <div v-if="canRemove" class="joined actions" role="group" aria-label="Node">
+          <button type="button" :disabled="!neighbor(-1)" title="Alt+Up" @click="moveBy(-1)">Move up</button>
+          <button type="button" :disabled="!neighbor(1)" title="Alt+Down" @click="moveBy(1)">Move down</button>
+          <button type="button" title="Delete" @click="remove">Delete</button>
+        </div>
         <ContentPanel
           :key="`${component} ${selectedRow.id}`" :node="selectedNode" :path="selectedRow.path"
           :project="compiled?.project" @change="change"
         />
+        <VariantPanel
+          v-if="!canRemove && selectedRow.kind === 'element' && view" :key="`${component} variants`"
+          :project="view.project" :component="view.component" :fixtures="view.fixtures" @add="addVariant"
+        />
         <StylePanel
           v-if="selectedNode.type === 'element' && selectedElement && rendered"
           :key="`${component} ${selectedRow.id} styles`" :node="selectedNode" :element="selectedElement" :root="rootNode"
-          :css="files.css" :tokens="source!.tokens" :rendered="rendered" @change="change"
+          :path="selectedRow.path" :html="html" :css="files.css" :tokens="source!.tokens" :rendered="rendered" @change="change"
         />
         <section v-else-if="isInstance" class="group">
           <h3>Styles</h3>

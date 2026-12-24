@@ -49,7 +49,8 @@ export function useProject() {
     // A slower, older answer must not replace a newer one.
     if (request !== latest) return
     connected.value = true
-    show(next)
+    // The files also change after a change from here, which is already shown.
+    if (JSON.stringify(next) !== JSON.stringify(state.value)) show(next)
   }
 
   /** Sends one change after another: each needs the revision that the previous one left. */
@@ -76,8 +77,9 @@ export function useProject() {
         return undefined
       }
       latest++
-      show(answer)
-      return answer.component
+      const { component, ...next } = answer
+      show(next)
+      return component
     }
     const result = pending.then(task)
     pending = result

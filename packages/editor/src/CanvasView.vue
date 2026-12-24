@@ -2,6 +2,8 @@
 import type { CompiledProject, NodePath } from '@onesight/core'
 import { renderComponent, renderStyles } from '@onesight/render'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import type { Place } from './place'
+import { dragged, endDrag, startDrag } from './place'
 import type { Fixture } from './project'
 import type { Rendered } from './rendered'
 import { renderedFrom } from './rendered'
@@ -15,8 +17,13 @@ const props = defineProps<{
   width: number | undefined
   selected: NodePath | undefined
   hovered: NodePath | undefined
+  /** Where the dragged item would go. */
+  place: Place | undefined
+  holds: (path: NodePath) => boolean
+  countChildren: (path: NodePath) => number
+  labelOf: (path: NodePath) => string
 }>()
-const emit = defineEmits<{ select: [id: string | undefined]; hover: [id: string | undefined]; edit: []; rendered: [rendered: Rendered] }>()
+const emit = defineEmits<{ select: [id: string | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; rendered: [rendered: Rendered] }>()
 
 interface Box { left: number; top: number; width: number; height: number }
 
@@ -44,8 +51,22 @@ function render(): void {
   page.body.replaceChildren(renderComponent(props.project, props.component, {
     props: values, slots, onNode: (node, at) => origins.set(node, at),
   }, page))
+  showEmpty()
   measure()
   emit('rendered', renderedFrom(origins))
+}
+
+/** Gives a size to the boxes that have nothing yet, so that they can be seen and filled. */
+function showEmpty(): void {
+  for (const node of origins.keys()) {
+    if (node.nodeType !== Node.ELEMENT_NODE || node.childNodes.length > 0) continue
+    const element = node as HTMLElement
+    if (element.offsetHeight > 0 || !props.holds(origins.get(node)!) || getComputedStyle(element).display === 'none') continue
+    element.style.minHeight = '40px'
+    element.style.minWidth = '40px'
+    element.style.outline = '1px dashed #9aa3ad'
+    element.style.outlineOffset = '-1px'
+  }
 }
 
 function measure(): void {
@@ -87,14 +108,76 @@ function boxesOf(path: NodePath | undefined): Box[] {
 const selectedBoxes = computed(() => boxesOf(props.selected))
 const hoveredBoxes = computed(() => boxesOf(props.hovered))
 
-/** The node of the document under the pointer, if any. */
-function nodeUnder(event: MouseEvent): string | undefined {
+/** The element of the document under the pointer, if any. */
+function elementUnder(event: MouseEvent): { element: Element; at: NodePath } | undefined {
   let element: Node | null | undefined = frame.value?.contentDocument?.elementFromPoint(event.offsetX, event.offsetY)
   for (; element; element = element.parentNode) {
     const at = origins.get(element)
-    if (at) return idOf(at)
+    if (at) return { element: element as Element, at }
   }
   return undefined
+}
+
+function nodeUnder(event: MouseEvent): string | undefined {
+  const found = elementUnder(event)
+  return found && idOf(found.at)
+}
+
+/** The mark of where the dragged item would go. */
+const dropBox = ref<Box & { kind: Place['kind'] }>()
+
+/** Whether a box has its siblings beside it, and not above and below. */
+function isBeside(box: Box, siblings: readonly Box[]): boolean {
+  return siblings.some(({ left, top, width, height }) =>
+    (left >= box.left + box.width - 1 || left + width <= box.left + 1) && top < box.top + box.height && top + height > box.top)
+}
+
+function show(kind: Place['kind'], path: NodePath, box: Box, isRow: boolean): void {
+  const { left, top, width, height } = box
+  const end = kind === 'after' ? 1 : 0
+  dropBox.value = kind === 'inside' ? { kind, left, top, width, height }
+    : isRow ? { kind, left: left + width * end - 1, top, width: 3, height }
+      : { kind, left, top: top + height * end - 1, width, height: 3 }
+  emit('place', { kind, path })
+}
+
+function onDragover(event: DragEvent): void {
+  if (!dragged.value) return
+  const { offsetX: x, offsetY: y } = event
+  const root = [0]
+  const { element, at } = elementUnder(event) ?? { element: undefined, at: root }
+  const box: Box | undefined = element?.getBoundingClientRect() ?? boxesOf(root)[0]
+  if (!box) return
+  const siblings = Array.from({ length: props.countChildren(at.slice(0, -1)) }, (_, index) => [...at.slice(0, -1), index])
+    .filter((path) => at.length > 1 && idOf(path) !== idOf(at)).flatMap(boxesOf)
+  const isRow = isBeside(box, siblings)
+  const [position, size] = isRow ? [x - box.left, box.width] : [y - box.top, box.height]
+  const holds = props.holds(at)
+  const edge = holds ? Math.min(10, size / 4) : size / 2
+  if (at.length > 1 && position < edge) return show('before', at, box, isRow)
+  if (at.length > 1 && position >= size - edge) return show('after', at, box, isRow)
+  if (!holds) return
+
+  // In the space around the children: beside the closest one.
+  const children = Array.from({ length: props.countChildren(at) }, (_, index) => [...at, index])
+    .flatMap((path) => boxesOf(path).map((child) => ({ path, child })))
+    .filter(({ child }) => child.top < box.top + box.height && child.top + child.height > box.top)
+  const distance = ({ left, top, width, height }: Box): number =>
+    Math.hypot(Math.max(left - x, 0, x - left - width), Math.max(top - y, 0, y - top - height))
+  const closest = children.sort((a, b) => distance(a.child) - distance(b.child))[0]
+  if (!closest) return show('inside', at, box, false)
+  const { path, child } = closest
+  const inRow = isBeside(child, children.filter((other) => other !== closest).map((other) => other.child))
+  const isBefore = inRow ? x < child.left + child.width / 2 : y < child.top + child.height / 2
+  show(isBefore ? 'before' : 'after', path, child, inRow)
+}
+
+function onDragstart(event: DragEvent): void {
+  const found = elementUnder(event)
+  if (!found || found.at.length < 2) return event.preventDefault()
+  emit('select', idOf(found.at))
+  const label = props.labelOf(found.at)
+  startDrag(event, { label, tag: label, path: found.at })
 }
 
 const pixels = ({ left, top, width, height }: Box): Record<string, string> => ({
@@ -128,10 +211,17 @@ onUnmounted(() => observer?.disconnect())
         @pointerleave="emit('hover', undefined)"
         @click="emit('select', nodeUnder($event))"
         @dblclick="emit('edit')"
+        draggable="true"
+        @dragstart="onDragstart"
+        @dragend="endDrag"
+        @dragover.prevent="onDragover"
+        @dragleave="emit('place', undefined)"
+        @drop.prevent="emit('drop')"
       ></div>
       <div class="marks" aria-hidden="true">
         <div v-for="(box, index) in hoveredBoxes" :key="index" class="mark hover" :style="pixels(box)"></div>
         <div v-for="(box, index) in selectedBoxes" :key="index" class="mark selection" :style="pixels(box)"></div>
+        <div v-if="place && dropBox" class="mark" :class="`drop-${dropBox.kind}`" :style="pixels(dropBox)"></div>
       </div>
     </div>
   </div>

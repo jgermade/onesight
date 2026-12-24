@@ -54,12 +54,23 @@ const open = async (component: string): Promise<void> => {
 }
 const preview = (selector: string) => page.frameLocator('iframe').locator(selector)
 const selectedNode = () => page.getByRole('treeitem', { selected: true })
+const componentButton = (name: string) => page.getByRole('list', { name: 'Components' }).getByRole('button', { name })
 const marks = () => page.locator('.mark.selection')
 
 /** Clicks in the canvas over an element of the design. */
 async function pick(selector: string): Promise<void> {
   const box = (await preview(selector).first().boundingBox())!
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+}
+
+const file = (path: string): Promise<string> => readFile(join(directory, path), 'utf8')
+const row = (id: string) => page.locator(`[data-node="${id}"]`)
+const field = (label: string) => page.getByLabel('Inspector').getByLabel(label, { exact: true })
+const style = (selector: string, property: string): Promise<string> =>
+  preview(selector).first().evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property)
+async function fill(label: string, value: string): Promise<void> {
+  await field(label).fill(value)
+  await field(label).press('Enter')
 }
 
 describe('selection', () => {
@@ -92,7 +103,7 @@ describe('selection', () => {
     await pick('button')
     await expect.poll(() => selectedNode().count()).toBe(1)
 
-    await page.getByRole('button', { name: 'invoice-table' }).click()
+    await componentButton('invoice-table').click()
     await page.getByLabel('Example').selectOption('removable')
     await pick('tbody button')
     await expect.poll(() => selectedNode().textContent()).toBe('app-button')
@@ -154,16 +165,6 @@ describe('canvas', () => {
 })
 
 describe('editing', () => {
-  const file = (path: string): Promise<string> => readFile(join(directory, path), 'utf8')
-  const row = (id: string) => page.locator(`[data-node="${id}"]`)
-  const field = (label: string) => page.getByLabel('Inspector').getByLabel(label, { exact: true })
-  const style = (selector: string, property: string): Promise<string> =>
-    preview(selector).first().evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property)
-  async function fill(label: string, value: string): Promise<void> {
-    await field(label).fill(value)
-    await field(label).press('Enter')
-  }
-
   it('changes a text from the canvas, escaping what is not markup', async () => {
     await open('user-list')
     const before = await file('user-list/user-list.html')
@@ -189,7 +190,7 @@ describe('editing', () => {
     await page.getByRole('button', { name: 'Remove disabled' }).click()
     await expect.poll(() => preview('li button').first().isDisabled()).toBe(false)
 
-    await page.getByRole('button', { name: 'invoice-table' }).click()
+    await componentButton('invoice-table').click()
     await page.getByLabel('Example').selectOption('removable')
     await pick('tbody button')
     expect(await page.getByLabel('Inspector').getByRole('heading', { name: 'Properties' }).count()).toBe(1)
@@ -243,10 +244,10 @@ describe('editing', () => {
     await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}mcp`)) as Transport)
     await client.callTool({ name: 'apply_ops', arguments: { component: 'new-one', ops: [{ op: 'create', html: '<p>New</p>' }] } })
     await client.close()
-    await page.getByRole('button', { name: 'new-one' }).waitFor()
+    await componentButton('new-one').waitFor()
 
     await page.keyboard.press('Control+z')
-    await page.getByRole('button', { name: 'new-one' }).waitFor({ state: 'detached' })
+    await componentButton('new-one').waitFor({ state: 'detached' })
     await page.keyboard.press('Control+z')
     await expect.poll(() => preview('h2').textContent()).toBe('Team')
     expect(await file('user-list/user-list.html')).toBe(before)
@@ -303,6 +304,150 @@ describe('editing', () => {
     await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0.2')
     await writeFile(path, html)
     await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0.1')
+  })
+})
+
+describe('structure', () => {
+  const palette = (name: string) => page.getByRole('group', { name: 'Insert' }).getByRole('button', { name, exact: true })
+  const htmlOf = (component: string): Promise<string> => file(`${component}/${component}.html`)
+
+  type Point = { x: number; y: number }
+  /** A point of an element of the design, as fractions of its size. */
+  async function point(selector: string, x: number, y: number): Promise<Point> {
+    const box = (await preview(selector).first().boundingBox())!
+    return { x: box.x + box.width * x, y: box.y + box.height * y }
+  }
+  const center = async (locator: ReturnType<typeof row>): Promise<Point> => {
+    const box = (await locator.boundingBox())!
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  }
+  async function drag(from: Point, to: Point): Promise<void> {
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move((from.x + to.x) / 2, (from.y + to.y) / 2, { steps: 3 })
+    await page.mouse.move(to.x, to.y, { steps: 3 })
+    await page.mouse.up()
+  }
+
+  it('makes a component with two variants without writing code', async () => {
+    await open('user-list')
+    await page.getByRole('button', { name: 'New', exact: true }).click()
+    await page.getByRole('form', { name: 'New component' }).getByLabel('Name').fill('price-card')
+    await page.getByRole('button', { name: 'Create' }).click()
+    await preview('.card').waitFor()
+
+    await drag(await center(palette('Heading')), await point('.card', 0.5, 0.5))
+    await preview('.card > h2').waitFor()
+    await drag(await center(palette('Text')), await point('.card h2', 0.5, 0.95))
+    await preview('.card > h2 + p').waitFor()
+    await palette('app-button').click()
+    await preview('.card > p + button').waitFor()
+
+    await row('0').click()
+    await field('Display').selectOption('grid')
+    await expect.poll(() => style('.card', 'display')).toBe('grid')
+    const form = page.getByRole('form', { name: 'Add variant' })
+    await form.getByLabel('Value').fill('featured')
+    await form.getByRole('button').click()
+    await expect.poll(() => page.getByLabel('Example').inputValue()).toBe('featured')
+    await field('Rule').selectOption(".card[data-variant='featured']")
+    await fill('Background', 'var(--color-accent)')
+    await expect.poll(() => style('.card', 'background-color')).toBe('rgb(31, 95, 208)')
+    await page.getByLabel('Example').selectOption('default')
+    await expect.poll(() => style('.card', 'background-color')).toBe('rgba(0, 0, 0, 0)')
+
+    expect(await htmlOf('price-card')).toBe(`<template component="price-card" props="variant: 'default' | 'featured' = 'default'">
+  <div class="card" data-variant="{variant}">
+    <h2>Heading</h2>
+    <p>Text</p>
+    <app-button>App button</app-button>
+  </div>
+</template>
+`)
+  })
+
+  it('moves in the canvas, along the direction of the layout', async () => {
+    await open('user-list')
+    await drag(await point('li small', 0.5, 0.5), await point('li button', 0.03, 0.5))
+    await expect.poll(() => preview('li').first().textContent()).toBe('ada@example.comAda Lovelace')
+    // The text moved, not the condition around it.
+    expect(await selectedNode().textContent()).toBe('small')
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => preview('li').first().textContent()).toBe('Ada Lovelaceada@example.com')
+  })
+
+  it('moves in the tree, and shows no place where a node cannot go', async () => {
+    await open('user-list')
+    const before = await htmlOf('user-list')
+    const target = (await row('0.0').boundingBox())!
+    await drag(await center(row('0.1')), { x: target.x + 60, y: target.y + 2 })
+    await expect.poll(() => preview('.list > *').first().evaluate((element) => element.localName)).toBe('ul')
+    expect(await selectedNode().getAttribute('data-node')).toBe('0.0')
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => htmlOf('user-list')).toBe(before)
+
+    // Into itself.
+    const from = await center(row('0.1'))
+    const inside = await center(row('0.1.0.0'))
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(inside.x, inside.y, { steps: 4 })
+    expect(await page.locator('.drop-inside, .drop-before, .drop-after').count()).toBe(0)
+    await page.mouse.up()
+    expect(await htmlOf('user-list')).toBe(before)
+  })
+
+  it('reorders and removes with buttons and with the keyboard', async () => {
+    await open('user-list')
+    await row('0.0').click()
+    await page.getByRole('button', { name: 'Move down' }).click()
+    await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0.1')
+    expect(await selectedNode().textContent()).toContain('slot')
+    await page.keyboard.press('Alt+ArrowDown')
+    await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0.2')
+    expect(await page.getByRole('button', { name: 'Move down' }).isDisabled()).toBe(true)
+    await page.keyboard.press('Alt+ArrowUp')
+    await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0.1')
+    await row('0.0').click()
+    await row('0.0').press('Delete')
+    await expect.poll(() => preview('ul').count()).toBe(0)
+    await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0')
+    // The root element stays.
+    await row('0').press('Delete')
+    expect(await page.getByRole('button', { name: 'Delete' }).count()).toBe(0)
+    expect(await preview('.list').count()).toBe(1)
+  })
+
+  it('does not remove a node while someone deletes text', async () => {
+    await open('user-list')
+    await row('0.0.0').click()
+    await field('Content').focus()
+    await page.keyboard.press('End')
+    await page.keyboard.press('Backspace')
+    expect(await field('Content').inputValue()).toBe('{title')
+    expect(await preview('h2').count()).toBe(1)
+  })
+
+  it('keeps blocks out of paragraphs and says why a component cannot be used', async () => {
+    await open('tab-bar')
+    expect(await palette('user-list').isDisabled()).toBe(true)
+    expect(await palette('user-list').getAttribute('title')).toContain('"users"')
+    await open('user-list')
+    await preview('.list').waitFor()
+    await row('0.0.0').click()
+    await palette('Text').click()
+    // After the heading, not inside.
+    await expect.poll(() => preview('h2 + p').count()).toBe(1)
+  })
+
+  it('gives a node a class to style it alone', async () => {
+    await open('user-list')
+    await row('0.1.0.0.1.0').click()
+    await page.getByRole('button', { name: 'Add a class' }).click()
+    await expect.poll(() => field('class').inputValue()).toBe('small')
+    await field('Rule').selectOption('.small')
+    await fill('Color', 'red')
+    await expect.poll(() => file('user-list/user-list.css')).toContain('.small {\n  color: red;\n}')
   })
 })
 
