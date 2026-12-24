@@ -25,7 +25,8 @@ uses Vue + Vite. Components are files in the repository; there is no remote back
 `core` has no file system access: callers pass it text. Its only runtime dependencies are
 `postcss` and `postcss-selector-parser`; `render` and the exporters only depend on `core`.
 `mcp` also depends on `@modelcontextprotocol/sdk`, `zod` and `playwright`. The version of
-`playwright` is exact because each one needs its own build of Chromium.
+`playwright` is exact because each one needs its own build of Chromium. Its accessibility
+checks come from `@a11y-checker/sdk`, a project of the same author, bundled in the build.
 `editor` is a static page that `mcp` serves; its dependencies are bundled in the build.
 Vue, React, Vite and Playwright are development dependencies of the root.
 
@@ -61,7 +62,8 @@ claude mcp add --transport http onesight http://127.0.0.1:4310/mcp
 ```
 
 With `--out <directory>` the `export` tool writes there; without it, it returns the code.
-`screenshot` needs Chromium (`npx playwright install chromium`) and has no network access.
+`screenshot` and `check_accessibility` need Chromium (`npx playwright install chromium`) and
+have no network access.
 
 The verification commands are `check`, `test` and `build`.
 

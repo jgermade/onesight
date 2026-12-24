@@ -4,9 +4,9 @@ import { build } from 'vite'
 
 const root = dirname(fileURLToPath(import.meta.url))
 
-/** Bundles `src/page.ts`, which runs in the browser that takes the screenshots. */
-export async function buildPage(outDir = `${root}/dist`) {
-  await build({
+/** Bundles the scripts that run in the browser. The checker has its own: it is much larger. */
+export async function buildPages(outDir = `${root}/dist`) {
+  await Promise.all(['page', 'check-page'].map((name) => build({
     root,
     configFile: false,
     logLevel: 'error',
@@ -14,9 +14,9 @@ export async function buildPage(outDir = `${root}/dist`) {
     build: {
       outDir,
       emptyOutDir: false,
-      lib: { entry: 'src/page.ts', formats: ['iife'], name: 'onesight', fileName: () => 'page.js' },
+      lib: { entry: `src/${name}.ts`, formats: ['iife'], name: 'onesight', fileName: () => `${name}.js` },
     },
-  })
+  })))
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) await buildPage()
+if (process.argv[1] === fileURLToPath(import.meta.url)) await buildPages()

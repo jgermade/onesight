@@ -1,1 +1,1 @@
-export function buildPage(outDir?: string): Promise<void>
+export function buildPages(outDir?: string): Promise<void>

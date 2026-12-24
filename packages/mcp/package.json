@@ -29,5 +29,8 @@
   },
   "bin": {
     "onesight-mcp": "./dist/cli.js"
+  },
+  "devDependencies": {
+    "@a11y-checker/sdk": "^0.2.5"
   }
 }

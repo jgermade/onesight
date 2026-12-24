@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { compileProject } from '@onesight/core'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { buildPage } from '../build-page.js'
+import { buildPages } from '../build-page.js'
 import { createServer, loadProject } from '../src/index.js'
 
 const examples = fileURLToPath(new URL('../../../examples', import.meta.url))
@@ -14,7 +14,7 @@ const page = fileURLToPath(new URL('../../../.tmp/mcp-page/', import.meta.url))
 let directory: string
 let client: Client
 
-beforeAll(() => buildPage(page))
+beforeAll(() => buildPages(page))
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'onesight-'))
@@ -25,7 +25,7 @@ beforeEach(async () => {
 async function connect(output?: string): Promise<Client> {
   const [near, far] = InMemoryTransport.createLinkedPair()
   const connected = new Client({ name: 'test', version: '0.0.0' })
-  await Promise.all([createServer(directory, { output, pageScript: join(page, 'page.js') }).connect(far), connected.connect(near)])
+  await Promise.all([createServer(directory, { output, scripts: page }).connect(far), connected.connect(near)])
   return connected
 }
 
@@ -46,7 +46,7 @@ const read = (path: string): Promise<string> => readFile(join(directory, path), 
 describe('MCP server', () => {
   it('offers its tools and explains the format', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map(({ name }) => name)).toEqual(['list_components', 'read_component', 'apply_ops', 'screenshot', 'export'])
+    expect(tools.map(({ name }) => name)).toEqual(['list_components', 'read_component', 'apply_ops', 'screenshot', 'check_accessibility', 'export'])
     expect(client.getInstructions()).toContain('<template each=')
   })
 
@@ -185,6 +185,55 @@ describe('screenshot', () => {
     expect((await shoot({ component: 'app-button', fixtures: ['nope'] })).texts[0]).toContain('There are: default, secondarySmall, disabled')
     await writeFile(join(directory, 'app-button/app-button.css'), '.button {')
     expect(await shoot({ component: 'app-button' })).toMatchObject({ failed: true, images: [] })
+  })
+})
+
+describe('check_accessibility', () => {
+  it.each(['app-button', 'invoice-table', 'tab-bar', 'text-field', 'user-list'])('finds nothing in %s', async (component) => {
+    const cases = Object.keys(JSON.parse(await read(`${component}/${component}.fixtures.json`)) as object)
+    const { text, failed } = await call('check_accessibility', { component })
+    expect(failed).toBe(false)
+    expect(text).toBe(`Checked with WCAG 2.2 AA: ${cases.join(', ')}. No problems found.`)
+  })
+
+  it('gives the node of a problem once, with the examples that have it', async () => {
+    const html = await read('text-field/text-field.html')
+    await writeFile(join(directory, 'text-field/text-field.html'), html.replace('<label for="{id}">', '<div>').replace('</label>', '</div>'))
+    const { text } = await call('check_accessibility', { component: 'text-field' })
+    expect(text.match(/Problem/g)).toHaveLength(1)
+    expect(text).toMatch(/Problem \(critical\): .*\[label, WCAG 4\.1\.2\]\n  node 0\.1: <input [^\n]*\n  in: default, required, error\n/)
+    expect(text).not.toContain('data-c-')
+  })
+
+  it('checks contrast, once for all the copies in a list', async () => {
+    const css = await read('user-list/user-list.css')
+    await writeFile(join(directory, 'user-list/user-list.css'), `${css}.list small { color: #ccc; }\n`)
+    const { text } = await call('check_accessibility', { component: 'user-list', fixtures: ['default', 'compact'] })
+    expect(text.match(/color-contrast/g)).toHaveLength(1)
+    expect(text).toMatch(/node 0\.1\.0\.0\.1\.0: <small>[^]*in: default\n/)
+  })
+
+  it('tells apart what another component writes', async () => {
+    const css = await read('app-button/app-button.css')
+    await writeFile(join(directory, 'app-button/app-button.css'), `${css}.button { color: #eee !important; background: #fff !important; }\n`)
+    const { text } = await call('check_accessibility', { component: 'invoice-table', fixtures: ['removable'] })
+    expect(text).toContain('color-contrast')
+    expect(text).toContain('node 0.2.0.0.3.0.0, written by app-button: fix it there: <button')
+  })
+
+  it('tells apart the content of an example', async () => {
+    const path = join(directory, 'user-list/user-list.fixtures.json')
+    const fixtures = JSON.parse(await readFile(path, 'utf8')) as Record<string, { slots?: Record<string, string> }>
+    fixtures.default!.slots = { header: '<img src="data:,">' }
+    await writeFile(path, JSON.stringify(fixtures))
+    const { text } = await call('check_accessibility', { component: 'user-list', fixtures: ['default'] })
+    expect(text).toContain('image-alt')
+    expect(text).toContain('node 0, in the slot content of the example: <img')
+  })
+
+  it('explains what is wrong', async () => {
+    expect((await call('check_accessibility', { component: 'nope' })).text).toContain('There is no component')
+    expect((await call('check_accessibility', { component: 'app-button', fixtures: ['nope'] })).failed).toBe(true)
   })
 })
 
