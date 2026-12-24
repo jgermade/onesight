@@ -54,13 +54,16 @@ prop    = name , [ "?" ] , ":" , type , [ "=" , literal ] ;
 type    = "string" | "number" | "boolean" | union | TypeName | type , "[]" ;
 union   = string , { "|" , string } ;
 literal = string | number | "true" | "false" ;
-string  = "'" , { character } , "'" ;
+string  = "'" , { character } , "'" | '"' , { character } , '"' ;   (* no escapes *)
 ```
 
 - Names are camelCase. A prop is required unless it has `?` or a default, not both.
 - Props, slots and exported event handlers share one namespace, because in React all
   three are props. A prop `header` and a slot `header`, or a prop `onSelect` and an
   event `select`, are an error.
+- `children`, `class`, `key`, `ref`, `style` and JavaScript's reserved words cannot
+  name a prop or a loop variable.
+- An array holds a primitive or a declared type, not a union.
 
 ## Data types
 
@@ -93,7 +96,9 @@ See `examples/tab-bar`.
 - `{path}` in text prints a string or number; `null` and `undefined` print nothing.
 - A boolean, object or array in text is a validation error: Vue prints `true` and
   React prints nothing.
-- Literal braces are written `&#123;` and `&#125;`.
+- Literal braces are written `&#123;` and `&#125;`, and a literal `<` is `&lt;`.
+- Named references are limited to `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and
+  `&nbsp;`. For anything else write the character or a numeric reference.
 
 ## Attributes
 
@@ -107,6 +112,9 @@ See `examples/tab-bar`.
 | `false` | absent | `"false"` | validation error |
 | `true` | present | `"true"` | validation error |
 | string, number | validation error | written | written |
+
+Boolean attributes are the HTML list plus `hidden`. Written statically, they take no
+value: `disabled="false"` is an error, because HTML reads it as disabled.
 
 ## Conditionals
 
@@ -140,8 +148,8 @@ second `if` with the negated condition.
   `select` with that value. It says nothing about what happens next.
 - Zero or one argument: a path, or an event value. One is the limit because jq79's
   `$emit` carries a single payload.
-- `$value` and `$checked` are the current value and checked state of the element, and
-  are valid only as an event argument.
+- `$value` is the current value of an `input`, `textarea` or `select`, and `$checked`
+  the state of an `input`. They are valid only as an event argument.
 - `on-submit` always prevents the native submission. There are no modifiers.
 - Event names are camelCase. The payload type is inferred; two elements emitting the
   same event must agree on it.
@@ -159,10 +167,12 @@ A tag with a hyphen is an instance of the component with that name.
 
 - Attributes are props, written with their declared name. Only declared props are
   accepted: no `class` or `data-*`. A missing required prop is an error.
-- A static value is read as the prop's declared type (`compact="true"` is a boolean).
+- A static value is read as the prop's declared type (`compact="true"` is a boolean,
+  and so is `compact` alone).
 - `on-<component-event>` listens to the instance; `$value` is the event's argument.
 - `<template slot="name">` fills a named slot; the other children fill the default one.
   Filling a slot the component does not declare is an error.
+- An optional value cannot be passed to a required prop.
 - Slot content is evaluated in the scope of the component that writes it, and is
   styled by that component's CSS.
 - An unknown component, or a cycle between components, is an error. An instance
@@ -190,7 +200,7 @@ This affects rendering only. The source keeps its whitespace.
 ## Fixtures
 
 Named cases; `default` is required. A case gives `props` and, optionally, `slots` as
-static HTML. Each case must satisfy the declared props.
+static HTML. Each case must satisfy the declared props, without unknown members.
 
 ```json
 {

@@ -1,6 +1,6 @@
 # Component editor with MCP: plan
 
-Name pending. Items marked *proposed* are not confirmed yet.
+Name pending.
 
 ## Vision
 
@@ -14,13 +14,10 @@ exports to several frameworks.
 - Exportable to React, Vue, Svelte and jq79.
 - Version 1 includes composition: a component can use other components.
 - Data types live in one shared `types.ts`; slots have no per-item or "is filled" support.
-
-## Proposed
-
 - The format is the single source of truth; export is one-way.
 - Vue and React are the first exporters.
 - Files inside the repository, no backend.
-- TypeScript monorepo; editor in Vue + Vite.
+- TypeScript monorepo with npm workspaces and Vitest; editor in Vue + Vite.
 
 ## Architecture
 
@@ -56,8 +53,8 @@ gantt
     title MVP
     dateFormat YYYY-MM-DD
     section MVP
-    Format               :f0, 2026-12-28, 7d
-    Core                 :f1, after f0, 14d
+    Format               :done, f0, 2026-12-28, 7d
+    Core                 :done, f1, after f0, 14d
     Render and export    :f2, after f1, 14d
     Operations and MCP   :f3a, after f1, 5d
     MCP output           :f3b, after f2, 2d

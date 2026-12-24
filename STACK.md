@@ -13,17 +13,25 @@ The product name is pending; `onesight` is the repository name.
 
 ## Status
 
-Phase 0 (format) is complete. There is no code, no package manifest and no toolchain yet.
+Phases 0 (format) and 1 (core: parser, validation, serializer) are complete.
 
-## Stack (proposed, not confirmed)
+## Stack
 
-TypeScript monorepo; editor in Vue + Vite; components stored as files in the
-repository, no backend. Do not scaffold any of it until it is confirmed in `RECORD/`.
+TypeScript monorepo with npm workspaces, Vitest for tests, Node 22 or later. The editor
+will use Vue + Vite. Components are files in the repository; there is no backend.
+
+`core` has no runtime dependencies and no file system access: callers pass it text.
 
 ## Commands
 
-None yet, so there are no verification commands to run. Phase 1 must add the
-install, type-check, test and build commands here in the change that introduces them.
+```sh
+npm install
+npm run check   # type-check every package
+npm test        # all tests
+npm run build   # packages/*/dist
+```
+
+The verification commands are `check`, `test` and `build`.
 
 ## Boundaries
 
