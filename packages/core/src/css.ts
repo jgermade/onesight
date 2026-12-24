@@ -64,6 +64,35 @@ export function scopeCss(css: string, component: string): string {
   return root.toString()
 }
 
+export interface StyleRule {
+  readonly selector: string
+  /** Query of the `@media` rule that contains it. */
+  readonly media?: string
+  readonly declarations: ReadonlyMap<string, string>
+}
+
+/** The rules that `setStyle` can change, in order. Of two equal ones, the last. */
+export function styleRules(css: string): StyleRule[] {
+  const rules = new Map<string, StyleRule>()
+  const normalize = (text: string): string => text.replace(/\s+/g, ' ').trim()
+  const add = (rule: Rule, media?: string): void => {
+    const selector = normalize(rule.selector)
+    const declarations = new Map<string, string>()
+    for (const node of rule.nodes) {
+      if (node.type === 'decl') declarations.set(node.prop, node.value + (node.important ? ' !important' : ''))
+    }
+    const key = `${media ?? ''}\n${selector}`
+    rules.delete(key)
+    rules.set(key, { selector, ...(media !== undefined && { media }), declarations })
+  }
+  for (const node of parseCss(css).nodes) {
+    if (node.type === 'rule') add(node)
+    if (node.type !== 'atrule' || node.name !== 'media') continue
+    for (const inner of node.nodes ?? []) if (inner.type === 'rule') add(inner, normalize(node.params))
+  }
+  return [...rules.values()]
+}
+
 /** Selectors that may match an element, judging by its tag and classes alone. */
 export function selectorsMatching(css: string, tag: string, classes: readonly string[]): string[] {
   const found: string[] = []

@@ -18,13 +18,13 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; }
-button, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 h1, h2, p, ul { margin: 0; padding: 0; }
 ul { list-style: none; }
 
-.app { display: grid; grid-template-columns: 260px minmax(0, 1fr); height: 100dvh; }
+.app { display: grid; grid-template-columns: 240px minmax(0, 1fr) 280px; height: 100dvh; }
 
 .side { display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0; border-right: 1px solid var(--line); }
 .side h2 { padding: 12px 12px 6px; font-size: 13px; font-weight: 600; }
@@ -54,15 +54,41 @@ ul { list-style: none; }
 .bar h1 { margin-right: auto; font-size: 14px; font-weight: 600; }
 .field { display: flex; gap: 8px; align-items: center; color: var(--muted); }
 .field select { padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); color: var(--text); }
-.widths { display: flex; }
-.widths button { padding: 4px 10px; border: 1px solid var(--line); background: var(--surface); }
-.widths button + button { border-left: 0; }
-.widths button:first-child { border-radius: 5px 0 0 5px; }
-.widths button:last-child { border-radius: 0 5px 5px 0; }
-.widths button[aria-pressed='true'] { background: var(--accent-soft); }
+.joined { display: flex; }
+.joined button, .action, .add button, .dismissible button {
+  padding: 4px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface);
+}
+.joined button + button { border-left: 0; }
+.joined button:first-child { border-radius: 5px 0 0 5px; }
+.joined button:last-child { border-radius: 0 5px 5px 0; }
+.joined button:disabled { color: var(--muted); opacity: 0.6; cursor: default; }
+.joined button[aria-pressed='true'] { background: var(--accent-soft); }
 
 .alert { max-height: 30dvh; padding: 10px 16px; overflow: auto; border-bottom: 1px solid var(--line); background: var(--alert); }
 .alert li { margin-top: 4px; }
+.dismissible { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
+
+.inspector { min-height: 0; padding-bottom: 24px; overflow: auto; border-left: 1px solid var(--line); }
+.inspector h2 { padding: 12px 12px 4px; overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.inspector h3 { margin: 0; font-size: 13px; font-weight: 600; }
+.inspector h4 { margin: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+.inspector > .note { padding-top: 12px; }
+.group { display: grid; gap: 6px; padding: 10px 12px; }
+.group:has(> h3) { border-top: 1px solid var(--line); }
+.value { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: center; }
+.value.stacked { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.value label { overflow: hidden; color: var(--muted); text-overflow: ellipsis; }
+.value :is(input, select, textarea), .add input {
+  width: 100%; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface);
+}
+.value textarea { resize: vertical; }
+.inspector ::placeholder { color: var(--muted); opacity: 0.8; }
+.removable { display: grid; grid-template-columns: minmax(0, 1fr) 24px; gap: 4px; align-items: center; }
+.removable > button { height: 24px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--muted); }
+.removable > button:hover { background: var(--backdrop); color: var(--text); }
+.add { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 8px; }
+.hint { color: var(--muted); font-size: 12px; }
+.problem { padding: 6px 8px; border-radius: 5px; background: var(--alert); }
 
 .canvas { flex: 1; min-height: 0; padding: 24px; overflow: auto; background: var(--backdrop); }
 .sheet { position: relative; margin: 0 auto; background: #fff; color-scheme: light; }
@@ -79,7 +105,8 @@ ul { list-style: none; }
 .crumbs button + button::before { margin-right: 10px; color: var(--muted); content: '›'; }
 .crumbs button:hover, .crumbs button[aria-current='true'] { color: var(--text); }
 
-@media (max-width: 640px) {
-  .app { grid-template: minmax(0, 2fr) minmax(0, 3fr) / 1fr; }
+@media (max-width: 800px) {
+  .app { grid-template: minmax(0, 2fr) minmax(0, 4fr) minmax(0, 3fr) / 1fr; }
   .side { border-right: 0; border-bottom: 1px solid var(--line); }
+  .inspector { border-top: 1px solid var(--line); border-left: 0; }
 }

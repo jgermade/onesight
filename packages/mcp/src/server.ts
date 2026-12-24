@@ -1,18 +1,18 @@
-import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { ComponentSource, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import {
-  OperationError, applyOperations, compileProject, outline, parse, positionAt, printProp, printType, projectFiles, validateProject,
+  compileProject, outline, parse, positionAt, printProp, printType, projectFiles, validateProject,
 } from '@onesight/core'
 import { exportReact } from '@onesight/export-react'
 import { exportVue } from '@onesight/export-vue'
 import { z } from 'zod'
-import { loadProject, saveEdits, saveFiles } from './files.js'
+import { loadProject, saveFiles } from './files.js'
 import { INSTRUCTIONS } from './instructions.js'
 import { operationSchema } from './schema.js'
 import { PAGE_SCRIPT, ScreenshotError, takeScreenshots } from './screenshot.js'
+import { applyChange, queueOf, revisionOf } from './workspace.js'
 
 const MAX_SHOTS = 8
 
@@ -79,31 +79,17 @@ export function createServer(directory: string, { output, pageScript }: ServerOp
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
   }, ({ component, revision, ops }) => run(async () => {
-    const project = await loadProject(directory)
-    const source = Object.hasOwn(project.components, component) ? project.components[component]! : undefined
-    if (source && revision !== revisionOf(source)) {
-      return failure(
-        `${revision === undefined ? 'The revision is missing' : `"${component}" has changed since that revision`}. ` +
-        'Nothing was saved. Call read_component and check the paths.',
-      )
+    const change = await applyChange(directory, component, revision, ops)
+    if (!change.ok) {
+      const { reason, project, message, introduced = [] } = change
+      if (reason === 'conflict') return failure(`${message} Nothing was saved. Call read_component and check the paths.`)
+      if (reason === 'missing') return failure(`${unknownComponent(project, component)} To create it, start with "create".`)
+      return failure([`${message} Nothing was saved.`, ...problems(project, introduced)].join('\n\n'))
     }
-    if (!source && ops[0]!.op !== 'create') return failure(`${unknownComponent(project, component)} To create it, start with "create".`)
-
-    let result
-    try {
-      result = applyOperations(project, component, ops)
-    } catch (error) {
-      if (!(error instanceof OperationError)) throw error
-      return failure(`Operation ${error.index + 1} (${ops[error.index]!.op}) failed: ${error.message} Nothing was saved.`)
-    }
-    if (result.introduced.length > 0) {
-      return failure(['The operations leave errors, so nothing was saved.', ...problems(result.project, result.introduced)].join('\n\n'))
-    }
-    await saveEdits(directory, result.project, result.edits)
-    const files = [...new Set(result.edits.map(({ file }) => file))]
+    const { project, files } = change
     return text([
       files.length > 0 ? `Saved: ${files.join(', ')}` : 'The operations changed nothing.',
-      ...describe(component, result.project.components[component]!),
+      ...describe(component, project.components[component]!),
     ])
   }))
 
@@ -208,10 +194,6 @@ function outlineOf(html: string): string {
   }
 }
 
-function revisionOf({ html, css, fixtures }: ComponentSource): string {
-  return createHash('sha256').update(JSON.stringify([html, css, fixtures])).digest('hex').slice(0, 12)
-}
-
 function problems(project: ProjectSource, diagnostics: readonly ProjectDiagnostic[]): string[] {
   if (diagnostics.length === 0) return []
   const files = projectFiles(project)
@@ -238,25 +220,4 @@ function text(parts: readonly string[]): CallToolResult {
 
 function failure(message: string): CallToolResult {
   return { content: [{ type: 'text', text: message }], isError: true }
-}
-
-type Queue = <T>(task: () => Promise<T>) => Promise<T>
-
-const queues = new Map<string, Queue>()
-
-/** One queue per directory, shared by every server and by the editor. */
-export function queueOf(directory: string): Queue {
-  const queue = queues.get(directory) ?? serialized()
-  queues.set(directory, queue)
-  return queue
-}
-
-/** Runs one task at a time, so that two calls never overwrite each other. */
-function serialized(): Queue {
-  let last: Promise<unknown> = Promise.resolve()
-  return (task) => {
-    const next = last.then(task)
-    last = next.catch(() => undefined)
-    return next
-  }
 }

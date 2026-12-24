@@ -6,7 +6,7 @@
   "exports": { ".": "./dist/index.html" },
   "files": ["dist"],
   "scripts": {
-    "check": "tsc -p tsconfig.json",
+    "check": "vue-tsgo --project tsconfig.json",
     "build": "vite build"
   },
   "devDependencies": {

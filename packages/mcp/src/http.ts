@@ -1,4 +1,3 @@
-import { watch } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createServer as createHttpServer } from 'node:http'
@@ -7,9 +6,12 @@ import { extname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
-import { loadProject } from './files.js'
+import { z } from 'zod'
+import { operationSchema } from './schema.js'
 import type { ServerOptions } from './server.js'
-import { createServer, queueOf } from './server.js'
+import { createServer } from './server.js'
+import { watchComponents } from './watch.js'
+import { applyChange, queueOf, readState, takeStep } from './workspace.js'
 
 export interface HttpOptions extends ServerOptions {
   /** 0 takes any free port. */
@@ -34,17 +36,15 @@ const CONTENT_SECURITY_POLICY = [
   "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ')
 
+const MAX_BODY = 1_000_000
+
+const changeSchema = z.object({ component: z.string(), revision: z.string().optional(), ops: z.array(operationSchema).min(1) })
+
 /** Serves the editor, the project and the MCP server to this machine only. */
 export async function startHttp(directory: string, options: HttpOptions): Promise<RunningServer> {
   const assets = await loadAssets(options.editorDirectory ?? fileURLToPath(new URL('.', import.meta.resolve('@onesight/editor'))))
   const listeners = new Set<ServerResponse>()
-  let timer: NodeJS.Timeout | undefined
-  const watcher = watch(directory, { recursive: true }, (_, file) => {
-    if (file?.endsWith('.tmp')) return
-    // One save touches several files.
-    clearTimeout(timer)
-    timer = setTimeout(() => listeners.forEach((listener) => listener.write('event: change\ndata:\n\n')), 40)
-  })
+  const stopWatching = watchComponents(directory, () => listeners.forEach((listener) => listener.write('event: change\ndata:\n\n')))
 
   const server = createHttpServer((request, response) => {
     handle(request, response).catch((error: unknown) => {
@@ -53,11 +53,10 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       response.end()
     })
   })
-  watcher.on('error', (error) => console.error(error))
   try {
     await listen(server, options.port)
   } catch (error) {
-    watcher.close()
+    stopWatching()
     throw error
   }
   const { port } = server.address() as AddressInfo
@@ -66,8 +65,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   return {
     url: `http://127.0.0.1:${port}/`,
     close: async () => {
-      clearTimeout(timer)
-      watcher.close()
+      stopWatching()
       const closed = new Promise<void>((resolve) => server.close(() => resolve()))
       server.closeAllConnections()
       await closed
@@ -82,10 +80,10 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     }
     const { pathname } = new URL(request.url ?? '/', 'http://localhost')
     if (pathname === '/mcp') return handleMcp(request, response)
+    if (request.method === 'POST') return handleChange(pathname, request, response)
     if (request.method !== 'GET') return send(response, 405, 'Method not allowed')
     if (pathname === '/api/project') {
-      const project = await queueOf(directory)(() => loadProject(directory))
-      return send(response, 200, JSON.stringify(project), 'application/json')
+      return sendJson(response, 200, await queueOf(directory)(() => readState(directory)))
     }
     if (pathname === '/api/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
@@ -97,6 +95,32 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     const asset = assets.get(pathname === '/' ? '/index.html' : pathname)
     if (!asset) return send(response, 404, 'Not found')
     send(response, 200, asset.content, asset.type)
+  }
+
+  /** Answers with the new state, or with `{ error }` when nothing was saved. */
+  async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
+    if (!direction && pathname !== '/api/ops') return send(response, 404, 'Not found')
+    if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
+    const body = await readBody(request)
+    if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
+
+    if (direction) {
+      return queueOf(directory)(async () => {
+        const step = await takeStep(directory, direction)
+        if (!step.ok) return sendJson(response, 409, { error: step.message })
+        sendJson(response, 200, { ...(await readState(directory)), component: step.component })
+      })
+    }
+    const parsed = changeSchema.safeParse(parseJson(body))
+    if (!parsed.success) return sendJson(response, 400, { error: z.prettifyError(parsed.error) })
+    const { component, revision, ops } = parsed.data
+    await queueOf(directory)(async () => {
+      const change = await applyChange(directory, component, revision, ops)
+      if (change.ok) return sendJson(response, 200, { ...(await readState(directory)), component })
+      const details = change.introduced?.map(({ message }) => message).join(' ')
+      sendJson(response, change.reason === 'conflict' ? 409 : 422, { error: details || change.message })
+    })
   }
 
   async function handleMcp(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -118,6 +142,30 @@ function send(response: ServerResponse, status: number, content: string | Buffer
     'Content-Security-Policy': CONTENT_SECURITY_POLICY,
   })
   response.end(content)
+}
+
+function sendJson(response: ServerResponse, status: number, value: unknown): void {
+  send(response, status, JSON.stringify(value), 'application/json')
+}
+
+/** `undefined` if it is too large. */
+async function readBody(request: IncomingMessage): Promise<string | undefined> {
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    size += chunk.length
+    // Read to the end anyway, so that the answer arrives.
+    if (size <= MAX_BODY) chunks.push(chunk)
+  }
+  return size > MAX_BODY ? undefined : Buffer.concat(chunks).toString('utf8')
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
 }
 
 async function loadAssets(directory: string): Promise<Map<string, { content: Buffer; type: string }>> {

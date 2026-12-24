@@ -3,6 +3,8 @@ import type { CompiledProject, NodePath } from '@onesight/core'
 import { renderComponent, renderStyles } from '@onesight/render'
 import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import type { Fixture } from './project'
+import type { Rendered } from './rendered'
+import { renderedFrom } from './rendered'
 import { contains, idOf } from './tree'
 
 const props = defineProps<{
@@ -14,7 +16,7 @@ const props = defineProps<{
   selected: NodePath | undefined
   hovered: NodePath | undefined
 }>()
-const emit = defineEmits<{ select: [id: string | undefined]; hover: [id: string | undefined] }>()
+const emit = defineEmits<{ select: [id: string | undefined]; hover: [id: string | undefined]; edit: []; rendered: [rendered: Rendered] }>()
 
 interface Box { left: number; top: number; width: number; height: number }
 
@@ -43,6 +45,7 @@ function render(): void {
     props: values, slots, onNode: (node, at) => origins.set(node, at),
   }, page))
   measure()
+  emit('rendered', renderedFrom(origins))
 }
 
 function measure(): void {
@@ -74,8 +77,8 @@ function boxesOf(path: NodePath | undefined): Box[] {
   return nodes.filter(isOutermost).flatMap((node) => {
     const range = node.ownerDocument!.createRange()
     range.selectNode(node)
-    const { left, top, width, height } = node instanceof frame.value!.contentWindow!.window.Element
-      ? node.getBoundingClientRect()
+    const { left, top, width, height } = node.nodeType === Node.ELEMENT_NODE
+      ? (node as Element).getBoundingClientRect()
       : range.getBoundingClientRect()
     return width > 0 || height > 0 ? [{ left, top, width, height }] : []
   })
@@ -124,6 +127,7 @@ onUnmounted(() => observer?.disconnect())
         @pointermove="emit('hover', nodeUnder($event))"
         @pointerleave="emit('hover', undefined)"
         @click="emit('select', nodeUnder($event))"
+        @dblclick="emit('edit')"
       ></div>
       <div class="marks" aria-hidden="true">
         <div v-for="(box, index) in hoveredBoxes" :key="index" class="mark hover" :style="pixels(box)"></div>

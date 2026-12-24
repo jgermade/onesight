@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import type { ComponentSource, Edit, ProjectSource } from '@onesight/core'
-import { COMPONENT_NAME, projectFiles } from '@onesight/core'
+import type { ComponentSource, ProjectSource } from '@onesight/core'
+import { COMPONENT_NAME } from '@onesight/core'
 
 /** Reads a components directory. A missing file reads as empty text. */
 export async function loadProject(directory: string): Promise<ProjectSource> {
@@ -37,17 +37,11 @@ export async function saveFiles(directory: string, files: Readonly<Record<string
   return changed
 }
 
-/** Writes the files that the edits touched, as they are in `project`. */
-export async function saveEdits(directory: string, project: ProjectSource, edits: readonly Edit[]): Promise<void> {
-  const files = projectFiles(project)
-  for (const file of new Set(edits.map((edit) => edit.file))) {
-    const path = join(directory, file)
-    const text = files.get(file)
-    if (text === undefined) {
-      await rm(path)
-      continue
-    }
-    await write(path, text)
+/** Writes files by their path in the directory. `null` deletes one. */
+export async function writeFiles(directory: string, files: ReadonlyMap<string, string | null>): Promise<void> {
+  for (const [file, text] of files) {
+    if (text === null) await rm(join(directory, file), { force: true })
+    else await write(join(directory, file), text)
   }
 }
 

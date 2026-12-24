@@ -20,6 +20,8 @@ let directory: string
 let server: RunningServer
 let page: Page
 let errors: string[]
+/** Browser errors that a test provokes. */
+let allowed: RegExp
 
 beforeAll(async () => {
   ;[browser] = await Promise.all([
@@ -35,6 +37,7 @@ beforeEach(async () => {
   server = await startHttp(directory, { port: 0, editorDirectory })
   page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   errors = []
+  allowed = /^$/
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
 })
@@ -42,7 +45,7 @@ afterEach(async () => {
   await page.close()
   await server.close()
   await rm(directory, { recursive: true })
-  expect(errors).toEqual([])
+  expect(errors.filter((error) => !allowed.test(error))).toEqual([])
 })
 
 const open = async (component: string): Promise<void> => {
@@ -150,6 +153,159 @@ describe('canvas', () => {
   })
 })
 
+describe('editing', () => {
+  const file = (path: string): Promise<string> => readFile(join(directory, path), 'utf8')
+  const row = (id: string) => page.locator(`[data-node="${id}"]`)
+  const field = (label: string) => page.getByLabel('Inspector').getByLabel(label, { exact: true })
+  const style = (selector: string, property: string): Promise<string> =>
+    preview(selector).first().evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property)
+  async function fill(label: string, value: string): Promise<void> {
+    await field(label).fill(value)
+    await field(label).press('Enter')
+  }
+
+  it('changes a text from the canvas, escaping what is not markup', async () => {
+    await open('user-list')
+    const before = await file('user-list/user-list.html')
+    const box = (await preview('h2').boundingBox())!
+    await page.mouse.dblclick(box.x + 10, box.y + box.height / 2)
+    await expect.poll(() => field('Content').evaluate((element) => element === document.activeElement)).toBe(true)
+    await page.keyboard.type('{title} <3 & more')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => preview('h2').textContent()).toBe('Team <3 & more')
+    expect(await file('user-list/user-list.html')).toBe(before.replace('<h2>{title}</h2>', '<h2>{title} &lt;3 &amp; more</h2>'))
+  })
+
+  it('sets, adds and removes attributes, and the props of an instance', async () => {
+    await open('user-list')
+    await row('0.1.0.0.0').click()
+    await fill('type', 'submit')
+    await expect.poll(() => preview('li button').first().getAttribute('type')).toBe('submit')
+    const add = page.getByRole('form', { name: 'Add attribute' })
+    await add.getByLabel('Name').fill('disabled')
+    await add.getByRole('button').click()
+    await expect.poll(() => preview('li button').first().isDisabled()).toBe(true)
+    expect(await file('user-list/user-list.html')).toContain('on-click="select(user.id)" disabled>')
+    await page.getByRole('button', { name: 'Remove disabled' }).click()
+    await expect.poll(() => preview('li button').first().isDisabled()).toBe(false)
+
+    await page.getByRole('button', { name: 'invoice-table' }).click()
+    await page.getByLabel('Example').selectOption('removable')
+    await pick('tbody button')
+    expect(await page.getByLabel('Inspector').getByRole('heading', { name: 'Properties' }).count()).toBe(1)
+    await fill('variant', 'primary')
+    await expect.poll(() => preview('tbody button').first().getAttribute('data-variant')).toBe('primary')
+  })
+
+  it('changes styles, with the controls that fit the layout', async () => {
+    await open('user-list')
+    await row('0.1.0.0').click()
+    expect(await field('Rule').inputValue()).toBe('.list li')
+    expect(await field('Gap').inputValue()).toBe('var(--space-2)')
+    await field('Direction').selectOption('column')
+    await expect.poll(() => style('li', 'flex-direction')).toBe('column')
+    await fill('Gap', '20px')
+    await expect.poll(() => style('li', 'row-gap')).toBe('20px')
+    await field('Display').selectOption('grid')
+    await fill('Columns', '1fr 2fr')
+    await expect.poll(() => style('li', 'display')).toBe('grid')
+    expect(await field('Direction').count()).toBe(0)
+    await expect.poll(() => file('user-list/user-list.css')).toContain('.list li {\n  display: grid;\n  gap: 20px;\n  align-items: baseline;\n  flex-direction: column;\n  grid-template-columns: 1fr 2fr;\n}')
+  })
+
+  it('creates a rule, edits the one of a variant and refuses values that are not CSS', async () => {
+    await open('user-list')
+    await row('0.0.0').click()
+    expect(await field('Rule').inputValue()).toBe('.list h2')
+    await fill('Color', 'nope')
+    expect(await page.getByRole('alert').textContent()).toContain('is not a value for color')
+    await fill('Color', 'var(--color-danger)')
+    await expect.poll(() => style('h2', 'color')).toBe('rgb(179, 38, 30)')
+    expect(await file('user-list/user-list.css')).toContain('.list h2 {\n  color: var(--color-danger);\n}')
+
+    await page.getByLabel('Example').selectOption('compact')
+    await row('0.1').click()
+    await field('Rule').selectOption(".list[data-compact='true'] ul")
+    await fill('Gap', '1px')
+    await expect.poll(() => style('ul', 'row-gap')).toBe('1px')
+    await page.getByLabel('Example').selectOption('default')
+    await expect.poll(() => style('ul', 'row-gap')).toBe('12px')
+  })
+
+  it('undoes and redoes, also what an MCP client did, back to the same bytes', async () => {
+    await open('user-list')
+    const before = await file('user-list/user-list.html')
+    await row('0.0.0').click()
+    await fill('Content', 'Mine')
+    await expect.poll(() => preview('h2').textContent()).toBe('Mine')
+
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}mcp`)) as Transport)
+    await client.callTool({ name: 'apply_ops', arguments: { component: 'new-one', ops: [{ op: 'create', html: '<p>New</p>' }] } })
+    await client.close()
+    await page.getByRole('button', { name: 'new-one' }).waitFor()
+
+    await page.keyboard.press('Control+z')
+    await page.getByRole('button', { name: 'new-one' }).waitFor({ state: 'detached' })
+    await page.keyboard.press('Control+z')
+    await expect.poll(() => preview('h2').textContent()).toBe('Team')
+    expect(await file('user-list/user-list.html')).toBe(before)
+    expect(await page.getByRole('button', { name: 'Undo' }).isDisabled()).toBe(true)
+    await page.keyboard.press('Control+Shift+z')
+    await expect.poll(() => preview('h2').textContent()).toBe('Mine')
+  })
+
+  it('does not undo over a file changed outside', async () => {
+    allowed = /409/
+    await open('user-list')
+    await row('0.0.0').click()
+    await fill('Content', 'Mine')
+    await expect.poll(() => preview('h2').textContent()).toBe('Mine')
+    const path = join(directory, 'user-list/user-list.html')
+    const outside = (await readFile(path, 'utf8')).replace('Mine', 'Theirs')
+    await writeFile(path, outside)
+    await expect.poll(() => preview('h2').textContent()).toBe('Theirs')
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect.poll(() => page.getByRole('alert').textContent()).toContain('changed outside')
+    expect(await readFile(path, 'utf8')).toBe(outside)
+  })
+
+  it('saves nothing that leaves errors, and says why', async () => {
+    allowed = /422/
+    await open('user-list')
+    const before = await file('user-list/user-list.html')
+    await row('0.0.0').click()
+    await fill('Content', '{nope}')
+    await expect.poll(() => page.getByRole('alert').textContent()).toContain('nope')
+    expect(await file('user-list/user-list.html')).toBe(before)
+    expect(await field('Content').inputValue()).toBe('{nope}')
+  })
+
+  it('keeps quick changes in order, and what is being typed', async () => {
+    await open('user-list')
+    await row('0.1.0.0').click()
+    await field('Padding').fill('1px')
+    await field('Margin').fill('2px')
+    await field('Width').fill('90%')
+    await field('Height').focus()
+    await field('Height').pressSequentially('50')
+    await expect.poll(() => file('user-list/user-list.css')).toMatch(/padding: 1px;\s+margin: 2px;\s+width: 90%;/)
+    await expect.poll(() => style('li', 'margin-top')).toBe('2px')
+    expect(await field('Height').inputValue()).toBe('50')
+  })
+
+  it('keeps the selection on its node when others are added or removed', async () => {
+    await open('user-list')
+    await row('0.1').click()
+    const path = join(directory, 'user-list/user-list.html')
+    const html = await readFile(path, 'utf8')
+    await writeFile(path, html.replace('    <ul>', '    <ul><li>Other</li></ul>\n    <ul>'))
+    await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0.2')
+    await writeFile(path, html)
+    await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0.1')
+  })
+})
+
 describe('server', () => {
   /** `fetch` does not allow changing these headers. */
   const statusWith = (path: string, headers: Record<string, string>): Promise<number | undefined> =>
@@ -167,6 +323,18 @@ describe('server', () => {
       expect(await statusWith(path, { Origin: 'https://example.com' })).toBe(403)
       expect(await statusWith(path, { Host: 'example.com' })).toBe(403)
     }
+  })
+
+  it('takes changes only as JSON of its own pages', async () => {
+    const post = (headers: Record<string, string>, body: string): Promise<number> =>
+      fetch(`${server.url}api/ops`, { method: 'POST', headers, body }).then(({ status }) => status)
+    const json = { 'Content-Type': 'application/json' }
+    expect(await post({ 'Content-Type': 'text/plain' }, '{}')).toBe(415)
+    expect(await post(json, '{')).toBe(400)
+    expect(await post(json, JSON.stringify({ component: 'user-list', ops: [{ op: 'nope' }] }))).toBe(400)
+    expect(await post(json, ' '.repeat(1_100_000))).toBe(413)
+    expect(await post(json, JSON.stringify({ component: 'user-list', revision: 'old', ops: [{ op: 'remove', node: [0] }] }))).toBe(409)
+    expect(await post(json, JSON.stringify({ component: '../../x-y', ops: [{ op: 'create', html: '<p></p>' }] }))).toBe(422)
   })
 
   it('serves only the files of the editor', async () => {

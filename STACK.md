@@ -14,7 +14,8 @@ The product name is pending; `onesight` is the repository name.
 ## Status
 
 Phases 0 (format), 1 (core), 2 (preview, Vue and React) and 3 (operations and MCP) are
-complete. Phase 4 (editor) is in progress: it shows and selects, but does not edit yet.
+complete. Phase 4 (editor) is in progress: it selects and edits
+text, attributes and styles, with undo, but does not insert or move nodes yet.
 
 ## Stack
 
@@ -38,7 +39,9 @@ npm run build   # packages/*/dist
 ```
 
 Packages declare an `onesight-source` export condition, so checks and tests need no build.
-`check` does not cover the `.vue` files, only the `.ts` ones.
+`vue-tsgo` checks the `.vue` files, because `vue-tsc` does not work with TypeScript 7. It
+does not check assignments inside template events (`@select="selected = 5"`): call a
+function there instead.
 `tests/` needs Chromium: run `npx playwright install chromium` once if it is missing.
 `tests/parity` writes the exported code to `.tmp/parity/`.
 
