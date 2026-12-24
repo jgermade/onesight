@@ -18,6 +18,19 @@ export function indexedChildren(element: ElementNode): Node[] {
   return element.children.filter((node) => !isSpace(node))
 }
 
+/** The path of every node below an element. */
+export function pathsBelow(root: ElementNode): Map<Node, NodePath> {
+  const paths = new Map<Node, NodePath>()
+  const visit = (element: ElementNode, path: NodePath): void => {
+    indexedChildren(element).forEach((child, index) => {
+      paths.set(child, [...path, index])
+      if (child.type === 'element') visit(child, [...path, index])
+    })
+  }
+  visit(root, [])
+  return paths
+}
+
 export function nodeAt(root: ElementNode, path: NodePath): Node {
   let node: Node = root
   for (const index of path) {

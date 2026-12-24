@@ -1,4 +1,6 @@
 import type { ElementNode, Node, TextNode } from './ast.js'
+import type { NodePath } from './tree.js'
+import { pathsBelow } from './tree.js'
 import type { Condition, Path } from './expression.js'
 import { parseHandler } from './expression.js'
 import { parse } from './parser.js'
@@ -58,6 +60,7 @@ export interface ModelFill {
 
 export interface ModelElement {
   readonly kind: 'element'
+  readonly at: NodePath
   readonly name: string
   readonly attributes: readonly ModelAttribute[]
   readonly handlers: readonly ModelHandler[]
@@ -66,26 +69,32 @@ export interface ModelElement {
 
 export interface ModelInstance {
   readonly kind: 'instance'
+  readonly at: NodePath
   readonly component: string
   readonly props: readonly ModelProp[]
   readonly handlers: readonly ModelHandler[]
   readonly fills: readonly ModelFill[]
 }
 
+/**
+ * `at` is the node of the document that a node of the model comes from. It is empty for
+ * what operations cannot address: spaces between nodes, and static HTML.
+ */
 export type ModelNode =
-  | { readonly kind: 'text'; readonly value: string }
-  | { readonly kind: 'expression'; readonly path: ResolvedPath }
+  | { readonly kind: 'text'; readonly at: NodePath; readonly value: string }
+  | { readonly kind: 'expression'; readonly at: NodePath; readonly path: ResolvedPath }
   | ModelElement
   | ModelInstance
-  | { readonly kind: 'if'; readonly condition: ResolvedCondition; readonly children: readonly ModelNode[] }
+  | { readonly kind: 'if'; readonly at: NodePath; readonly condition: ResolvedCondition; readonly children: readonly ModelNode[] }
   | {
       readonly kind: 'each'
+      readonly at: NodePath
       readonly variable: string
       readonly list: ResolvedPath
       readonly key: ResolvedPath
       readonly children: readonly ModelNode[]
     }
-  | { readonly kind: 'slot'; readonly slot: string; readonly children: readonly ModelNode[] }
+  | { readonly kind: 'slot'; readonly at: NodePath; readonly slot: string; readonly children: readonly ModelNode[] }
 
 export interface ComponentModel {
   readonly name: string
@@ -132,10 +141,14 @@ export function compileStatic(html: string): readonly ModelNode[] {
 }
 
 class Builder {
+  /** Empty for static HTML, which belongs to no document. */
+  private paths = new Map<Node, NodePath>()
+
   constructor(private readonly types: TypeTable, private readonly signatures: ReadonlyMap<string, Signature>) {}
 
   component(signature: Signature, html: string, css: string): ComponentModel {
     const template = parse(html).find((node): node is ElementNode => node.type === 'element')!
+    this.paths = pathsBelow(template)
     const props = [...signature.props.values()]
     const scope: Members = new Map(props.map(({ name, type, optional }) => [name, { type, optional }]))
     const [root] = this.nodes(template.children, scope, false)
@@ -145,26 +158,27 @@ class Builder {
   }
 
   nodes(nodes: readonly Node[], scope: Members, preserve: boolean): ModelNode[] {
-    return condense(nodes, preserve).map((node) => this.node(node, scope, preserve))
+    return condense(nodes, preserve, this.paths).map((node) => this.node(node, scope, preserve))
   }
 
   private node(node: Exclude<Node, { type: 'comment' }>, scope: Members, preserve: boolean): ModelNode {
-    if (node.type === 'text') return { kind: 'text', value: node.value }
-    if (node.type === 'expression') return { kind: 'expression', path: this.path(node.condition.path, scope) }
+    const at = this.paths.get(node) ?? []
+    if (node.type === 'text') return { kind: 'text', at, value: node.value }
+    if (node.type === 'expression') return { kind: 'expression', at, path: this.path(node.condition.path, scope) }
     const meaning = meaningOf(node)
     const children = (inner: Members = scope): ModelNode[] => this.nodes(node.children, inner, preserve)
     switch (meaning.kind) {
       case 'if':
-        return { kind: 'if', condition: this.condition(meaning.condition, scope), children: children() }
+        return { kind: 'if', at, condition: this.condition(meaning.condition, scope), children: children() }
       case 'each': {
         const { variable } = meaning.loop
         const list = this.path(meaning.loop.path, scope)
         if (list.type.kind !== 'array') throw new Error(`"${variable}" does not loop over a list.`)
         const inner = new Map(scope).set(variable, { type: list.type.of, optional: false })
-        return { kind: 'each', variable, list, key: this.path(meaning.key, inner), children: children(inner) }
+        return { kind: 'each', at, variable, list, key: this.path(meaning.key, inner), children: children(inner) }
       }
       case 'slot':
-        return { kind: 'slot', slot: meaning.slot, children: children() }
+        return { kind: 'slot', at, slot: meaning.slot, children: children() }
       case 'instance':
         return this.instance(node, scope, preserve)
       case 'element':
@@ -190,9 +204,9 @@ class Builder {
     if (node.name === 'pre' && first?.kind === 'text') {
       // HTML ignores a line break right after <pre>.
       const value = first.value.replace(/^\r?\n/, '')
-      children.splice(0, 1, ...(value === '' ? [] : [{ kind: 'text', value } as const]))
+      children.splice(0, 1, ...(value === '' ? [] : [{ kind: 'text', at: first.at, value } as const]))
     }
-    return { kind: 'element', name: node.name, attributes, handlers: this.handlers(node, scope), children }
+    return { kind: 'element', at: this.paths.get(node) ?? [], name: node.name, attributes, handlers: this.handlers(node, scope), children }
   }
 
   private instance(node: ElementNode, scope: Members, preserve: boolean): ModelInstance {
@@ -221,7 +235,7 @@ class Builder {
     const content = this.nodes(rest, scope, preserve)
     const isBlank = content.every((child) => child.kind === 'text' && /^[ \t\r\n\f]*$/.test(child.value))
     if (!isBlank) fills.push({ slot: DEFAULT_SLOT, children: content })
-    return { kind: 'instance', component: node.name, props, handlers: this.handlers(node, scope), fills }
+    return { kind: 'instance', at: this.paths.get(node) ?? [], component: node.name, props, handlers: this.handlers(node, scope), fills }
   }
 
   private handlers(node: ElementNode, scope: Members): ModelHandler[] {
@@ -252,13 +266,20 @@ function literalOf(type: Type, text: string | undefined): Literal {
 type Visible = Exclude<Node, { type: 'comment' }>
 
 /** The whitespace rules of the format. Comments are removed first. */
-function condense(nodes: readonly Node[], preserve: boolean): Visible[] {
+function condense(nodes: readonly Node[], preserve: boolean, paths: Map<Node, NodePath>): Visible[] {
+  /** New text in the place of another. */
+  const textFrom = (original: TextNode, value: string): TextNode => {
+    const text: TextNode = { type: 'text', value }
+    const path = paths.get(original)
+    if (path) paths.set(text, path)
+    return text
+  }
   const visible: Visible[] = []
   for (const node of nodes) {
     if (node.type === 'comment') continue
     const previous = visible.at(-1)
     if (node.type === 'text' && previous?.type === 'text') {
-      visible[visible.length - 1] = { type: 'text', value: previous.value + node.value }
+      visible[visible.length - 1] = textFrom(paths.has(previous) ? previous : node, previous.value + node.value)
     } else {
       visible.push(node)
     }
@@ -274,8 +295,7 @@ function condense(nodes: readonly Node[], preserve: boolean): Visible[] {
         if (!before || !after) return
         if (before.type === 'element' && after.type === 'element' && /[\r\n]/.test(node.value)) return
       }
-      const text: TextNode = { type: 'text', value: node.value.replace(/[ \t\r\n\f]+/g, ' ') }
-      result.push(text)
+      result.push(textFrom(node, node.value.replace(/[ \t\r\n\f]+/g, ' ')))
     } else {
       result.push(node)
     }

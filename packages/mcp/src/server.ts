@@ -26,7 +26,7 @@ export interface ServerOptions {
 /** A server over one components directory. Files are read on every call: they may change outside. */
 export function createServer(directory: string, { output, pageScript }: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: 'onesight', version: '0.0.0' }, { instructions: INSTRUCTIONS })
-  const run = serialized()
+  const run = queueOf(directory)
 
   server.registerTool('list_components', {
     title: 'List components',
@@ -240,8 +240,19 @@ function failure(message: string): CallToolResult {
   return { content: [{ type: 'text', text: message }], isError: true }
 }
 
+type Queue = <T>(task: () => Promise<T>) => Promise<T>
+
+const queues = new Map<string, Queue>()
+
+/** One queue per directory, shared by every server and by the editor. */
+export function queueOf(directory: string): Queue {
+  const queue = queues.get(directory) ?? serialized()
+  queues.set(directory, queue)
+  return queue
+}
+
 /** Runs one task at a time, so that two calls never overwrite each other. */
-function serialized(): <T>(task: () => Promise<T>) => Promise<T> {
+function serialized(): Queue {
   let last: Promise<unknown> = Promise.resolve()
   return (task) => {
     const next = last.then(task)

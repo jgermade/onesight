@@ -4,7 +4,7 @@
     "noEmit": true,
     "types": [],
     "customConditions": [
-      "source"
+      "onesight-source"
     ],
     "lib": [
       "ES2023",

@@ -37,7 +37,7 @@ export async function bundle(target: Target, directory: string, entry: string): 
     configFile: false,
     logLevel: 'error',
     plugins: [vue()],
-    resolve: { conditions: ['source', 'module', 'browser', 'import', 'default'] },
+    resolve: { conditions: ['onesight-source', 'module', 'browser', 'import', 'default'] },
     // Development builds, so that the frameworks report their warnings.
     mode: 'development',
     define: { 'process.env.NODE_ENV': '"development"' },

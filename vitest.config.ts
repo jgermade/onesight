@@ -1,7 +1,7 @@
 import { defineConfig } from 'vitest/config'
 
 // Packages import each other's sources in development, so tests need no build.
-const conditions = ['source']
+const conditions = ['onesight-source']
 
 export default defineConfig({
   resolve: { conditions },

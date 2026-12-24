@@ -58,7 +58,7 @@ gantt
     Render and export    :done, f2, after f1, 14d
     Operations and MCP   :done, f3a, after f1, 5d
     MCP output           :done, f3b, after f2, 2d
-    Editor               :f4, after f2, 30d
+    Editor               :active, f4, after f2, 30d
     Svelte and jq79      :f5, after f2, 10d
 ```
 

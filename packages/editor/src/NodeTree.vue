@@ -1,0 +1,72 @@
+<script setup lang="ts">
+import { nextTick, ref, watch } from 'vue'
+import type { Row } from './tree'
+import { contains, idOf } from './tree'
+
+const props = defineProps<{ rows: Row[]; selected: string | undefined; hovered: string | undefined }>()
+const emit = defineEmits<{ select: [id: string | undefined]; hover: [id: string | undefined] }>()
+
+const list = ref<HTMLElement>()
+
+function onKeydown(event: KeyboardEvent): void {
+  const index = props.rows.findIndex(({ id }) => id === props.selected)
+  const row = props.rows[index]
+  let target: Row | undefined
+  switch (event.key) {
+    case 'ArrowDown':
+      target = props.rows[index + 1]
+      break
+    case 'ArrowUp':
+      target = index === -1 ? props.rows.at(-1) : props.rows[index - 1]
+      break
+    case 'ArrowLeft':
+      target = row && props.rows.find(({ id }) => id === idOf(row.path.slice(0, -1)))
+      break
+    case 'ArrowRight': {
+      const next = props.rows[index + 1]
+      target = row && next && contains(row.path, next.path) ? next : undefined
+      break
+    }
+    case 'Home':
+      target = props.rows[0]
+      break
+    case 'End':
+      target = props.rows.at(-1)
+      break
+    default:
+      return
+  }
+  event.preventDefault()
+  if (target) emit('select', target.id)
+}
+
+watch(() => props.selected, async () => {
+  await nextTick()
+  const row = list.value?.querySelector<HTMLElement>('[aria-selected="true"]')
+  row?.scrollIntoView({ block: 'nearest' })
+  // Follow the selection with the focus only when the tree already has it.
+  if (row && list.value?.contains(document.activeElement)) row.focus()
+})
+</script>
+
+<template>
+  <ul ref="list" class="tree" role="tree" aria-label="Nodes" @keydown="onKeydown" @pointerleave="emit('hover', undefined)">
+    <li
+      v-for="(row, index) in rows"
+      :key="row.id"
+      role="treeitem"
+      class="row"
+      :class="[row.kind, { hovered: row.id === hovered }]"
+      :style="{ '--depth': row.path.length - 1 }"
+      :aria-level="row.path.length"
+      :aria-selected="row.id === selected"
+      :tabindex="row.id === selected || (selected === undefined && index === 0) ? 0 : -1"
+      :data-node="row.id"
+      @click="emit('select', row.id)"
+      @pointerenter="emit('hover', row.id)"
+    >
+      <span class="name">{{ row.name }}</span>
+      <span v-if="row.detail" class="detail">{{ row.detail }}</span>
+    </li>
+  </ul>
+</template>

@@ -6,7 +6,7 @@
       "node"
     ],
     "customConditions": [
-      "source"
+      "onesight-source"
     ]
   },
   "include": [

@@ -1,6 +1,6 @@
 import type {
   CompiledProject, ComponentModel, ModelArgument, ModelElement, ModelHandler, ModelInstance, ModelNode,
-  ResolvedCondition, ResolvedPath,
+  NodePath, ResolvedCondition, ResolvedPath,
 } from '@onesight/core'
 import { compileStatic, scopeAttribute, scopeCss } from '@onesight/core'
 
@@ -9,6 +9,11 @@ export interface RenderOptions {
   /** Static HTML by slot name, as fixtures give it. */
   readonly slots?: Readonly<Record<string, string>>
   readonly onEvent?: (event: string, argument: unknown) => void
+  /**
+   * Called for every element and text that the component writes, with its place in the
+   * document. Another component counts as one node: the root element of its instance.
+   */
+  readonly onNode?: (node: Node, at: NodePath) => void
 }
 
 type Scope = ReadonlyMap<string, unknown>
@@ -20,6 +25,7 @@ interface Frame {
   readonly scope: Scope
   readonly slots: ReadonlyMap<string, (namespace: string) => Node[]>
   readonly emit: (event: string, argument: unknown) => void
+  readonly onNode?: RenderOptions['onNode']
 }
 
 const HTML = 'http://www.w3.org/1999/xhtml'
@@ -36,7 +42,7 @@ export function renderStyles(project: CompiledProject): string {
 export function renderComponent(
   project: CompiledProject,
   name: string,
-  { props, slots = {}, onEvent = () => {} }: RenderOptions,
+  { props, slots = {}, onEvent = () => {}, onNode }: RenderOptions,
   document: Document,
 ): Element {
   const model = componentOf(project, name)
@@ -46,7 +52,7 @@ export function renderComponent(
     return [slot, (namespace: string) => renderer.nodes(nodes, none, namespace)] as const
   })
   const renderer = new Renderer(project, document)
-  return renderer.component(model, props, new Map(content), onEvent, HTML)
+  return renderer.component(model, props, new Map(content), onEvent, HTML, onNode)
 }
 
 function componentOf(project: CompiledProject, name: string): ComponentModel {
@@ -64,9 +70,12 @@ class Renderer {
     slots: Frame['slots'],
     emit: Frame['emit'],
     namespace: string,
+    onNode?: RenderOptions['onNode'],
   ): Element {
     const scope = new Map(model.props.map((prop) => [prop.name, props[prop.name] ?? prop.default]))
-    return this.element(model.root, { component: model.name, scope, slots, emit }, namespace)
+    const root = this.element(model.root, { component: model.name, scope, slots, emit, ...(onNode && { onNode }) }, namespace)
+    onNode?.(root, model.root.at)
+    return root
   }
 
   nodes(nodes: readonly ModelNode[], frame: Frame, namespace: string): Node[] {
@@ -74,11 +83,15 @@ class Renderer {
   }
 
   private node(node: ModelNode, frame: Frame, namespace: string): Node[] {
+    const track = <T extends Node>(created: T): T[] => {
+      if (node.at.length > 0) frame.onNode?.(created, node.at)
+      return [created]
+    }
     switch (node.kind) {
       case 'text':
-        return [this.document.createTextNode(node.value)]
+        return track(this.document.createTextNode(node.value))
       case 'expression':
-        return [this.document.createTextNode(String(read(node.path, frame.scope) ?? ''))]
+        return track(this.document.createTextNode(String(read(node.path, frame.scope) ?? '')))
       case 'if':
         return test(node.condition, frame.scope) ? this.nodes(node.children, frame, namespace) : []
       case 'each': {
@@ -91,9 +104,9 @@ class Renderer {
       case 'slot':
         return frame.slots.get(node.slot)?.(namespace) ?? this.nodes(node.children, frame, namespace)
       case 'instance':
-        return [this.instance(node, frame, namespace)]
+        return track(this.instance(node, frame, namespace))
       case 'element':
-        return [this.element(node, frame, namespace)]
+        return track(this.element(node, frame, namespace))
     }
   }
 

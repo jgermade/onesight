@@ -10,7 +10,7 @@ export async function buildPage(outDir = `${root}/dist`) {
     root,
     configFile: false,
     logLevel: 'error',
-    resolve: { conditions: ['source', 'module', 'browser', 'import', 'default'] },
+    resolve: { conditions: ['onesight-source', 'module', 'browser', 'import', 'default'] },
     build: {
       outDir,
       emptyOutDir: false,

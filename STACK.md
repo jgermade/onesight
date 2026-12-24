@@ -14,18 +14,19 @@ The product name is pending; `onesight` is the repository name.
 ## Status
 
 Phases 0 (format), 1 (core), 2 (preview, Vue and React) and 3 (operations and MCP) are
-complete.
+complete. Phase 4 (editor) is in progress: it shows and selects, but does not edit yet.
 
 ## Stack
 
 TypeScript monorepo with npm workspaces, Vitest for tests, Node 22 or later. The editor
-will use Vue + Vite. Components are files in the repository; there is no backend.
+uses Vue + Vite. Components are files in the repository; there is no remote backend.
 
 `core` has no file system access: callers pass it text. Its only runtime dependencies are
 `postcss` and `postcss-selector-parser`; `render` and the exporters only depend on `core`.
 `mcp` also depends on `@modelcontextprotocol/sdk`, `zod` and `playwright`. The version of
 `playwright` is exact because each one needs its own build of Chromium.
-Vue, React, Vite and Playwright are development dependencies, used by `tests/parity`.
+`editor` is a static page that `mcp` serves; its dependencies are bundled in the build.
+Vue, React, Vite and Playwright are development dependencies of the root.
 
 ## Commands
 
@@ -36,15 +37,24 @@ npm test        # all tests
 npm run build   # packages/*/dist
 ```
 
-Packages declare a `source` export condition, so checks and tests need no build.
-`tests/parity` needs Chromium: run `npx playwright install chromium` once if it is missing.
-It writes the exported code to `.tmp/parity/`.
+Packages declare an `onesight-source` export condition, so checks and tests need no build.
+`check` does not cover the `.vue` files, only the `.ts` ones.
+`tests/` needs Chromium: run `npx playwright install chromium` once if it is missing.
+`tests/parity` writes the exported code to `.tmp/parity/`.
 
 To use the MCP server from Claude Code, build it and register it with a components
 directory:
 
 ```sh
 claude mcp add onesight -- node "$PWD/packages/mcp/dist/cli.js" "$PWD/examples"
+```
+
+To use the editor, start it and open the address that it prints. The same process has the
+MCP server over HTTP:
+
+```sh
+node packages/mcp/dist/cli.js examples --editor
+claude mcp add --transport http onesight http://127.0.0.1:4310/mcp
 ```
 
 With `--out <directory>` the `export` tool writes there; without it, it returns the code.
@@ -60,7 +70,7 @@ The verification commands are `check`, `test` and `build`.
 | `render` | AST + fixtures → DOM | `core` |
 | `export-vue`, `export-react` | AST → code | `core` |
 | `editor` | Iframe canvas, selection layer, panels | `core`, `render`, exporters |
-| `mcp` | Tools over `core`, and the only file system access | `core`, `render`, exporters |
+| `mcp` | Tools over `core`, and the only file system access | `core`, `render`, exporters, the built `editor` |
 
 Ask before: adding a dependency, adding syntax to the format, or adding a package.
 
@@ -71,6 +81,7 @@ Ask before: adding a dependency, adding syntax to the format, or adding a packag
 3. The parser never applies HTML nesting rules (`<slot>` inside `<table>` stays there).
 4. Exported code is never edited by hand; export is one-way.
 5. The format has no free JavaScript: property paths and negation only.
+6. The HTTP server listens on `127.0.0.1` only, and rejects any other `Host` or `Origin`.
 
 ## Git
 

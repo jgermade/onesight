@@ -1,3 +1,5 @@
+export { startHttp } from './http.js'
+export type { HttpOptions, RunningServer } from './http.js'
 export { loadProject, saveEdits } from './files.js'
 export { createServer } from './server.js'
 export type { ServerOptions } from './server.js'

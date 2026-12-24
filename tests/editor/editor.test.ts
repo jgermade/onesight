@@ -1,0 +1,176 @@
+import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
+import type { RunningServer } from '@onesight/mcp'
+import { startHttp } from '@onesight/mcp'
+import type { Browser, Page } from 'playwright'
+import { chromium } from 'playwright'
+import { build } from 'vite'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+const root = fileURLToPath(new URL('../../', import.meta.url))
+const editorDirectory = join(root, '.tmp/editor')
+let browser: Browser
+let directory: string
+let server: RunningServer
+let page: Page
+let errors: string[]
+
+beforeAll(async () => {
+  ;[browser] = await Promise.all([
+    chromium.launch(),
+    build({ configFile: join(root, 'packages/editor/vite.config.js'), logLevel: 'error', build: { outDir: editorDirectory } }),
+  ])
+}, 60_000)
+afterAll(() => browser?.close())
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'onesight-editor-'))
+  await cp(join(root, 'examples'), directory, { recursive: true })
+  server = await startHttp(directory, { port: 0, editorDirectory })
+  page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
+  errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+})
+afterEach(async () => {
+  await page.close()
+  await server.close()
+  await rm(directory, { recursive: true })
+  expect(errors).toEqual([])
+})
+
+const open = async (component: string): Promise<void> => {
+  await page.goto(`${server.url}#${component}`)
+  await page.frameLocator('iframe').locator('body > *').first().waitFor()
+}
+const preview = (selector: string) => page.frameLocator('iframe').locator(selector)
+const selectedNode = () => page.getByRole('treeitem', { selected: true })
+const marks = () => page.locator('.mark.selection')
+
+/** Clicks in the canvas over an element of the design. */
+async function pick(selector: string): Promise<void> {
+  const box = (await preview(selector).first().boundingBox())!
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+}
+
+describe('selection', () => {
+  it('goes from the canvas to the tree, and marks every copy of a repeated node', async () => {
+    await open('user-list')
+    await pick('li small')
+    await expect.poll(() => selectedNode().textContent()).toBe('small')
+    expect(await marks().count()).toBe(await preview('li small').count())
+    expect(await marks().count()).toBeGreaterThan(1)
+    const mark = (await marks().first().boundingBox())!
+    const element = (await preview('li small').first().boundingBox())!
+    for (const side of ['x', 'y', 'width', 'height'] as const) expect(mark[side]).toBeCloseTo(element[side], 0)
+  })
+
+  it('goes from the tree to the canvas, also for control nodes, and by keyboard', async () => {
+    await open('user-list')
+    await page.getByRole('treeitem', { name: 'each user of users' }).click()
+    expect(await marks().count()).toBe(await preview('li').count())
+    await page.keyboard.press('ArrowRight')
+    await expect.poll(() => selectedNode().textContent()).toBe('li')
+    await page.keyboard.press('ArrowLeft')
+    await expect.poll(() => selectedNode().textContent()).toContain('each')
+    await page.keyboard.press('Escape')
+    await expect.poll(() => marks().count()).toBe(0)
+  })
+
+  it('takes disabled controls and treats another component as one node', async () => {
+    await open('app-button')
+    await page.getByLabel('Example').selectOption('disabled')
+    await pick('button')
+    await expect.poll(() => selectedNode().count()).toBe(1)
+
+    await page.getByRole('button', { name: 'invoice-table' }).click()
+    await page.getByLabel('Example').selectOption('removable')
+    await pick('tbody button')
+    await expect.poll(() => selectedNode().textContent()).toBe('app-button')
+  })
+
+  it('selects the container of the content that an example puts in a slot', async () => {
+    await open('invoice-table')
+    await page.getByLabel('Example').selectOption('customSlots')
+    await preview('caption').waitFor()
+    await pick('caption')
+    await expect.poll(() => selectedNode().textContent()).toContain('table')
+  })
+
+  it('goes up through the ancestors', async () => {
+    await open('user-list')
+    await pick('li small')
+    await page.getByLabel('Selection').getByRole('button', { name: 'ul' }).click()
+    await expect.poll(() => selectedNode().textContent()).toBe('ul')
+  })
+})
+
+describe('canvas', () => {
+  it('changes the viewport width', async () => {
+    await open('text-field')
+    await page.getByRole('button', { name: 'Phone' }).click()
+    await expect.poll(async () => (await page.locator('iframe').boundingBox())!.width).toBe(375)
+  })
+
+  it('shows what is changed through the MCP of the same process, and keeps the selection', async () => {
+    await open('user-list')
+    await pick('h2')
+    const client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${server.url}mcp`)) as Transport)
+    const call = async (name: string, args: Record<string, unknown>): Promise<string> => {
+      const { content } = await client.callTool({ name, arguments: args })
+      return (content as { text: string }[])[0]!.text
+    }
+    const revision = /^revision: (\w+)/.exec(await call('read_component', { component: 'user-list' }))![1]
+    await call('apply_ops', {
+      component: 'user-list', revision, ops: [{ op: 'setStyle', selector: 'h2', declarations: { color: 'rgb(1, 2, 3)' } }],
+    })
+    await client.close()
+    await expect.poll(() => preview('h2').evaluate((element) => getComputedStyle(element).color)).toBe('rgb(1, 2, 3)')
+    expect(await selectedNode().textContent()).toBe('h2')
+  })
+
+  it('keeps the last good version while a file has errors', async () => {
+    await open('user-list')
+    const path = join(directory, 'user-list/user-list.html')
+    const html = await readFile(path, 'utf8')
+    await writeFile(path, html.replace('</section>', ''))
+    const alert = page.getByRole('alert')
+    await alert.waitFor()
+    expect(await alert.textContent()).toContain('user-list/user-list.html')
+    expect(await preview('li').count()).toBeGreaterThan(1)
+    await writeFile(path, html)
+    await alert.waitFor({ state: 'detached' })
+  })
+})
+
+describe('server', () => {
+  /** `fetch` does not allow changing these headers. */
+  const statusWith = (path: string, headers: Record<string, string>): Promise<number | undefined> =>
+    new Promise((resolve, reject) => {
+      request(new URL(path, server.url), { headers }, (response) => {
+        response.resume()
+        resolve(response.statusCode)
+      }).on('error', reject).end()
+    })
+
+  it('answers only to pages of its own', async () => {
+    expect(await statusWith('/api/project', {})).toBe(200)
+    expect(await statusWith('/api/project', { Origin: new URL(server.url).origin })).toBe(200)
+    for (const path of ['/api/project', '/mcp', '/']) {
+      expect(await statusWith(path, { Origin: 'https://example.com' })).toBe(403)
+      expect(await statusWith(path, { Host: 'example.com' })).toBe(403)
+    }
+  })
+
+  it('serves only the files of the editor', async () => {
+    expect(await statusWith('/user-list/user-list.html', {})).toBe(404)
+    expect(await statusWith('/..%2f..%2fpackage.json', {})).toBe(404)
+  })
+})
