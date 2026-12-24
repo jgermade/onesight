@@ -1,10 +1,11 @@
 import { join } from 'node:path'
+import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { ComponentSource, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import {
-  compileProject, outline, parse, positionAt, printProp, printType, projectFiles, validateProject,
+  compileProject, nodeAt, outline, parse, positionAt, printNodePath, printProp, printType, projectFiles, serialize, validateProject,
 } from '@onesight/core'
 import { exportReact } from '@onesight/export-react'
 import { exportVue } from '@onesight/export-vue'
@@ -15,9 +16,12 @@ import { describeFindings } from './findings.js'
 import { INSTRUCTIONS } from './instructions.js'
 import type { Shot } from './page.js'
 import { operationSchema } from './schema.js'
+import type { Selection } from './selection.js'
 import { applyChange, queueOf, revisionOf } from './workspace.js'
 
 const MAX_SHOTS = 8
+/** How long the editor may take to follow a change, in milliseconds. */
+const EDITOR_DELAY = 2000
 const PAGE_SCRIPTS = fileURLToPath(new URL('../dist/', import.meta.url))
 
 export interface ServerOptions {
@@ -25,10 +29,12 @@ export interface ServerOptions {
   readonly output?: string | undefined
   /** Directory of the scripts for the browser, if it is not the `dist` of this package. */
   readonly scripts?: string | undefined
+  /** What the user has selected in the editor. Without an editor, there is no `get_selection`. */
+  readonly selection?: (() => Selection | undefined) | undefined
 }
 
 /** A server over one components directory. Files are read on every call: they may change outside. */
-export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS }: ServerOptions = {}): McpServer {
+export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS, selection }: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: 'onesight', version: '0.0.0' }, { instructions: INSTRUCTIONS })
   const run = queueOf(directory)
 
@@ -70,6 +76,8 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
     const own = diagnostics.filter(({ file }) => file.startsWith(`${component}/`))
     return text([...describe(component, project.components[component]!), ...problems(project, own)])
   }))
+
+  if (selection) registerSelection(server, directory, selection)
 
   server.registerTool('apply_ops', {
     title: 'Change a component',
@@ -178,6 +186,46 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
   }))
 
   return server
+}
+
+function registerSelection(server: McpServer, directory: string, selection: () => Selection | undefined): void {
+  server.registerTool('get_selection', {
+    title: 'See what the user selected',
+    description:
+      'Get the component that the user has open in the editor and the node they have selected, with its path, plus what ' +
+      'read_component returns. Call it when they refer to something without naming it, such as "this" or "the selected ' +
+      'one". Call it again each time: they may have selected something else.',
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, async () => {
+    const deadline = Date.now() + EDITOR_DELAY
+    for (;;) {
+      // Not waiting inside the queue: the editor needs it to follow a change.
+      const answer = await queueOf(directory)(async () => {
+        const current = selection()
+        if (!current) return failure('The editor is not open in any window. Ask the user to open it, or what they refer to.')
+        const project = await loadProject(directory)
+        const source = Object.hasOwn(project.components, current.component) ? project.components[current.component] : undefined
+        if (source && revisionOf(source) === current.revision) return text(describeSelection(current, source))
+        if (Date.now() < deadline) return undefined
+        if (!source) return failure(unknownComponent(project, current.component))
+        return failure(`The user has ${current.component} open, but the editor does not show its last version yet. Try again.`)
+      })
+      if (answer) return answer
+      await wait(50)
+    }
+  })
+}
+
+function describeSelection({ component, node, fixture, width }: Selection, source: ComponentSource): string[] {
+  const view = `The user has ${component} open, with the example "${fixture}"${width === null ? '' : ` at ${width} pixels`}.`
+  if (!node) return [`${view} No node is selected.`, ...describe(component, source)]
+  // With the same revision, the path is that of the document that the editor has.
+  const root = parse(source.html).find((item) => item.type === 'element')!
+  return [
+    `${view} The selected node is ${printNodePath(node)}:`,
+    section('selected', serialize([nodeAt(root, node)])),
+    ...describe(component, source),
+  ]
 }
 
 /** The fixtures of a component, ready to show, or why there are none. */

@@ -451,6 +451,63 @@ describe('structure', () => {
   })
 })
 
+describe('get_selection', () => {
+  let client: Client
+  beforeEach(async () => {
+    client = new Client({ name: 'test', version: '0.0.0' })
+    await client.connect(new StreamableHTTPClientTransport(new URL('mcp', server.url)) as Transport)
+  })
+  afterEach(() => client.close())
+
+  async function call(name: string, args: Record<string, unknown> = {}): Promise<string> {
+    const { content } = await client.callTool({ name, arguments: args })
+    return (content as { text: string }[]).map(({ text }) => text).join('')
+  }
+  const selection = (): Promise<string> => call('get_selection')
+  const revisionIn = (text: string): string => /revision: (\w+)/.exec(text)![1]!
+
+  it('gives what the user has selected, and how they see it', async () => {
+    expect(await selection()).toContain('not open in any window')
+    await open('user-list')
+    await expect.poll(selection).toContain('The user has user-list open, with the example "default". No node is selected.')
+    await pick('li button')
+    await page.getByRole('button', { name: 'Phone' }).click()
+    await expect.poll(selection).toContain('at 375 pixels. The selected node is 0.1.0.0.0:')
+    const text = await selection()
+    expect(text).toContain('--- selected ---\n<button type="button" on-click="select(user.id)">')
+    // Enough to change it without another call.
+    expect(await call('apply_ops', {
+      component: 'user-list', revision: revisionIn(text), ops: [{ op: 'setAttr', node: [0, 1, 0, 0, 0], name: 'title', value: 'Open' }],
+    })).toContain('Saved:')
+    await expect.poll(() => preview('li button').first().getAttribute('title')).toBe('Open')
+  })
+
+  it('never gives the path of an older version', async () => {
+    await open('user-list')
+    await pick('li button')
+    await expect.poll(selection).toContain('node is 0.1.0.0.0:')
+    for (let count = 1; count <= 5; count++) {
+      const revision = revisionIn(await call('read_component', { component: 'user-list' }))
+      await call('apply_ops', { component: 'user-list', revision, ops: [{ op: 'insert', parent: [0], index: 0, html: '<hr>' }] })
+      expect(await selection()).toContain(`node is 0.${count + 1}.0.0.0:\n\n--- selected ---\n<button`)
+    }
+  })
+
+  it('follows the window that the user went to last', async () => {
+    await open('user-list')
+    await expect.poll(selection).toContain('has user-list open')
+    const other = await browser.newPage()
+    await other.goto(`${server.url}#tab-bar`)
+    await expect.poll(selection).toContain('has tab-bar open')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect.poll(selection).toContain('has user-list open')
+    await other.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await expect.poll(selection).toContain('has tab-bar open')
+    await other.close()
+    await expect.poll(selection).toContain('has user-list open')
+  })
+})
+
 describe('server', () => {
   /** `fetch` does not allow changing these headers. */
   const statusWith = (path: string, headers: Record<string, string>): Promise<number | undefined> =>

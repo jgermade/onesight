@@ -23,6 +23,9 @@ The format:
   the three things.
 - Every component has example data ("fixtures"); keep a useful "default" case.
 
+If there is a get_selection tool, the user works in an editor next to you: call it when they say
+"this" without naming it.
+
 After changing how something looks, check it with screenshot. Before you finish a component, run
 check_accessibility and fix what it finds.
 

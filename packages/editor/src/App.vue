@@ -17,7 +17,7 @@ import type { Rendered } from './rendered'
 import type { Row } from './tree'
 import { contains, follow, idOf, nodeOf, rowsOf } from './tree'
 
-const { source, compiled, diagnostics, connected, problem, undoable, redoable, apply, undo, redo } = useProject()
+const { source, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', value: 375 },
@@ -222,6 +222,16 @@ onUnmounted(() => {
   window.removeEventListener('keydown', onShortcut)
   window.removeEventListener('hashchange', onHashchange)
 })
+
+watch(() => {
+  const revision = component.value && revisions.value[component.value]
+  return component.value && revision ? {
+    component: component.value, revision,
+    node: selectedRow.value?.path ?? null, fixture: view.value?.current ?? 'default', width: width.value ?? null,
+  } : undefined
+}, (next) => {
+  if (next) setView(next)
+}, { immediate: true })
 
 // Paths move when the document changes: follow the node.
 watch([component, html], ([name, after], [previous, before]) => {

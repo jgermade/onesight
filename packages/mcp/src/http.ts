@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { z } from 'zod'
 import { operationSchema } from './schema.js'
+import { Selections, selectionSchema } from './selection.js'
 import type { ServerOptions } from './server.js'
 import { createServer } from './server.js'
 import { watchComponents } from './watch.js'
@@ -44,6 +45,7 @@ const changeSchema = z.object({ component: z.string(), revision: z.string().opti
 export async function startHttp(directory: string, options: HttpOptions): Promise<RunningServer> {
   const assets = await loadAssets(options.editorDirectory ?? fileURLToPath(new URL('.', import.meta.resolve('@onesight/editor'))))
   const listeners = new Set<ServerResponse>()
+  const selections = new Selections()
   const stopWatching = watchComponents(directory, () => listeners.forEach((listener) => listener.write('event: change\ndata:\n\n')))
 
   const server = createHttpServer((request, response) => {
@@ -78,7 +80,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     if (!host || !hosts.has(host) || (origin !== undefined && !(origin.startsWith('http://') && hosts.has(origin.slice(7))))) {
       return send(response, 403, 'Forbidden')
     }
-    const { pathname } = new URL(request.url ?? '/', 'http://localhost')
+    const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost')
     if (pathname === '/mcp') return handleMcp(request, response)
     if (request.method === 'POST') return handleChange(pathname, request, response)
     if (request.method !== 'GET') return send(response, 405, 'Method not allowed')
@@ -89,7 +91,11 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       response.write(':\n\n')
       listeners.add(response)
-      response.on('close', () => listeners.delete(response))
+      selections.open(response, searchParams.get('client'))
+      response.on('close', () => {
+        listeners.delete(response)
+        selections.close(response)
+      })
       return
     }
     const asset = assets.get(pathname === '/' ? '/index.html' : pathname)
@@ -100,7 +106,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   /** Answers with the new state, or with `{ error }` when nothing was saved. */
   async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
-    if (!direction && pathname !== '/api/ops') return send(response, 404, 'Not found')
+    if (!direction && pathname !== '/api/ops' && pathname !== '/api/selection') return send(response, 404, 'Not found')
     if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
     const body = await readBody(request)
     if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
@@ -111,6 +117,12 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
         if (!step.ok) return sendJson(response, 409, { error: step.message })
         sendJson(response, 200, { ...(await readState(directory)), component: step.component })
       })
+    }
+    if (pathname === '/api/selection') {
+      const selection = selectionSchema.safeParse(parseJson(body))
+      if (!selection.success) return sendJson(response, 400, { error: z.prettifyError(selection.error) })
+      selections.set(selection.data)
+      return sendJson(response, 200, {})
     }
     const parsed = changeSchema.safeParse(parseJson(body))
     if (!parsed.success) return sendJson(response, 400, { error: z.prettifyError(parsed.error) })
@@ -124,8 +136,8 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   }
 
   async function handleMcp(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    // Without sessions: each request has all it needs, and the state is in the files.
-    const mcp = createServer(directory, options)
+    // Without sessions: each request has all it needs. The state is in the files and in the editor.
+    const mcp = createServer(directory, { ...options, selection: () => selections.current() })
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true })
     response.on('close', () => void mcp.close())
     // The declared types of the SDK do not allow for `exactOptionalPropertyTypes`.

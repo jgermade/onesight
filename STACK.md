@@ -13,10 +13,8 @@ The product name is pending; `onesight` is the repository name.
 
 ## Status
 
-Phases 0 (format), 1 (core), 2 (preview, Vue and React) and 3 (operations and MCP) are
-complete. Phase 4 (editor) is in progress: it creates
-components and variants, inserts, moves, removes and styles nodes, with undo.
-`get_selection` is missing.
+Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) and 4
+(editor) are complete. Phase 5 (Svelte and jq79 exporters) has not started.
 
 ## Stack
 

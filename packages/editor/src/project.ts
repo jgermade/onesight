@@ -1,4 +1,4 @@
-import type { CompiledProject, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
+import type { CompiledProject, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import { compileProject } from '@onesight/core'
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 
@@ -13,6 +13,15 @@ interface State {
   readonly revisions: Readonly<Record<string, string>>
   readonly undo: string | null
   readonly redo: string | null
+}
+
+/** What this window shows, for the `get_selection` tool. */
+export interface View {
+  readonly component: string
+  readonly revision: string
+  readonly node: NodePath | null
+  readonly fixture: string
+  readonly width: number | null
 }
 
 /** The project in the components directory: kept up to date, and changed by operations. */
@@ -90,19 +99,55 @@ export function useProject() {
     return send('/api/ops', () => ({ component, revision: state.value?.revisions[component], ops }))
   }
 
+  const client = crypto.randomUUID()
+  let used = Date.now()
+  let view: View | undefined
+  let reporting = false
+  let reported = true
+
+  /** Tells the server what this window shows. One request at a time, so that the last one stays. */
+  async function report(): Promise<void> {
+    reported = false
+    if (reporting) return
+    reporting = true
+    while (!reported && view) {
+      reported = true
+      const body = JSON.stringify({ client, used, ...view })
+      // If it is lost, the connection is too, and it is sent again with the next one.
+      await fetch('/api/selection', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {})
+    }
+    reporting = false
+  }
+  function setView(next: View): void {
+    view = next
+    void report()
+  }
+  function onFocus(): void {
+    used = Date.now()
+    void report()
+  }
+
   onMounted(() => {
-    events = new EventSource('/api/events')
+    window.addEventListener('focus', onFocus)
+    events = new EventSource(`/api/events?client=${client}`)
     // Also after a reconnection, when changes may have been missed.
-    events.addEventListener('open', () => void load())
+    events.addEventListener('open', () => {
+      void load()
+      void report()
+    })
     events.addEventListener('change', () => void load())
     events.addEventListener('error', () => { connected.value = false })
   })
-  onUnmounted(() => events?.close())
+  onUnmounted(() => {
+    window.removeEventListener('focus', onFocus)
+    events?.close()
+  })
   return {
     source: computed(() => state.value?.project),
+    revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply,
+    compiled, diagnostics, connected, problem, apply, setView,
     /** Both give the component that changed. */
     undo: () => send('/api/undo', () => ({})),
     redo: () => send('/api/redo', () => ({})),
