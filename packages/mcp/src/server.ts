@@ -10,6 +10,7 @@ import {
 } from '@onesight/core'
 import { exportJq79 } from '@onesight/export-jq79'
 import { exportReact } from '@onesight/export-react'
+import { exportAstro } from '@onesight/export-astro'
 import { exportSvelte } from '@onesight/export-svelte'
 import { exportVue } from '@onesight/export-vue'
 import { z } from 'zod'
@@ -26,7 +27,7 @@ import type { Site } from './site.js'
 import { loadSite } from './site.js'
 import { applyChange, applyText, queueOf, revisionOf } from './workspace.js'
 
-const EXPORTERS = { vue: exportVue, react: exportReact, svelte: exportSvelte, jq79: exportJq79 }
+const EXPORTERS = { vue: exportVue, react: exportReact, svelte: exportSvelte, jq79: exportJq79, astro: exportAstro }
 const TARGETS = Object.keys(EXPORTERS) as (keyof typeof EXPORTERS)[]
 const MAX_SHOTS = 8
 /** How long the editor may take to follow a change, in milliseconds. */
@@ -207,8 +208,8 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
   server.registerTool('export', {
     title: 'Export to a framework',
     description: output === undefined
-      ? 'Return the code of a component for Vue, React, Svelte or jq79. Never edit exported code by hand.'
-      : 'Write all components as Vue, React, Svelte or jq79 code to the output directory. Never edit exported code by hand.',
+      ? 'Return the code of a component for Vue, React, Svelte, jq79 or Astro. Never edit exported code by hand.'
+      : 'Write all components as Vue, React, Svelte, jq79 or Astro code to the output directory. Never edit exported code by hand.',
     inputSchema: {
       target: z.enum(TARGETS),
       ...(output === undefined && { component: z.string() }),

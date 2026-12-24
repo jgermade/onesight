@@ -1,5 +1,5 @@
 /** What a client needs to know about the format. The full specification is docs/format.md. */
-export const INSTRUCTIONS = `Design components in a generic HTML format that exports to Vue, React, Svelte and jq79.
+export const INSTRUCTIONS = `Design components in a generic HTML format that exports to Vue, React, Svelte, jq79 and Astro.
 Change them only with apply_ops, never by editing files. Start with list_components to reuse
 components, types and tokens, and call read_component before changing one.
 
@@ -8,6 +8,8 @@ The format:
 - {user.name} prints a string or number. An attribute is static or exactly one {path}, which "!"
   may negate. There are no other expressions: no comparisons, calls or indexes. When a choice
   depends on a comparison, the data must carry it, as in tab.active.
+- A prop of type RichText is a string that may have <em>, <strong>, <br> and <a href="">. {title} with
+  one is the only content of its element: <h1>{title}</h1>.
 - <template if="path"> or <template if="!path">. There is no else.
 - <template each="user of users" key="user.id">. The key is required.
 - <slot></slot> and <slot name="footer">fallback</slot>, each once and never inside a list.

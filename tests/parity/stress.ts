@@ -3,6 +3,7 @@ import type { ComponentSource } from '@onesight/core'
 /** Components that exercise the points where Vue, React and plain DOM disagree. */
 export const STRESS_TYPES = `
 export interface Person { id: string; name: string; boss?: Person; tags?: string[] }
+export interface Writer { id: string; bio: RichText }
 export interface XBox { id: string }
 `
 
@@ -23,6 +24,27 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
       default: { props: {} },
       open: { props: { open: true, tone: 'b', count: 3 }, slots: { default: 'one <b>two</b>\n three', icon: '&lt;&amp;&#123;' } },
       closed: { props: { open: false } },
+    }),
+  },
+  'x-rich': {
+    html: `<template component="x-rich" props="title: RichText; note?: RichText; people: Writer[]; label: RichText = 'a <em>b</em>'">
+      <div class="rich">
+        <h3 class="title"> {title} </h3>
+        <p>{note}</p>
+        <template if="note"><p>{note}</p></template>
+        <template each="person of people" key="person.id"><li>{person.bio}</li></template>
+        <p><b>{label}</b> plain <em>own</em></p>
+        <section><slot>none</slot></section>
+      </div>
+    </template>`,
+    css: `.rich em { color: red } .title > strong, h3 a:hover, .rich a { color: green; letter-spacing: 2px } em::after { content: '!' }`,
+    fixtures: JSON.stringify({
+      default: {
+        props: { title: 'One <em>two</em><br>R&amp;D <strong>a <em>b</em></strong> <a href="/x?a=1&amp;b=2" target="_blank" rel="noopener">c &lt; d</a>', people: [] },
+        // The styles do not reach what somebody else writes.
+        slots: { default: '<em>slot</em> <a href="#">link</a>' },
+      },
+      more: { props: { title: 'plain {{ x }} { y }', note: '', label: '&copy; <br />', people: [{ id: 'a', bio: '<em>A</em>' }, { id: 'b', bio: 'B' }] } },
     }),
   },
   'x-text': {

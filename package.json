@@ -9,6 +9,7 @@
     "packages/export-react",
     "packages/export-svelte",
     "packages/export-jq79",
+    "packages/export-astro",
     "packages/editor",
     "packages/mcp"
   ],
@@ -26,6 +27,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-vue": "^6.1.2",
+    "astro": "^7.5.3",
     "jq79": "^0.9.2",
     "playwright": "1.63.0",
     "react": "^19.3.1",

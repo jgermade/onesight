@@ -12,7 +12,7 @@ import type { Case } from './cases.js'
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 const work = join(root, '.tmp/parity')
 
-export type Target = 'preview' | 'vue' | 'react' | 'svelte' | 'jq79'
+export type Target = 'preview' | 'vue' | 'react' | 'svelte' | 'jq79' | 'astro'
 
 export interface Page {
   readonly script: string
@@ -52,6 +52,35 @@ export async function bundle(target: Target, directory: string, entry: string): 
   return {
     script: readFileSync(join(outDir, 'page.js'), 'utf8'),
     style: css.map((file) => readFileSync(join(outDir, file), 'utf8')).join('\n'),
+  }
+}
+
+/** Builds one page with every case, and gives the HTML of each when it is mounted. */
+export async function buildAstro(files: Readonly<Record<string, string>>, cases: readonly Case[]): Promise<Page> {
+  const directory = writeFiles('astro', Object.fromEntries(Object.entries(files).map(([path, text]) => [`src/${path}`, text])))
+  mkdirSync(join(directory, 'src/pages'), { recursive: true })
+  const key = ({ title }: Case): string => encodeURIComponent(title)
+  writeFileSync(join(directory, 'src/pages/index.astro'), `---
+import '../tokens.css'
+${cases.map(({ wrapper }) => `import ${pascalCase(wrapper)} from '../${wrapper}/${wrapper}.astro'`).join('\n')}
+const cases = ${JSON.stringify(cases.map(({ props }) => props))}
+---
+<html><head></head><body>${cases.map((item, index) =>
+    `<Fragment set:html="<!--case ${key(item)}-->" /><${pascalCase(item.wrapper)} {...cases[${index}]} /><Fragment set:html="<!--end-->" />`).join('')}</body></html>`)
+  const { build: buildSite } = await import('astro')
+  await buildSite({
+    root: directory, configFile: false, logLevel: 'error', build: { inlineStylesheets: 'never' }, devToolbar: { enabled: false },
+    // Another package brings an older `cookie`, which the built page would find first.
+    vite: { resolve: { noExternal: ['cookie'] } },
+  } as Parameters<typeof buildSite>[0])
+  const html = readFileSync(join(directory, 'dist/index.html'), 'utf8')
+  const found = Object.fromEntries([...html.matchAll(/<!--case (.*?)-->([^]*?)<!--end-->/g)].map(([, title, code]) => [title, code]))
+  const byWrapper = Object.fromEntries(cases.map((item) => [item.wrapper, found[key(item)] ?? '']))
+  const assets = join(directory, 'dist/_astro')
+  return {
+    script: `const cases = ${JSON.stringify(byWrapper).replace(/</g, '\\u003c')}
+window.mount = (name, props, element) => { element.innerHTML = cases[name] }`,
+    style: readdirSync(assets).filter((file) => file.endsWith('.css')).map((file) => readFileSync(join(assets, file), 'utf8')).join('\n'),
   }
 }
 

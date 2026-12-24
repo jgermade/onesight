@@ -3,7 +3,8 @@ import type {
   ModelNode,
 } from '@onesight/core'
 import {
-  DEFAULT_SLOT, VOID_ELEMENTS, pascalCase, printAccess, printResolved, scopeAttribute, scopeCss, selectorsMatching, walkModel,
+  DEFAULT_SLOT, VOID_ELEMENTS, pascalCase, printAccess, printResolved, printRichText, richTextOf, scopeAttribute,
+  scopeCss, scopeValue, selectorsMatching, walkModel,
 } from '@onesight/core'
 
 const WIDTH = 100
@@ -49,7 +50,7 @@ function printComponent(model: ComponentModel, printer: Printer): string {
   const props = model.props.map((prop) => (prop.default === undefined ? prop.name : `${prop.name} = ${printLiteral(prop.default)}`))
   const imports = instances.sort().map((name) => `  const ${pascalCase(name)} = await import('../${name}/${name}.html')\n`)
   const signature = props.length > 0 ? `:setup="{ ${props.join(', ')} }"` : ':setup'
-  const css = scopeCss(model.css, model.name).trim()
+  const css = scopeCss(model.css, model.name, model.hasRichText).trim()
   return [
     `<!-- Generated from ${model.name}.html. Do not edit. -->`,
     `<script ${signature}>${imports.length > 0 ? `\n${imports.join('')}` : ''}</script>`,
@@ -78,6 +79,8 @@ class Printer {
         const value = printAccess(node.path)
         return `{{ ${condition === undefined ? value : `${condition} ? ${value} : ''`} }}`
       }
+      case 'rich':
+        throw new Error('A rich text is printed with its element.')
       case 'if': {
         const own = printResolved(node.condition)
         const both = condition === undefined ? own : `${condition} && ${own}`
@@ -125,8 +128,13 @@ class Printer {
       ...directives,
       ...node.attributes.filter((attribute) => attribute !== content).map(printAttribute),
       ...node.handlers.map((handler) => printHandler(handler, handler.on === 'submit' ? 'submit.prevent' : handler.on, '$event.currentTarget.')),
-      `${scopeAttribute(this.component)}=""`,
+      `${scopeAttribute(this.component)}="${scopeValue(node)}"`,
     ]
+    const rich = richTextOf(node)
+    if (rich) {
+      attributes.push(`:html="${printRichText(rich)}"`)
+      return `<${node.name}${this.attributes(attributes, indent)}></${node.name}>`
+    }
     const open = `<${node.name}${this.attributes(attributes, indent)}>`
     if (VOID_ELEMENTS.has(node.name)) return open
     if (content) return `${open}${escapeText(content.value.kind === 'static' ? String(content.value.value) : '')}</${node.name}>`

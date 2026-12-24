@@ -3,8 +3,8 @@ import type {
   ModelInstance, ModelNode,
 } from '@onesight/core'
 import {
-  DEFAULT_SLOT, VOID_ELEMENTS, mayBeEmpty, namedTypes, pascalCase, printAccess, printResolved,
-  printType, selectorsMatching, walkModel,
+  DEFAULT_SLOT, VOID_ELEMENTS, extendToRichText, mayBeEmpty, namedTypes, pascalCase, printAccess, printResolved,
+  printType, richTextOf, scopeAttribute, selectorsMatching, walkModel,
 } from '@onesight/core'
 
 const WIDTH = 100
@@ -15,7 +15,8 @@ export function exportVue(project: CompiledProject): ExportResult {
   const warnings: string[] = []
   for (const model of project.components.values()) {
     files[`${model.name}/${model.name}.vue`] = printComponent(model, project)
-    files[`${model.name}/${model.name}.css`] = model.css
+    files[`${model.name}/${model.name}.css`] = model.hasRichText
+      ? extendToRichText(model.css, model.name, (selector) => `:global(${selector})`) : model.css
     warnings.push(...findLeaks(model, project))
   }
   return { files, warnings }
@@ -60,13 +61,15 @@ function printComponent(model: ComponentModel, project: CompiledProject): string
   const parts = [
     `<!-- Generated from ${model.name}.html. Do not edit. -->`,
     `<script setup lang="ts">\n${script.map((line) => `${line}\n`).join('')}</script>`,
-    `<template>\n  ${new Printer().node(model.root, 1)}\n</template>`,
+    `<template>\n  ${new Printer(model.name).node(model.root, 1)}\n</template>`,
     `<style scoped src="./${model.name}.css"></style>`,
   ]
   return `${parts.join('\n\n')}\n`
 }
 
 class Printer {
+  constructor(private readonly component: string) {}
+
   /** `extra` holds directives of an enclosing `if` or `each`. */
   node(node: ModelNode, indent: number, extra: readonly string[] = [], inline = false): string {
     switch (node.kind) {
@@ -74,6 +77,8 @@ class Printer {
         return escapeText(node.value)
       case 'expression':
         return `{{ ${printAccess(node.path)} }}`
+      case 'rich':
+        throw new Error('A rich text is printed with its element.')
       case 'if':
         return this.directive([`v-if=${quote(printResolved(node.condition))}`], node.children, indent, inline)
       case 'each':
@@ -104,6 +109,11 @@ class Printer {
       ...node.attributes.map(printAttribute),
       ...node.handlers.map((handler) => printHandler(handler, handler.on === 'submit' ? 'submit.prevent' : handler.on, fieldType(node))),
     ]
+    const rich = richTextOf(node)
+    if (rich) {
+      attributes.push(`${scopeAttribute(this.component)}="rich"`, `v-html=${quote(printAccess(rich))}`)
+      return `<${node.name}${this.attributes(attributes, indent)}></${node.name}>`
+    }
     if (node.name === 'pre') {
       const first = node.children[0]
       const lead = first?.kind === 'text' && first.value.startsWith('\n') ? '\n' : ''
@@ -201,7 +211,7 @@ function findLeaks(model: ComponentModel, project: CompiledProject): string[] {
 
 function printTypeAs(type: Parameters<typeof printType>[0], alias: (name: string) => string): string {
   if (type.kind === 'array') return `${printTypeAs(type.of, alias)}[]`
-  return type.kind === 'named' ? alias(type.name) : printType(type)
+  return type.kind === 'named' || type.kind === 'rich' ? alias(printType(type)) : printType(type)
 }
 
 function printLiteral(value: Literal): string {

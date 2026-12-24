@@ -2,6 +2,7 @@ import postcss from 'postcss'
 import type { AtRule, Root, Rule } from 'postcss'
 import selectorParser from 'postcss-selector-parser'
 import { FormatError } from './diagnostics.js'
+import { RICH_TAGS } from './rich-text.js'
 
 /** Attribute that marks the elements a component writes. */
 export function scopeAttribute(component: string): string {
@@ -24,8 +25,11 @@ export function checkCss(css: string): void {
  * Limits every rule to the elements that carry the scope attribute, and gives
  * `@keyframes` a name of their own. Only the last compound of a selector is marked,
  * as Vue does: `.list li` becomes `.list li[data-c-user-list]`.
+ *
+ * The tags of a rich text carry no attribute. With `hasRichText`, a rule for one of them
+ * also reaches those inside an element whose attribute says that it holds one.
  */
-export function scopeCss(css: string, component: string): string {
+export function scopeCss(css: string, component: string, hasRichText = false): string {
   const attribute = scopeAttribute(component)
   const root = parseCss(css)
   const keyframes = new Set<string>()
@@ -47,7 +51,10 @@ export function scopeCss(css: string, component: string): string {
       const last = lastCompound(selector)
       // Pseudo-classes and pseudo-elements stay after the attribute.
       const anchor = last.filter((node) => node.type !== 'pseudo' && node.type !== 'comment').at(-1)
-      const mark = selectorParser.attribute({ attribute, value: undefined, raws: {} })
+      const isRich = hasRichText && isRichTag(last)
+      const mark = isRich
+        ? selectorParser.pseudo({ value: `:is([${attribute}], [${attribute}='rich'] *)` })
+        : selectorParser.attribute({ attribute, value: undefined, raws: {} })
       if (anchor) {
         selector.insertAfter(anchor, mark)
       } else {
@@ -62,6 +69,35 @@ export function scopeCss(css: string, component: string): string {
     if (!isKeyframe(rule)) rule.selector = scope.processSync(rule.selector)
   })
   return root.toString()
+}
+
+/**
+ * For frameworks that scope the CSS on their own: each rule for a tag of a rich text gets
+ * another selector for the ones inside it, in the form that `wrap` gives.
+ */
+export function extendToRichText(css: string, component: string, wrap: (selector: string) => string): string {
+  const root = parseCss(css)
+  const inside = selectorParser.pseudo({ value: `:is([${scopeAttribute(component)}='rich'] *)` })
+  root.walkRules((rule) => {
+    if (isKeyframe(rule)) return
+    const added: string[] = []
+    selectorParser((selectors) => {
+      selectors.each((selector) => {
+        const last = lastCompound(selector)
+        if (!isRichTag(last)) return
+        const copy = selector.clone() as selectorParser.Selector
+        const anchor = lastCompound(copy).filter((node) => node.type !== 'pseudo' && node.type !== 'comment').at(-1)!
+        copy.insertAfter(anchor, inside.clone() as selectorParser.Pseudo)
+        added.push(wrap(copy.toString().trim()))
+      })
+    }).processSync(rule.selector)
+    if (added.length > 0) rule.selector = [rule.selector, ...added].join(', ')
+  })
+  return root.toString()
+}
+
+function isRichTag(compound: readonly selectorParser.Node[]): boolean {
+  return compound.some((node) => node.type === 'tag' && RICH_TAGS.has(node.value))
 }
 
 export interface StyleRule {

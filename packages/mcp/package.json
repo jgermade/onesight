@@ -21,6 +21,7 @@
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@onesight/core": "0.0.0",
     "@onesight/editor": "0.0.0",
+    "@onesight/export-astro": "^0.0.0",
     "@onesight/export-jq79": "^0.0.0",
     "@onesight/export-react": "^0.0.0",
     "@onesight/export-svelte": "^0.0.0",

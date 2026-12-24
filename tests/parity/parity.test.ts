@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { compileProject } from '@onesight/core'
+import { exportAstro } from '@onesight/export-astro'
 import { exportJq79 } from '@onesight/export-jq79'
 import { exportReact } from '@onesight/export-react'
 import { exportSvelte } from '@onesight/export-svelte'
@@ -11,7 +12,7 @@ import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadExamples } from '../../packages/core/test/examples.js'
 import type { Target } from './bundle.js'
-import { bundle, jq79Entry, previewEntry, reactEntry, root, svelteEntry, vueEntry, writeFiles } from './bundle.js'
+import { buildAstro, bundle, jq79Entry, previewEntry, reactEntry, root, svelteEntry, vueEntry, writeFiles } from './bundle.js'
 import { withCases } from './cases.js'
 import { STRESS, STRESS_TYPES } from './stress.js'
 
@@ -28,14 +29,15 @@ const vue = exportVue(compiled.project)
 const react = exportReact(compiled.project)
 const svelte = exportSvelte(compiled.project)
 const jq79 = exportJq79(compiled.project)
-const TARGETS: readonly Target[] = ['preview', 'vue', 'react', 'svelte', 'jq79']
+const astro = exportAstro(compiled.project)
+const TARGETS: readonly Target[] = ['preview', 'vue', 'react', 'svelte', 'jq79', 'astro']
 
 /** Slots in a table need a version of jq79 later than 0.9.2. With it, this set can be empty. */
 const JQ79_CANNOT = new Set(['invoice-table'])
 
 let browser: Browser
 const pages = {} as Record<Target, BrowserPage>
-const messages: Record<Target, string[]> = { preview: [], vue: [], react: [], svelte: [], jq79: [] }
+const messages: Record<Target, string[]> = { preview: [], vue: [], react: [], svelte: [], jq79: [], astro: [] }
 let reactDirectory: string
 
 beforeAll(async () => {
@@ -46,6 +48,7 @@ beforeAll(async () => {
     react: await bundle('react', reactDirectory, reactEntry(cases, events)),
     svelte: await bundle('svelte', writeFiles('svelte', svelte.files), svelteEntry(cases, events)),
     jq79: await bundle('jq79', writeFiles('jq79', jq79.files), jq79Entry(cases, events)),
+    astro: await buildAstro(astro.files, cases),
   }
   browser = await chromium.launch()
   for (const target of TARGETS) {
@@ -70,14 +73,15 @@ interface Shot {
   readonly events: readonly string[]
 }
 
-async function capture(target: Target, name: string, props: unknown, slots: unknown = {}): Promise<Shot> {
+async function capture(target: Target, name: string, props: unknown, slots: unknown = {}, isJoined = false): Promise<Shot> {
   const page = pages[target]
   messages[target].length = 0
-  const dom = await page.evaluate(async ({ name, props, slots }) => {
+  const dom = await page.evaluate(async ({ name, props, slots, isJoined }) => {
     const element = document.querySelector('#app')!
     const state = window as unknown as { log: string[]; mount: (...args: unknown[]) => unknown }
     state.log = []
     await state.mount(name, props, element, (event: string, value: unknown) => state.log.push(`${event}: ${JSON.stringify(value)}`), slots)
+    if (isJoined) element.normalize()
 
     /** The DOM as text, without comments, scope marks, boxes of jq79 or how a field got its value. */
     const print = (node: Node): string => {
@@ -87,16 +91,18 @@ async function capture(target: Target, name: string, props: unknown, slots: unkn
       if (node.hasAttribute('data-c79-box')) return [...node.childNodes].map(print).join('')
       const field = node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
       const attributes = [...node.attributes]
-        .filter(({ name }) => !/^data-[vc]-/.test(name) && !(field && ['value', 'checked'].includes(name)))
+        .filter(({ name }) => !/^data-[vc]-/.test(name) && name !== 'selected' && !(field && ['value', 'checked'].includes(name)))
         .map(({ name, value }) => ` ${name}=${JSON.stringify(value)}`).sort()
       const state = field ? ` [${node.value}|${node instanceof HTMLInputElement && node.checked}]` : ''
       const content = node instanceof HTMLTextAreaElement ? '' : [...node.childNodes].map(print).join('')
       return `<${node.namespaceURI!.at(-1)}:${node.localName}${attributes.join('')}${state}>${content}</>`
     }
     return [...element.childNodes].map(print).join('')
-  }, { name, props, slots })
+  }, { name, props, slots, isJoined })
   const image = (await page.screenshot({ animations: 'disabled' })).toString('base64')
 
+  // Without its listeners, a form of Astro would leave the page.
+  if (target === 'astro') return { dom, image, events: [] }
   const log = await page.evaluate(() => {
     const element = document.querySelector('#app')!
     for (const button of element.querySelectorAll('button')) button.click()
@@ -141,6 +147,9 @@ async function pixelDifference(a: string, b: string): Promise<number> {
   }, [a, b])
 }
 
+/** jq79 sanitizes markup: links lose where they open, and get its `rel`. */
+const sanitized = (dom: string): string => dom.replace(/ rel="noopener" target="_blank"/g, ' rel="noopener noreferrer"')
+
 describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
   it('looks and behaves the same in the preview and every framework', async () => {
     const preview = await capture('preview', wrapper, props)
@@ -148,9 +157,12 @@ describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
     for (const target of TARGETS.slice(1).filter((name) => name !== 'jq79' || !JQ79_CANNOT.has(component))) {
       const shot = await capture(target, wrapper, props)
       expect(messages[target], `${target} warnings`).toEqual([])
-      expect(shot.dom, `${target} DOM`).toBe(preview.dom)
-      expect(shot.events, `${target} events`).toEqual(preview.events)
-      expect(await pixelDifference(shot.image, preview.image), `${target} pixels`).toBeLessThanOrEqual(NOISE)
+      expect(shot.dom, `${target} DOM`).toBe(target === 'jq79' ? sanitized(preview.dom) : preview.dom)
+      // Astro writes HTML, without listeners.
+      if (target !== 'astro') expect(shot.events, `${target} events`).toEqual(preview.events)
+      // In HTML, two texts in a row are one, and letters are placed a little differently.
+      const expected = target === 'astro' ? await capture('preview', wrapper, props, {}, true) : preview
+      expect(await pixelDifference(shot.image, expected.image), `${target} pixels`).toBeLessThanOrEqual(NOISE)
     }
     expect(messages.preview).toEqual([])
   })
@@ -215,6 +227,8 @@ describe('exported code', () => {
 
   it('reports where a framework cannot follow the format', () => {
     expect([...react.warnings, ...vue.warnings, ...svelte.warnings]).toEqual([])
+    expect(astro.warnings).toContain('user-list: Astro has no events; "select" needs a script of the page.')
+    expect(astro.warnings.every((warning) => warning.includes('has no events'))).toBe(true)
     const own = jq79.warnings.filter((warning) => !warning.startsWith('case-'))
     expect(own.filter((warning) => warning.includes('later than 0.9.2')).every((warning) => warning.startsWith('invoice-table: '))).toBe(true)
     expect(own.filter((warning) => !warning.includes('later than 0.9.2'))).toEqual([

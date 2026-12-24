@@ -6,7 +6,7 @@ import { parseHandler } from './expression.js'
 import { parse } from './parser.js'
 import { DEFAULT_SLOT, meaningOf, staticValue } from './semantics.js'
 import type { Literal, Member, Members, Prop, Type, TypeTable } from './types.js'
-import { BOOLEAN, resolvePath } from './types.js'
+import { BOOLEAN, RICH_TEXT, resolvePath } from './types.js'
 import type { ProjectDiagnostic, ProjectSource, Signature } from './validate.js'
 import { BOOLEAN_ATTRIBUTES, validateProject } from './validate.js'
 
@@ -83,6 +83,8 @@ export interface ModelInstance {
 export type ModelNode =
   | { readonly kind: 'text'; readonly at: NodePath; readonly value: string }
   | { readonly kind: 'expression'; readonly at: NodePath; readonly path: ResolvedPath }
+  /** Text with markup. It is always the only child of an element. */
+  | { readonly kind: 'rich'; readonly at: NodePath; readonly path: ResolvedPath }
   | ModelElement
   | ModelInstance
   | { readonly kind: 'if'; readonly at: NodePath; readonly condition: ResolvedCondition; readonly children: readonly ModelNode[] }
@@ -103,6 +105,8 @@ export interface ComponentModel {
   readonly events: ReadonlyMap<string, Member | undefined>
   readonly root: ModelElement
   readonly css: string
+  /** Whether some element shows text with markup, which the CSS has to reach. */
+  readonly hasRichText: boolean
 }
 
 export interface CompiledProject {
@@ -123,6 +127,10 @@ export type CompileResult =
   | { readonly ok: true; readonly project: CompiledProject }
   | { readonly ok: false; readonly diagnostics: readonly ProjectDiagnostic[] }
 
+const RICH_TEXT_CODE = `/** HTML with <em>, <strong>, <br> and <a> only. It is written as is: never pass text of users. */
+export type ${RICH_TEXT} = string
+`
+
 /** Validates a project and builds its model. A project with errors has no model. */
 export function compileProject(source: ProjectSource): CompileResult {
   const { diagnostics, types, signatures } = validateProject(source)
@@ -132,7 +140,12 @@ export function compileProject(source: ProjectSource): CompileResult {
     const { html, css } = source.components[name]!
     components.set(name, new Builder(types, signatures).component(signature, html, css))
   }
-  return { ok: true, project: { types: source.types, typeNames: [...types.keys()], tokens: source.tokens, components } }
+  const members = [...types.values()].flatMap((table) => [...table.values()])
+  const props = [...signatures.values()].flatMap((signature) => [...signature.props.values()])
+  const isRich = (type: Type): boolean => (type.kind === 'array' ? isRich(type.of) : type.kind === 'rich')
+  const hasRich = [...members, ...props].some(({ type }) => isRich(type))
+  const typesCode = hasRich ? `${source.types.trimEnd()}\n\n${RICH_TEXT_CODE}`.trimStart() : source.types
+  return { ok: true, project: { types: typesCode, typeNames: [...types.keys()], tokens: source.tokens, components } }
 }
 
 /** Builds the model of static HTML, such as the slot content of a fixture. */
@@ -152,8 +165,9 @@ class Builder {
     const props = [...signature.props.values()]
     const scope: Members = new Map(props.map(({ name, type, optional }) => [name, { type, optional }]))
     const [root] = this.nodes(template.children, scope, false)
+    const hasRichText = [...walkModel([root!])].some(({ kind }) => kind === 'rich')
     return {
-      name: signature.name, props, slots: [...signature.slots], events: signature.events, root: root as ModelElement, css,
+      name: signature.name, props, slots: [...signature.slots], events: signature.events, root: root as ModelElement, css, hasRichText,
     }
   }
 
@@ -164,7 +178,10 @@ class Builder {
   private node(node: Exclude<Node, { type: 'comment' }>, scope: Members, preserve: boolean): ModelNode {
     const at = this.paths.get(node) ?? []
     if (node.type === 'text') return { kind: 'text', at, value: node.value }
-    if (node.type === 'expression') return { kind: 'expression', at, path: this.path(node.condition.path, scope) }
+    if (node.type === 'expression') {
+      const path = this.path(node.condition.path, scope)
+      return { kind: path.type.kind === 'rich' ? 'rich' : 'expression', at, path }
+    }
     const meaning = meaningOf(node)
     const children = (inner: Members = scope): ModelNode[] => this.nodes(node.children, inner, preserve)
     switch (meaning.kind) {
@@ -317,6 +334,21 @@ export function pascalCase(name: string): string {
   return name.split('-').map((part) => part[0]!.toUpperCase() + part.slice(1)).join('')
 }
 
+/** The rich text that an element shows, if that is its content. */
+export function richTextOf({ children }: ModelElement): ResolvedPath | undefined {
+  return children[0]?.kind === 'rich' ? children[0].path : undefined
+}
+
+/** A path to a rich text in JavaScript, never missing. */
+export function printRichText(path: ResolvedPath): string {
+  return `${printAccess(path)}${path.optional.at(-1) ? " ?? ''" : ''}`
+}
+
+/** Value of the scope attribute. The CSS needs to know where there is rich text. */
+export function scopeValue(element: ModelElement): '' | 'rich' {
+  return richTextOf(element) ? 'rich' : ''
+}
+
 /** Whether nodes may render nothing at all. */
 export function mayBeEmpty(nodes: readonly ModelNode[]): boolean {
   return nodes.every((node) => node.kind === 'if' || node.kind === 'each' || node.kind === 'slot')
@@ -337,6 +369,7 @@ export function namedTypes(model: ComponentModel): string[] {
   const add = (type: Type): void => {
     if (type.kind === 'array') add(type.of)
     if (type.kind === 'named') names.add(type.name)
+    if (type.kind === 'rich') names.add(RICH_TEXT)
   }
   for (const prop of model.props) add(prop.type)
   for (const event of model.events.values()) if (event) add(event.type)

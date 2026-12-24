@@ -2,11 +2,14 @@ import type { Span } from './ast.js'
 import { FormatError } from './diagnostics.js'
 import type { Path } from './expression.js'
 import { isCamelCase } from './expression.js'
+import { richTextProblem } from './rich-text.js'
 
 export type Type =
   | { readonly kind: 'string' }
   | { readonly kind: 'number' }
   | { readonly kind: 'boolean' }
+  /** A string with limited inline markup. */
+  | { readonly kind: 'rich' }
   | { readonly kind: 'union'; readonly values: readonly string[] }
   | { readonly kind: 'named'; readonly name: string }
   | { readonly kind: 'array'; readonly of: Type }
@@ -26,6 +29,8 @@ export interface Prop extends Member {
 export type Members = ReadonlyMap<string, Member>
 export type TypeTable = ReadonlyMap<string, Members>
 
+/** Name of the type of strings with markup. */
+export const RICH_TEXT = 'RichText'
 export const STRING: Type = { kind: 'string' }
 export const NUMBER: Type = { kind: 'number' }
 export const BOOLEAN: Type = { kind: 'boolean' }
@@ -153,6 +158,8 @@ export function matchesType(value: unknown, type: Type, types: TypeTable): boole
         )
       )
     }
+    case 'rich':
+      return typeof value === 'string' && richTextProblem(value) === undefined
     default:
       return typeof value === type.kind
   }
@@ -170,6 +177,8 @@ export function printType(type: Type): string {
       return type.name
     case 'array':
       return `${printType(type.of)}[]`
+    case 'rich':
+      return RICH_TEXT
     default:
       return type.kind
   }
@@ -186,7 +195,7 @@ function printString(value: string): string {
 }
 
 const PRIMITIVES: ReadonlyMap<string, Type> = new Map<string, Type>([
-  ['string', STRING], ['number', NUMBER], ['boolean', BOOLEAN],
+  ['string', STRING], ['number', NUMBER], ['boolean', BOOLEAN], [RICH_TEXT, { kind: 'rich' }],
 ])
 
 /** Scanner shared by `props` and `types.ts`, which use the same type syntax. */

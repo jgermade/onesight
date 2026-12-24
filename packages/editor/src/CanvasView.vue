@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import type { CompiledProject, Fixture, NodePath } from '@onesight/core'
+import { isSafeAddress, scopeAttribute } from '@onesight/core'
 import type { Items } from '@onesight/render'
 import { renderComponent, renderStyles } from '@onesight/render'
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import type { Place } from './place'
 import { dragged, endDrag, startDrag } from './place'
 import type { Rendered } from './rendered'
 import { renderedFrom } from './rendered'
+import type { Mark } from './rich'
+import { markAround, richTextFrom, toggleMark } from './rich'
 import { contains, idOf } from './tree'
 
 const props = defineProps<{
@@ -172,7 +175,9 @@ function onClick(event: MouseEvent): void {
 function textUnder(event: MouseEvent): Text | undefined {
   const { offsetX: x, offsetY: y } = event
   const element = elementUnder(event)?.element
-  const texts = [...element?.childNodes ?? []].filter((node): node is Text =>
+  const isRich = element?.getAttribute(scopeAttribute(props.component)) === 'rich'
+  const inside = isRich ? [...element.querySelectorAll('*')].flatMap((child) => [...child.childNodes]) : []
+  const texts = [...element?.childNodes ?? [], ...inside].filter((node): node is Text =>
     node.nodeType === Node.TEXT_NODE && origins.has(node) && props.textAt(origins.get(node)!, itemsOf.get(node)!) !== undefined)
   const isUnder = (node: Text): boolean => {
     const range = node.ownerDocument.createRange()
@@ -188,47 +193,138 @@ function onDblclick(event: MouseEvent): void {
   else emit('edit')
 }
 
+/** A text with markup that is being edited: where its tools go, and what they do. */
+const richEdit = shallowRef<{ box: Box; marks: ReadonlySet<Mark>; toggle: (mark: Mark, address?: string) => void; focus: () => void; address: string }>()
+/** The address that is being written for a link. */
+const linkAddress = ref<string>()
+
 /** Lets the user type over the text itself, with its own font and space. */
 function editInPlace(node: Text): void {
   const page = node.ownerDocument
   const [at, items] = [origins.get(node)!, itemsOf.get(node)!]
   const before = props.textAt(at, items)!
+  const holder = node.parentElement!.closest(`[${scopeAttribute(props.component)}]`)
+  const isRich = holder?.getAttribute(scopeAttribute(props.component)) === 'rich'
   const field = page.createElement('span')
-  field.contentEditable = 'plaintext-only'
+  field.contentEditable = isRich ? 'true' : 'plaintext-only'
   field.setAttribute('role', 'textbox')
   field.setAttribute('aria-label', 'Text')
-  field.style.cssText = 'outline: none; white-space: pre-wrap; cursor: text'
-  field.textContent = before
-  node.replaceWith(field)
+  field.style.cssText = `outline: none; cursor: text; white-space: ${isRich ? 'normal' : 'pre-wrap'}`
+  if (isRich) {
+    field.append(...holder!.childNodes)
+    holder!.append(field)
+  } else {
+    field.textContent = before
+    node.replaceWith(field)
+  }
   // It stands for the text in the marks too.
-  origins.delete(node)
+  for (const [other, path] of origins) if (idOf(path) === idOf(at) && (other === node || field.contains(other))) origins.delete(other)
   origins.set(field, at)
   itemsOf.set(field, items)
+  const initial = isRich ? richTextFrom(field) : before
   isEditing.value = true
   field.focus()
-  page.getSelection()?.selectAllChildren(field)
+  const selection = page.getSelection()!
+  selection.selectAllChildren(field)
 
+  const update = (): void => {
+    measure()
+    if (!isRich || selection.rangeCount === 0 || isDone) return
+    const range = selection.getRangeAt(0)
+    if (!field.contains(range.commonAncestorContainer)) return
+    const around = MARKS.filter((mark) => markAround(range, mark, field))
+    const { left, top, width, height } = holder!.getBoundingClientRect()
+    richEdit.value = {
+      box: { left, top, width, height }, marks: new Set(around), address: markAround(range, 'a', field)?.getAttribute('href') ?? '',
+      // The selection is lost while the address is written.
+      focus: () => {
+        field.focus()
+        selection.removeAllRanges()
+        selection.addRange(range)
+      },
+      toggle: (mark, address) => {
+        richEdit.value?.focus()
+        toggleMark(selection, mark, field, address)
+        update()
+      },
+    }
+  }
   // A click must not follow the link or press the button that has the text.
   const stop = (event: Event): void => event.preventDefault()
   page.addEventListener('click', stop, true)
+  page.addEventListener('selectionchange', update)
   let isDone = false
   const finish = async (isSaved: boolean): Promise<void> => {
     if (isDone) return
     isDone = true
     page.removeEventListener('click', stop, true)
-    const text = (field.textContent ?? '').replace(/\s*\n\s*/g, ' ')
+    page.removeEventListener('selectionchange', update)
+    richEdit.value = undefined
+    linkAddress.value = undefined
+    const text = isRich ? richTextFrom(field) : (field.textContent ?? '').replace(/\s*\n\s*/g, ' ')
     // The text stays in view until its answer arrives.
-    if (isSaved && text !== before) await props.saveText(at, items, text)
+    if (isSaved && text !== initial) await props.saveText(at, items, text)
     isEditing.value = false
     render()
   }
-  field.addEventListener('input', measure)
-  field.addEventListener('blur', () => void finish(true))
+  finishEditing = finish
+  field.addEventListener('input', update)
+  field.addEventListener('blur', () => { if (linkAddress.value === undefined) void finish(true) })
+  field.addEventListener('paste', (event) => {
+    if (!isRich) return
+    event.preventDefault()
+    page.execCommand('insertText', false, event.clipboardData?.getData('text/plain').replace(/\s*\n\s*/g, ' ') ?? '')
+  })
   field.addEventListener('keydown', (event) => {
-    if (event.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return
+    if (event.isComposing) return
+    const mark = isRich && (event.ctrlKey || event.metaKey) ? ({ b: 'strong', i: 'em', k: 'a' } as const)[event.key.toLowerCase()] : undefined
+    if (mark) {
+      event.preventDefault()
+      useMark(mark)
+      return
+    }
+    // In a text with markup, Shift+Enter breaks the line.
+    if ((event.key !== 'Enter' || (isRich && event.shiftKey)) && event.key !== 'Escape') return
     event.preventDefault()
     void finish(event.key === 'Enter')
   })
+  update()
+}
+
+let finishEditing: (isSaved: boolean) => Promise<void> = async () => {}
+const MARKS: readonly Mark[] = ['strong', 'em', 'a']
+const linkField = useTemplateRef<HTMLInputElement>('linkField')
+
+function useMark(mark: Mark): void {
+  if (mark !== 'a') return richEdit.value?.toggle(mark)
+  linkAddress.value = richEdit.value?.address ?? ''
+  void nextTick(() => linkField.value?.select())
+}
+function setAddress(event: Event): void {
+  linkAddress.value = (event.currentTarget as HTMLInputElement).value.trim()
+}
+/** Without an address, the link goes away. */
+function saveLink(): void {
+  const address = linkAddress.value ?? ''
+  if (address !== '' && !isSafeAddress(address)) return
+  // Before the focus goes back to the text: leaving the field any other way ends the edition.
+  linkAddress.value = undefined
+  if (address !== '' || richEdit.value?.marks.has('a')) richEdit.value?.toggle('a', address || undefined)
+  else richEdit.value?.focus()
+}
+function onLinkKeydown(event: KeyboardEvent): void {
+  event.stopPropagation()
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    saveLink()
+  } else if (event.key === 'Escape') {
+    event.preventDefault()
+    linkAddress.value = undefined
+    richEdit.value?.focus()
+  }
+}
+function onLinkBlur(): void {
+  if (linkAddress.value !== undefined) void finishEditing(true)
 }
 
 /** The mark of where the dragged item would go. */
@@ -338,6 +434,15 @@ onUnmounted(() => observer?.disconnect())
         <div v-for="(box, index) in hoveredBoxes" :key="index" class="mark hover" :style="pixels(box)"></div>
         <div v-for="(box, index) in selectedBoxes" :key="index" class="mark selection" :style="pixels(box)"></div>
         <div v-if="place && dropBox" class="mark" :class="`drop-${dropBox.kind}`" :style="pixels(dropBox)"></div>
+      </div>
+      <div v-if="richEdit" class="rich-tools" :style="{ left: `${richEdit.box.left}px`, top: `${richEdit.box.top}px` }">
+        <button type="button" aria-label="Strong" title="Strong (Ctrl+B)" :aria-pressed="richEdit.marks.has('strong')" @mousedown.prevent @click="useMark('strong')"><strong>B</strong></button>
+        <button type="button" aria-label="Emphasis" title="Emphasis (Ctrl+I)" :aria-pressed="richEdit.marks.has('em')" @mousedown.prevent @click="useMark('em')"><em>I</em></button>
+        <button type="button" aria-label="Link" title="Link (Ctrl+K)" :aria-pressed="richEdit.marks.has('a')" @mousedown.prevent @click="useMark('a')"><u>A</u></button>
+        <input
+          v-if="linkAddress !== undefined" ref="linkField" type="text" aria-label="Address of the link" placeholder="/contacto/" :value="linkAddress"
+          :aria-invalid="linkAddress !== '' && !isSafeAddress(linkAddress)" spellcheck="false" @input="setAddress" @keydown="onLinkKeydown" @blur="onLinkBlur"
+        >
       </div>
       <slot v-if="!isEditing && !dragged" :layout="layout"></slot>
     </div>

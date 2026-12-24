@@ -4,7 +4,7 @@ import type {
 } from '@onesight/core'
 import {
   DEFAULT_SLOT, VOID_ELEMENTS, namedTypes, pascalCase, printAccess, printResolved, printType, scopeAttribute, scopeCss,
-  walkModel,
+  printRichText, richTextOf, scopeValue, walkModel,
 } from '@onesight/core'
 import { NUMERIC_ATTRIBUTES, attributeName, eventName, handlerName } from './names.js'
 
@@ -17,7 +17,7 @@ export function exportReact(project: CompiledProject): ExportResult {
   for (const model of project.components.values()) {
     const printer = new Printer(model.name)
     files[`${model.name}/${model.name}.tsx`] = printComponent(model, printer)
-    files[`${model.name}/${model.name}.css`] = `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name)}`
+    files[`${model.name}/${model.name}.css`] = `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name, model.hasRichText)}`
     warnings.push(...printer.warnings)
   }
   return { files, warnings }
@@ -83,9 +83,11 @@ class Printer {
       ...node.attributes.map((attribute) => this.attribute(node, attribute)),
       ...node.handlers.flatMap((handler) => this.domHandler(node, handler)),
       ...this.missingHandler(node),
-      `${scopeAttribute(this.component)}=""`,
+      `${scopeAttribute(this.component)}="${scopeValue(node)}"`,
     ]
-    const close = VOID_ELEMENTS.has(node.name) || node.children.length === 0
+    const rich = richTextOf(node)
+    if (rich) attributes.push(`dangerouslySetInnerHTML={{ __html: ${printRichText(rich)} }}`)
+    const close = VOID_ELEMENTS.has(node.name) || node.children.length === 0 || rich !== undefined
     return this.tag(node.name, attributes, close ? undefined : node.children, indent, inline || node.name === 'pre')
   }
 
@@ -99,13 +101,15 @@ class Printer {
         return this.element(node, indent, [], inline)
       case 'instance':
         return this.instance(node, indent, [], inline)
+      case 'rich':
+        throw new Error('A rich text is printed with its element.')
       default:
         return `{${this.expression(node, indent, inline)}}`
     }
   }
 
   /** A node as a JavaScript expression. */
-  private expression(node: Exclude<ModelNode, { kind: 'text' | 'element' | 'instance' }>, indent: number, inline: boolean): string {
+  private expression(node: Exclude<ModelNode, { kind: 'text' | 'element' | 'instance' | 'rich' }>, indent: number, inline: boolean): string {
     switch (node.kind) {
       case 'expression':
         return printAccess(node.path)
@@ -238,7 +242,7 @@ function slotProp(slot: string): string {
 
 function printTypeAs(type: Type, alias: (name: string) => string): string {
   if (type.kind === 'array') return `${printTypeAs(type.of, alias)}[]`
-  return type.kind === 'named' ? alias(type.name) : printType(type)
+  return type.kind === 'named' || type.kind === 'rich' ? alias(printType(type)) : printType(type)
 }
 
 function printLiteral(value: Literal): string {

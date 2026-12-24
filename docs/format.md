@@ -53,7 +53,7 @@ components/
 ```ebnf
 props   = prop , { ";" , prop } , [ ";" ] ;
 prop    = name , [ "?" ] , ":" , type , [ "=" , literal ] ;
-type    = "string" | "number" | "boolean" | union | TypeName | type , "[]" ;
+type    = "string" | "number" | "boolean" | "RichText" | union | TypeName | type , "[]" ;
 union   = string , { "|" , string } ;
 literal = string | number | "true" | "false" ;
 string  = "'" , { character } , "'" | '"' , { character } , '"' ;   (* no escapes *)
@@ -96,6 +96,13 @@ See `examples/tab-bar`.
 ## Text
 
 - `{path}` in text prints a string or number; `null` and `undefined` print nothing.
+- A `RichText` prop is a string with markup, limited to `<em>`, `<strong>`, `<br>` and
+  `<a href target rel>` without other attributes, and with `http`, `https`, `mailto`, `tel`
+  or relative addresses. `{path}` to one must be the only content of an HTML element, and it
+  cannot go in an attribute. `<`, and `&` before a letter, are written `&lt;` and `&amp;`.
+  Rules of the component that end in one of those tags (`h1 em`) reach it. Fixtures and the
+  texts of a site are checked. **Exported code writes the string as it is: never pass it
+  text written by users.**
 - A boolean, object or array in text is a validation error: Vue prints `true` and
   React prints nothing.
 - Literal braces are written `&#123;` and `&#125;`, and a literal `<` is `&lt;`.
@@ -243,7 +250,7 @@ trace of this: the site passes its own texts as props.
 
 Exporters and the preview work from the model that `compileProject` builds, which has
 whitespace, types and optional paths already resolved. `tests/parity` runs the preview,
-Vue, React, Svelte and jq79 in Chromium and compares DOM, pixels and events.
+Vue, React, Svelte, jq79 and Astro in Chromium and compares DOM, pixels and events.
 
 | Case | Difference | What the exporter does |
 |---|---|---|
@@ -275,6 +282,12 @@ Known differences that remain. The first three are reported as warnings on expor
   Reported on export.
 - **jq79:** a slot, a component or a list of several elements in a table or a `<select>`
   needs a version later than 0.9.2. Reported on export.
+
+- **jq79:** links in a `RichText` lose `target`, and their `rel` is `noopener noreferrer`.
+- **Astro:** the output is HTML without JavaScript, so nothing listens to the events of a
+  component. Reported on export. A script of the page can listen to the elements.
+- **Astro:** the value of a `<select>` only chooses an `<option>` with a value that is written
+  in the same component. Reported on export.
 
 ## Examples
 

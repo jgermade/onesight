@@ -90,6 +90,9 @@ between its children. Pull one, or click it (or focus it and type) to write any 
 | Ctrl or Cmd | with Shift, also the opposite corner | also the opposite side | |
 | Alt | any size, without snapping to the custom properties | same | same |
 
+Double click a text of the site to change it in place. In a `RichText`, Ctrl+B, Ctrl+I and
+Ctrl+K (or the tools above it) set strong, emphasis and link, and Shift+Enter breaks the line.
+
 A quick menu next to the element (`W` opens it) has its background, text, border and effects.
 Each icon shows what the element has now. Pointing at an option previews it and a click saves
 it; the colors and shadows offered are the custom properties of the project and the site.
@@ -109,7 +112,7 @@ The verification commands are `check`, `test` and `build`.
 |---|---|---|
 | `core` | Parser, AST, validation, serializer, model, scoped CSS, operations | nothing in the repo |
 | `render` | AST + fixtures → DOM | `core` |
-| `export-vue`, `export-react`, `export-svelte`, `export-jq79` | AST → code | `core` |
+| `export-vue`, `export-react`, `export-svelte`, `export-jq79`, `export-astro` | AST → code | `core` |
 | `editor` | Iframe canvas, selection layer, panels | `core`, `render`, exporters |
 | `mcp` | Tools over `core`, and the only file system access | `core`, `render`, exporters, the built `editor` |
 

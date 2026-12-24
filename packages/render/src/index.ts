@@ -2,7 +2,7 @@ import type {
   CompiledProject, ComponentModel, DataPath, ModelArgument, ModelElement, ModelHandler, ModelInstance, ModelNode,
   NodePath, ResolvedCondition, ResolvedPath,
 } from '@onesight/core'
-import { compileStatic, scopeAttribute, scopeCss } from '@onesight/core'
+import { compileStatic, scopeAttribute, scopeCss, scopeValue } from '@onesight/core'
 
 export interface RenderOptions {
   readonly props: Readonly<Record<string, unknown>>
@@ -38,7 +38,7 @@ const MATHML = 'http://www.w3.org/1998/Math/MathML'
 
 /** Tokens and the scoped CSS of every component. */
 export function renderStyles(project: CompiledProject): string {
-  const styles = [...project.components.values()].map(({ name, css }) => scopeCss(css, name))
+  const styles = [...project.components.values()].map(({ name, css, hasRichText }) => scopeCss(css, name, hasRichText))
   return [project.tokens, ...styles].join('\n')
 }
 
@@ -96,6 +96,16 @@ class Renderer {
         return track(this.document.createTextNode(node.value))
       case 'expression':
         return track(this.document.createTextNode(String(read(node.path, frame.scope) ?? '')))
+      case 'rich': {
+        const template = this.document.createElement('template')
+        // `compileProject` refuses what is not valid in the fixtures.
+        template.innerHTML = String(read(node.path, frame.scope) ?? '')
+        const content = this.document.importNode(template.content, true)
+        // Its tags are not nodes of the document: only the texts say where they come from.
+        const walker = this.document.createTreeWalker(content, NodeFilter.SHOW_TEXT)
+        while (walker.nextNode()) track(walker.currentNode)
+        return [...content.childNodes]
+      }
       case 'if':
         return test(node.condition, frame.scope) ? this.nodes(node.children, frame, namespace) : []
       case 'each': {
@@ -132,7 +142,7 @@ class Renderer {
   private element(node: ModelElement, frame: Frame, parentNamespace: string): Element {
     const namespace = node.name === 'svg' ? SVG : node.name === 'math' ? MATHML : parentNamespace
     const element = this.document.createElementNS(namespace, node.name)
-    if (frame.component) element.setAttribute(scopeAttribute(frame.component), '')
+    if (frame.component) element.setAttribute(scopeAttribute(frame.component), scopeValue(node))
     const childNamespace = node.name === 'foreignObject' ? HTML : namespace
     element.append(...this.nodes(node.children, frame, childNamespace))
     for (const { name, value } of node.attributes) {

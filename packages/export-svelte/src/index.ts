@@ -4,7 +4,7 @@ import type {
 } from '@onesight/core'
 import {
   DEFAULT_SLOT, VOID_ELEMENTS, namedTypes, pascalCase, printAccess, printResolved, printType, scopeAttribute, scopeCss,
-  walkModel,
+  printRichText, scopeValue, walkModel,
 } from '@onesight/core'
 
 const WIDTH = 100
@@ -15,7 +15,7 @@ export function exportSvelte(project: CompiledProject): ExportResult {
   for (const model of project.components.values()) {
     files[`${model.name}/${model.name}.svelte`] = printComponent(model)
     // Svelte's own scoped styles also drop rules that it believes unused.
-    files[`${model.name}/${model.name}.css`] = `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name)}`
+    files[`${model.name}/${model.name}.css`] = `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name, model.hasRichText)}`
   }
   return { files, warnings: [] }
 }
@@ -81,6 +81,8 @@ class Printer {
         return printText(node.value, false, false)
       case 'expression':
         return `{${printAccess(node.path)}}`
+      case 'rich':
+        return `{@html ${printRichText(node.path)}}`
       case 'if':
         return this.block(`{#if ${printResolved(node.condition)}}`, node.children, '{/if}', indent)
       case 'each':
@@ -103,7 +105,7 @@ class Printer {
     const attributes = [
       ...node.attributes.map(printAttribute),
       ...node.handlers.map((handler) => this.domHandler(handler)),
-      `${scopeAttribute(this.component)}=""`,
+      `${scopeAttribute(this.component)}="${scopeValue(node)}"`,
     ]
     const open = `<${node.name}${this.attributes(attributes, indent)}`
     return VOID_ELEMENTS.has(node.name) ? `${open} />` : this.block(`${open}>`, node.children, `</${node.name}>`, indent)
@@ -146,7 +148,7 @@ class Printer {
   /** Something with content. Svelte ignores spaces next to its start and end. */
   private block(open: string, children: readonly ModelNode[], close: string, indent: number): string {
     if (children.length === 0) return `${open}${close}`
-    const isInline = children.some(({ kind }) => kind === 'text' || kind === 'expression')
+    const isInline = children.some(({ kind }) => kind === 'text' || kind === 'expression' || kind === 'rich')
     if (isInline) {
       const content = children.map((child, index) => (
         child.kind === 'text' ? printText(child.value, index === 0, index === children.length - 1) : this.node(child, indent)
@@ -180,7 +182,7 @@ function namesIn(nodes: readonly ModelNode[]): Set<string> {
   const names = new Set<string>()
   const add = (path: { readonly path: readonly string[] }): void => void names.add(path.path[0]!)
   for (const node of walkModel(nodes)) {
-    if (node.kind === 'expression') add(node.path)
+    if (node.kind === 'expression' || node.kind === 'rich') add(node.path)
     if (node.kind === 'if') add(node.condition)
     if (node.kind === 'each') add(node.list)
     if (node.kind === 'slot') names.add(slotProp(node.slot))
@@ -213,7 +215,7 @@ function slotProp(slot: string): string {
 
 function printTypeAs(type: Type, alias: (name: string) => string): string {
   if (type.kind === 'array') return `${printTypeAs(type.of, alias)}[]`
-  return type.kind === 'named' ? alias(type.name) : printType(type)
+  return type.kind === 'named' || type.kind === 'rich' ? alias(printType(type)) : printType(type)
 }
 
 function printLiteral(value: Literal): string {

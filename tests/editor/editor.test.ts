@@ -120,6 +120,57 @@ describe('the texts of the site', () => {
     expect(await file('texts/es/team.yml')).toBe(ES)
   })
 
+  it('keep their markup, and get more with the tools', async () => {
+    const path = 'user-list/user-list.html'
+    await writeFile(join(directory, path), (await file(path)).replace('title: string', 'title: RichText'))
+    await writeFile(join(directory, 'texts/es/team.yml'), ES.replace('title: Equipo ', 'title: Un <em>gran</em> equipo '))
+    await open('user-list')
+    await expect.poll(() => preview('h2').innerHTML()).toBe('Un <em>gran</em> equipo')
+    const saved = async (): Promise<string> => /title: (.*?) +#/.exec(await file('texts/es/team.yml'))![1]!
+    const edit = async (): Promise<void> => {
+      const box = (await preview('h2').boundingBox())!
+      await page.mouse.dblclick(box.x + 10, box.y + box.height / 2)
+      await preview('h2 [contenteditable]').waitFor()
+    }
+    const select = (word: string): Promise<void> => preview('h2').evaluate((element, wanted) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        const text = walker.currentNode as Text
+        const at = text.data.indexOf(wanted)
+        if (at >= 0) getSelection()!.setBaseAndExtent(text, at, text, at + wanted.length)
+      }
+    }, word)
+    // Nothing changed: nothing is written.
+    await edit()
+    await page.keyboard.press('Enter')
+    await preview('h2 [contenteditable]').waitFor({ state: 'detached' })
+    expect(await saved()).toBe('Un <em>gran</em> equipo')
+
+    await edit()
+    await select('gran')
+    await page.getByRole('button', { name: 'Emphasis', pressed: true }).click()
+    await select('Un')
+    await page.keyboard.press('Control+b')
+    await page.keyboard.press('Enter')
+    await expect.poll(saved).toBe('<strong>Un</strong> gran equipo')
+
+    await expect.poll(() => preview('h2 [contenteditable]').count()).toBe(0)
+    await edit()
+    await select('equipo')
+    await page.locator('.rich-tools').getByRole('button', { name: 'Link' }).click()
+    await page.keyboard.press('Escape')
+    await page.getByLabel('Address of the link').waitFor({ state: 'detached' })
+    await page.keyboard.press('Control+k')
+    await page.getByLabel('Address of the link').fill('javascript:x')
+    await page.keyboard.press('Enter')
+    await page.getByLabel('Address of the link').fill('/equipo/')
+    await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Link', pressed: true }).waitFor()
+    await page.keyboard.press('Enter')
+    await expect.poll(saved).toBe('<strong>Un</strong> gran <a href="/equipo/">equipo</a>')
+    expect(await preview('h2 [contenteditable]').count()).toBe(0)
+  })
+
   it('are changed in the item of the list that was picked', async () => {
     await open('user-list')
     const second = preview('li').nth(1).locator('button')
