@@ -19,8 +19,9 @@ const DIRECTIVES = new Set([
   'value', 'checked', 'selected', 'text', 'html', 'class', 'if', 'elseif', 'else', 'each', 'key', 'window', 'with', 'props', 'model', 'slot',
 ])
 
-/** Where the HTML parser of the browser accepts only certain elements, and moves out or drops the rest. */
+/** Where the HTML parser of the browser accepts only certain elements and `<template>`, and moves out the rest. */
 const STRICT_PARENTS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup', 'select', 'optgroup'])
+/** Elements that it drops anywhere but there or directly in a `<template>`. */
 const TABLE_PARTS = new Set(['caption', 'colgroup', 'col', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th'])
 
 /** Exports every component as a jq79 component file. */
@@ -34,7 +35,10 @@ export function exportJq79(project: CompiledProject): ExportResult {
   for (const model of project.components.values()) {
     const printer = new Printer(model.name, project, domEvents)
     files[`${model.name}/${model.name}.html`] = printComponent(model, printer)
-    warnings.push(...new Set(printer.warnings), ...positionWarnings(model))
+    if (printer.usesTemplate) {
+      warnings.push(`${model.name}: a slot, a component or a list of several elements in a table or a <select> needs a version of jq79 later than 0.9.2.`)
+    }
+    warnings.push(...positionWarnings(model))
   }
   return { files, warnings }
 }
@@ -56,8 +60,9 @@ function printComponent(model: ComponentModel, printer: Printer): string {
 }
 
 class Printer {
-  readonly warnings: string[] = []
   usesGroup = false
+  /** Whether it has a `<template>` that jq79 0.9.2 does not render. */
+  usesTemplate = false
 
   constructor(
     private readonly component: string, private readonly project: CompiledProject, private readonly domEvents: ReadonlySet<string>,
@@ -81,15 +86,13 @@ class Printer {
       case 'each':
         return this.each(node, indent, condition, parent)
       case 'slot': {
-        this.checkPlace(parent, 'a slot')
         const name = node.slot === DEFAULT_SLOT ? 'slot' : `slot.${kebabCase(node.slot)}`
-        return this.block(`<${name}${this.attributes(directives, indent)}>`, node.children, `</${name}>`, indent, 'slot')
+        const { tag, is } = this.tag(name, node.children, parent)
+        return this.block(`<${tag}${this.attributes([...is, ...directives], indent)}>`, node.children, `</${tag}>`, indent, 'slot')
       }
       case 'instance':
-        this.checkPlace(parent, node.component)
-        return this.instance(node, indent, directives)
+        return this.instance(node, indent, directives, parent)
       case 'element':
-        if (TABLE_PARTS.has(node.name) && (parent === undefined || parent === 'slot')) this.cannotParse(`<${node.name}> outside its table`)
         return this.element(node, indent, directives)
     }
   }
@@ -108,8 +111,11 @@ class Printer {
     if (node.children.length === 1 && (only?.kind === 'element' || only?.kind === 'instance')) {
       return this.node(only, indent, undefined, directives, parent)
     }
+    if (isInTable(node.children, parent)) {
+      this.usesTemplate = true
+      return this.block(`<template${this.attributes(directives, indent)}>`, node.children, '</template>', indent, 'slot')
+    }
     this.usesGroup = true
-    this.checkPlace(parent, 'a list of several elements')
     return this.block(`<${GROUP}${this.attributes(directives, indent)}>`, node.children, `</${GROUP}>`, indent, GROUP)
   }
 
@@ -129,8 +135,11 @@ class Printer {
     return this.block(`${open}${lead}`, node.children, `</${node.name}>`, indent, node.name)
   }
 
-  private instance(node: ModelInstance, indent: number, directives: readonly string[]): string {
-    const attributes = [...directives]
+  private instance(node: ModelInstance, indent: number, directives: readonly string[], parent: string | undefined): string {
+    const name = pascalCase(node.component)
+    const content = node.fills.find(({ slot }) => slot === DEFAULT_SLOT)?.children ?? []
+    const { tag, is } = this.tag(name, content, parent)
+    const attributes = [...is, ...directives]
     const spread: string[] = []
     for (const { name, value } of node.props) {
       const code = value.kind === 'expression' ? printResolved(value.condition) : printLiteral(value.value)
@@ -149,13 +158,12 @@ class Printer {
       if (this.domEvents.has(event) && !node.handlers.some(({ on }) => on === event)) attributes.push(`@${kebabCase(event)}.stop="null"`)
     }
 
-    const name = pascalCase(node.component)
-    const open = `<${name}${this.attributes(attributes, indent)}>`
+    const open = `<${tag}${this.attributes(attributes, indent)}>`
     const parts = node.fills.map(({ slot, children }) => {
-      if (slot === DEFAULT_SLOT) return this.children(children, indent + 1, undefined, name)
+      if (slot === DEFAULT_SLOT) return this.children(children, indent + 1, undefined, 'slot')
       return this.block(`<template :slot.${kebabCase(slot)}>`, children, '</template>', indent + 1, 'slot')
     })
-    return `${open}${parts.join('')}</${name}>`
+    return `${open}${parts.join('')}</${tag}>`
   }
 
   /** Something with content. Spaces reach the page as written, so line breaks go inside the tags. */
@@ -181,13 +189,22 @@ class Printer {
     return `${attributes.map((attribute) => `\n${pad(indent + 1)}${attribute}`).join('')}\n${pad(indent)}`
   }
 
-  private checkPlace(parent: string | undefined, what: string): void {
-    if (parent && STRICT_PARENTS.has(parent)) this.cannotParse(`${what} directly inside <${parent}>`)
+  /** The tag of a slot or a component, or the `<template>` that stands for it in a table. */
+  private tag(name: string, content: readonly ModelNode[], parent: string | undefined): { tag: string; is: readonly string[] } {
+    if (!isInTable(content, parent)) return { tag: name, is: [] }
+    this.usesTemplate = true
+    return { tag: 'template', is: [`is="${name}"`] }
   }
+}
 
-  private cannotParse(what: string): void {
-    this.warnings.push(`${this.component}: the browser cannot parse ${what}, so in jq79 it will be out of place.`)
-  }
+/** Whether something without an element of its own, with this content, is part of a table or a `<select>`. */
+function isInTable(content: readonly ModelNode[], parent: string | undefined): boolean {
+  return (parent !== undefined && STRICT_PARENTS.has(parent)) || hasTableParts(content)
+}
+
+function hasTableParts(nodes: readonly ModelNode[]): boolean {
+  return nodes.some((node) => (node.kind === 'element' ? TABLE_PARTS.has(node.name)
+    : (node.kind === 'if' || node.kind === 'each' || node.kind === 'slot') && hasTableParts(node.children)))
 }
 
 /** Selectors that depend on what is around the root element, which in jq79 is always alone in a box. */

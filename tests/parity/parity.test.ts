@@ -30,7 +30,7 @@ const svelte = exportSvelte(compiled.project)
 const jq79 = exportJq79(compiled.project)
 const TARGETS: readonly Target[] = ['preview', 'vue', 'react', 'svelte', 'jq79']
 
-/** The browser parses the files of jq79 as HTML, which does not allow a slot in a table. */
+/** Slots in a table need a version of jq79 later than 0.9.2. With it, this set can be empty. */
 const JQ79_CANNOT = new Set(['invoice-table'])
 
 let browser: Browser
@@ -216,8 +216,8 @@ describe('exported code', () => {
   it('reports where a framework cannot follow the format', () => {
     expect([...react.warnings, ...vue.warnings, ...svelte.warnings]).toEqual([])
     const own = jq79.warnings.filter((warning) => !warning.startsWith('case-'))
-    expect(own.filter((warning) => warning.includes('cannot parse')).every((warning) => warning.startsWith('invoice-table: '))).toBe(true)
-    expect(own.filter((warning) => !warning.includes('cannot parse'))).toEqual([
+    expect(own.filter((warning) => warning.includes('later than 0.9.2')).every((warning) => warning.startsWith('invoice-table: '))).toBe(true)
+    expect(own.filter((warning) => !warning.includes('later than 0.9.2'))).toEqual([
       'x-names: "p:first-child::before" depends on what is next to the component, which in jq79 has a box of its own.',
     ])
     const fixtures = JSON.stringify({ default: { props: {} } })

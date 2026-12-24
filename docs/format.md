@@ -246,7 +246,7 @@ Vue, React, Svelte and jq79 in Chromium and compares DOM, pixels and events.
 | `<template if>`, `<template each>` | jq79 does not render a nested `<template>` | jq79: move the directive onto each child, or a `Group` component |
 | Props named `value`, `text`, … | jq79 reads them as directives | jq79: `:props="{ value: … }"` |
 | Events of a component | In jq79 they also go up through the DOM | jq79: `.stop` where they are heard |
-| `<slot>` in `<table>` | jq79 parses as HTML, which moves it out of the table | jq79: unresolved, reported on export |
+| `<slot>` in `<table>` | jq79 parses as HTML, which moves it out of the table | jq79: `<template is="slot.name">`, which needs a version later than 0.9.2 |
 
 Known differences that remain. The first three are reported as warnings on export:
 
@@ -262,8 +262,8 @@ Known differences that remain. The first three are reported as warnings on expor
 - **jq79:** each component has a box, `<c79-user-card>`, with `display: contents`. CSS that
   depends on what is next to the root element, such as `.item + .item`, does not match.
   Reported on export.
-- **jq79:** a slot, a component or a list of several elements directly in a `<table>`,
-  `<tbody>`, `<tr>` or `<select>` ends up out of place. Reported on export.
+- **jq79:** a slot, a component or a list of several elements in a table or a `<select>`
+  needs a version later than 0.9.2. Reported on export.
 
 ## Examples
 

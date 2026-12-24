@@ -14,8 +14,8 @@ The product name is pending; `onesight` is the repository name.
 ## Status
 
 Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) and 4
-(editor) are complete. Phase 5 (Svelte and jq79 exporters) is in progress: in
-jq79, components with slots in a table do not work. Phase 6 (pages) is planned.
+(editor) are complete. Phase 5 (Svelte and jq79 exporters) is done except for one
+thing: in jq79, slots in a table need a version later than 0.9.2, not released yet. Phase 6 (pages) is planned.
 
 ## Stack
 
