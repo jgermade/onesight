@@ -16,7 +16,7 @@
           <td class="number">{line.quantity}</td>
           <td class="number">{line.amount}</td>
           <template if="removable">
-            <td><button type="button" on-click="remove(line.id)">Remove</button></td>
+            <td><app-button variant="secondary" size="sm" on-press="remove(line.id)">Remove</app-button></td>
           </template>
         </tr>
         <template if="line.note">

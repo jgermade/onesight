@@ -131,24 +131,32 @@ second `if` with the negated condition.
 - Zero or one argument: a path, or an event value. One is the limit because jq79's
   `$emit` carries a single payload.
 - `$value` and `$checked` are the current value and checked state of the element, and
-  are valid only as an event argument. **[open: Q4]**
+  are valid only as an event argument.
 - `on-submit` always prevents the native submission. There are no modifiers.
 - Event names are camelCase. The payload type is inferred; two elements emitting the
   same event must agree on it.
 
-## Composition **[open: Q2]**
+## Composition
 
-No example uses this yet. Proposed: a tag with a hyphen is an instance of the
-component with that name.
+A tag with a hyphen is an instance of the component with that name.
 
 ```html
-<user-card user="{user}" compact on-select="open(user.id)">
+<user-card user="{user}" compact="true" on-select="open($value)">
   <template slot="header"><h3>{user.name}</h3></template>
   Default slot content
 </user-card>
 ```
 
-Until this is settled, a hyphenated tag is a validation error.
+- Attributes are props, written with their declared name. Only declared props are
+  accepted: no `class` or `data-*`. A missing required prop is an error.
+- A static value is read as the prop's declared type (`compact="true"` is a boolean).
+- `on-<component-event>` listens to the instance; `$value` is the event's argument.
+- `<template slot="name">` fills a named slot; the other children fill the default one.
+  Filling a slot the component does not declare is an error.
+- Slot content is evaluated in the scope of the component that writes it, and is
+  styled by that component's CSS.
+- An unknown component, or a cycle between components, is an error. An instance
+  cannot be the root element.
 
 ## Whitespace
 
@@ -214,7 +222,7 @@ behavior, to be tested in phase 2.
 |---|---|
 | [`app-button`](../examples/app-button/app-button.html) | Variants, default slot, boolean attribute, event without argument |
 | [`user-list`](../examples/user-list/user-list.html) | List, named slots with fallback, conditionals, event with argument |
-| [`invoice-table`](../examples/invoice-table/invoice-table.html) | Table with slots, lists and conditionals where HTML would not allow them |
+| [`invoice-table`](../examples/invoice-table/invoice-table.html) | Table with slots, lists and conditionals where HTML would not allow them; composition |
 | [`tab-bar`](../examples/tab-bar/tab-bar.html) | Selection without comparisons, `aria-*` |
 | [`text-field`](../examples/text-field/text-field.html) | Form value in an event, optional props |
 
@@ -224,9 +232,5 @@ The draft follows the first option of each.
 
 - **Q1. Where do data types live?** A shared `types.ts` holding interfaces only; or
   inline object types in `props`; or names left opaque, which gives up checking paths.
-- **Q2. Can a component use other components in version 1?** Yes, as sketched above;
-  or later.
 - **Q3. Slots: do we need per-item slots and "was it filled"?** Neither in version 1;
   or `if="$slots.footer"` only; or both.
-- **Q4. How does a form value reach an event?** `$value` and `$checked`; or no
-  argument, and the consumer reads the DOM.
