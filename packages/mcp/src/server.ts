@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -19,6 +19,8 @@ import { INSTRUCTIONS } from './instructions.js'
 import type { Shot } from './page.js'
 import { operationSchema } from './schema.js'
 import type { Selection } from './selection.js'
+import type { Site } from './site.js'
+import { SETTINGS, loadSite } from './site.js'
 import { applyChange, queueOf, revisionOf } from './workspace.js'
 
 const EXPORTERS = { vue: exportVue, react: exportReact, svelte: exportSvelte, jq79: exportJq79 }
@@ -44,11 +46,12 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
 
   server.registerTool('list_components', {
     title: 'List components',
-    description: 'List the components with their props, slots and events, plus the shared types and design tokens.',
+    description: 'List the components with their props, slots and events, plus the shared types, the design tokens and what the site gives.',
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, () => run(async () => {
     const project = await loadProject(directory)
     const { signatures, diagnostics } = validateProject(project)
+    const site = await loadSite(directory)
     const components = Object.keys(project.components).map((name) => {
       const signature = signatures.get(name)
       if (!signature) return `${name}\n  has errors; see read_component`
@@ -64,6 +67,7 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
       section('components', components.join('\n') || 'none yet'),
       section('types.ts', project.types),
       section('tokens.css', project.tokens),
+      ...describeSite(site),
       ...problems(project, diagnostics),
     ])
   }))
@@ -123,17 +127,19 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
     const examples = examplesOf(project, component, fixtures)
     if ('problem' in examples) return failure(examples.problem)
     const { names, shots } = examples
-    const images = await takeScreenshots(project, shots.slice(0, MAX_SHOTS), width, scripts)
+    const site = await loadSite(directory)
+    const images = await takeScreenshots(project, site, shots.slice(0, MAX_SHOTS), width, scripts)
     const content = images.flatMap(({ png, blocked, isCut }, index): CallToolResult['content'] => {
       const notes = [
         `${names[index]}:`,
         ...(isCut ? ['The image is cut: the component is too large.'] : []),
-        ...(blocked.length > 0 ? [`Not loaded, screenshots have no network: ${blocked.join(', ')}`] : []),
+        ...(blocked.length > 0 ? [`Not loaded, not in the project and screenshots have no network: ${blocked.join(', ')}`] : []),
       ]
       return [{ type: 'text', text: notes.join(' ') }, { type: 'image', data: png.toString('base64'), mimeType: 'image/png' }]
     })
     const rest = names.slice(MAX_SHOTS)
     if (rest.length > 0) content.push({ type: 'text', text: `Not shown: ${rest.join(', ')}.` })
+    if (site.problems.length > 0) content.push({ type: 'text', text: section(`problems in ${SETTINGS}`, site.problems.join('\n')) })
     return { content }
   }))
 
@@ -154,7 +160,7 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
     const examples = examplesOf(project, component, fixtures)
     if ('problem' in examples) return failure(examples.problem)
     const { names, shots } = examples
-    const findings = await checkAccessibility(project, shots, width, level, scripts)
+    const findings = await checkAccessibility(project, await loadSite(directory), shots, width, level, scripts)
     return text(describeFindings(component, findings.map((list, index) => ({ fixture: names[index]!, findings: list })), level))
   }))
 
@@ -284,6 +290,20 @@ function problems(project: ProjectSource, diagnostics: readonly ProjectDiagnosti
     return `${file}:${line}:${column}: ${message} [${code}]`
   })
   return [section('errors', lines.join('\n'))]
+}
+
+/** Not the styles themselves: the ones of a real site are long, and mostly fonts. */
+function describeSite({ styles, publicDirectory, problems, root }: Site): string[] {
+  const properties = new Map<string, string>()
+  for (const [, name, value] of styles.matchAll(/(--[\w-]+)\s*:\s*([^;}]+)/g)) {
+    if (!properties.has(name!)) properties.set(name!, value!.trim())
+  }
+  return [
+    ...(properties.size > 0
+      ? [section('custom properties of the site', [...properties].map(([name, value]) => `${name}: ${value};`).join('\n'))] : []),
+    ...(publicDirectory ? [section('files of the site', `The site serves ${relative(root, publicDirectory) || '.'} at "/": <img src="/…">.`)] : []),
+    ...(problems.length > 0 ? [section(`problems in ${SETTINGS}`, problems.join('\n'))] : []),
+  ]
 }
 
 function unknownComponent(project: ProjectSource, name: string): string {

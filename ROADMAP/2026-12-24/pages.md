@@ -36,8 +36,8 @@ The hero of the site was written as a component, with the site's stylesheet as
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| 6a. Site settings | `onesight.json` with the public directory, global styles and content; the canvas uses them | The hero looks the same in the canvas and in the site |
-| 6b. Content | Fixtures that refer to YAML keys, a language selector, editing texts in the canvas | Changing a text changes only that line of the `.yml` |
+| 6a. Site settings (done) | `onesight.json` with the public directory and global styles; the canvas and the screenshots use them | The hero looks the same in the canvas and in the site |
+| 6b. Content | Where the texts are, in `onesight.json`; fixtures that refer to YAML keys, a language selector, editing texts in the canvas | Changing a text changes only that line of the `.yml` |
 | 6c. Rich text | The new type in `core`, the preview and all exporters | The title of the hero keeps its `<em>`, and unsafe tags are refused |
 | 6d. Astro exporter | `export-astro`, checked against the preview like the others | The examples and the hero match |
 | 6e. Migration | The sections of the home page in `igermade-web`, on a branch | The built home page matches the current one in the 4 languages, at 3 widths |
@@ -49,7 +49,8 @@ The hero of the site was written as a component, with the site's stylesheet as
 
 - The site uses Astro 4 and the tests will use the current version. The exported syntax
   must work in both; 6e checks it in the site itself.
-- `.reveal` sections are invisible until a script runs, and the canvas runs none. The
-  settings need a stylesheet only for the canvas.
+- Astro marks every part of a selector, and onesight only the last. So `.fact + .fact`
+  beats `.fact:nth-child(3)` in the site and not in the canvas. 6d keeps the CSS of
+  onesight; in 6e, a section can look different where the site relied on it.
 - The YAML files are also edited by hand. The same revision check as for components
   applies.

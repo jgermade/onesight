@@ -10,14 +10,17 @@ export interface Shot {
 }
 
 /** Puts a component in the page, and returns where each rendered node comes from. */
-export function mount(source: ProjectSource, { component, props, slots }: Shot): Map<Node, NodePath> {
+export function mount(source: ProjectSource, siteStyles: string, { component, props, slots }: Shot): Map<Node, NodePath> {
   const result = compileProject(source)
   if (!result.ok) throw new Error('The project has errors.')
   const origins = new Map<Node, NodePath>()
-  const style = document.createElement('style')
-  style.textContent = renderStyles(result.project)
-  document.head.querySelector('style')?.remove()
-  document.head.append(style)
+  const styles = [siteStyles, renderStyles(result.project)].map((css) => {
+    const style = document.createElement('style')
+    style.textContent = css
+    return style
+  })
+  document.head.querySelectorAll('style').forEach((style) => style.remove())
+  document.head.append(...styles)
   document.body.replaceChildren(renderComponent(result.project, component, {
     props, slots, onNode: (node, at) => origins.set(node, at),
   }, document))
@@ -25,8 +28,13 @@ export function mount(source: ProjectSource, { component, props, slots }: Shot):
 }
 
 /** Shows a component and returns the size it needs, overlays included. */
-export function show(source: ProjectSource, shot: Shot): { width: number; height: number } {
-  mount(source, shot)
+export async function show(source: ProjectSource, siteStyles: string, shot: Shot): Promise<{ width: number; height: number }> {
+  mount(source, siteStyles, shot)
+  await Promise.all([...document.images].map((image) => {
+    image.loading = 'eager'
+    return image.decode().catch(() => {})
+  }))
+  await document.fonts.ready
   const boxes = [...document.body.querySelectorAll('*')].map((element) => element.getBoundingClientRect())
   return {
     width: Math.max(...boxes.map(({ right }) => right)),

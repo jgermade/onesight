@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -72,6 +72,25 @@ async function fill(label: string, value: string): Promise<void> {
   await field(label).fill(value)
   await field(label).press('Enter')
 }
+
+describe('the site of the components', () => {
+  it('gives its styles to the canvas, and follows them', async () => {
+    await mkdir(join(directory, 'styles'))
+    await writeFile(join(directory, 'styles/site.css'), 'h2 { letter-spacing: 3px }')
+    await open('user-list')
+    const spacing = () => preview('h2').evaluate((title) => getComputedStyle(title).letterSpacing)
+    const margin = () => preview('body').evaluate((body) => getComputedStyle(body).marginTop)
+    expect([await spacing(), await margin()]).toEqual(['normal', '24px'])
+    await writeFile(join(directory, 'onesight.json'), '{ "styles": ["styles/site.css"], "margin": 0 }')
+    await expect.poll(spacing).toBe('3px')
+    expect(await margin()).toBe('0px')
+    await writeFile(join(directory, 'styles/site.css'), 'h2 { letter-spacing: 5px }')
+    await expect.poll(spacing).toBe('5px')
+    await writeFile(join(directory, 'onesight.json'), '{ "styles": ["no.css"] }')
+    await page.getByRole('alert').getByText('there is no "no.css"').waitFor()
+    await expect.poll(spacing).toBe('normal')
+  })
+})
 
 describe('selection', () => {
   it('goes from the canvas to the tree, and marks every copy of a repeated node', async () => {
@@ -537,6 +556,15 @@ describe('server', () => {
     expect(await post(json, ' '.repeat(1_100_000))).toBe(413)
     expect(await post(json, JSON.stringify({ component: 'user-list', revision: 'old', ops: [{ op: 'remove', node: [0] }] }))).toBe(409)
     expect(await post(json, JSON.stringify({ component: '../../x-y', ops: [{ op: 'create', html: '<p></p>' }] }))).toBe(422)
+  })
+
+  it('serves the public files of the site, and no pages', async () => {
+    await writeFile(join(directory, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    expect(await statusWith('/logo.svg', {})).toBe(404)
+    await writeFile(join(directory, 'onesight.json'), '{ "public": "." }')
+    await expect.poll(() => statusWith('/logo.svg', {})).toBe(200)
+    expect(await statusWith('/logo.svg', { Host: 'example.com' })).toBe(403)
+    expect(await statusWith('/user-list/user-list.html', {})).toBe(404)
   })
 
   it('serves only the files of the editor', async () => {

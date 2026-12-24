@@ -11,6 +11,8 @@ import { operationSchema } from './schema.js'
 import { Selections, selectionSchema } from './selection.js'
 import type { ServerOptions } from './server.js'
 import { createServer } from './server.js'
+import type { Site } from './site.js'
+import { loadSite, readSiteFile, viewOf } from './site.js'
 import { watchComponents } from './watch.js'
 import { applyChange, queueOf, readState, takeStep } from './workspace.js'
 
@@ -34,6 +36,7 @@ const TYPES: Readonly<Record<string, string>> = {
 // The canvas shows component HTML in a frame of the same origin: no scripts but the editor's.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: https:", "font-src 'self' data: https:",
+  "media-src 'self' https:",
   "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
 ].join('; ')
 
@@ -46,7 +49,23 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   const assets = await loadAssets(options.editorDirectory ?? fileURLToPath(new URL('.', import.meta.resolve('@onesight/editor'))))
   const listeners = new Set<ServerResponse>()
   const selections = new Selections()
-  const stopWatching = watchComponents(directory, () => listeners.forEach((listener) => listener.write('event: change\ndata:\n\n')))
+  /** Read once per change: it can have many files. */
+  let site: Promise<Site> | undefined
+  const watching = watchComponents(directory, () => {
+    site = undefined
+    listeners.forEach((listener) => listener.write('event: change\ndata:\n\n'))
+  })
+  let stopped = false
+  const readSite = (): Promise<Site> => site ??= loadSite(directory).then((loaded) => {
+    if (!stopped) watching.follow(loaded.watched)
+    return loaded
+  })
+  const stopWatching = (): void => {
+    stopped = true
+    watching.stop()
+  }
+  /** What the editor needs, with the files and the site as they are now. */
+  const readAll = async () => ({ ...(await readState(directory)), site: viewOf(await readSite()) })
 
   const server = createHttpServer((request, response) => {
     handle(request, response).catch((error: unknown) => {
@@ -85,7 +104,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     if (request.method === 'POST') return handleChange(pathname, request, response)
     if (request.method !== 'GET') return send(response, 405, 'Method not allowed')
     if (pathname === '/api/project') {
-      return sendJson(response, 200, await queueOf(directory)(() => readState(directory)))
+      return sendJson(response, 200, await queueOf(directory)(readAll))
     }
     if (pathname === '/api/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
@@ -99,6 +118,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       return
     }
     const asset = assets.get(pathname === '/' ? '/index.html' : pathname)
+      ?? await readSiteFile(await readSite(), pathname)
     if (!asset) return send(response, 404, 'Not found')
     send(response, 200, asset.content, asset.type)
   }
@@ -115,7 +135,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       return queueOf(directory)(async () => {
         const step = await takeStep(directory, direction)
         if (!step.ok) return sendJson(response, 409, { error: step.message })
-        sendJson(response, 200, { ...(await readState(directory)), component: step.component })
+        sendJson(response, 200, { ...(await readAll()), component: step.component })
       })
     }
     if (pathname === '/api/selection') {
@@ -129,7 +149,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     const { component, revision, ops } = parsed.data
     await queueOf(directory)(async () => {
       const change = await applyChange(directory, component, revision, ops)
-      if (change.ok) return sendJson(response, 200, { ...(await readState(directory)), component })
+      if (change.ok) return sendJson(response, 200, { ...(await readAll()), component })
       const details = change.introduced?.map(({ message }) => message).join(' ')
       sendJson(response, change.reason === 'conflict' ? 409 : 422, { error: details || change.message })
     })

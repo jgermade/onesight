@@ -150,6 +150,23 @@ describe('screenshot', () => {
     return [png.readUInt32BE(16), png.readUInt32BE(20)]
   }
 
+  it('shows the styles and files of the site, and names what is missing', async () => {
+    const [before] = (await shoot({ component: 'app-button', fixtures: ['default'] })).images
+    await writeFile(join(directory, 'onesight.json'), JSON.stringify({ public: '.', styles: ['site.css'], margin: 0 }))
+    await writeFile(join(directory, 'wide.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="123"/>')
+    await writeFile(join(directory, 'site.css'), ':root { --site-color: #123456; --color-accent: green }')
+    const { texts, images } = await shoot({ component: 'app-button', fixtures: ['default'] })
+    expect(texts).toEqual(['default:'])
+    expect(sizeOf(images[0]!)[1]).toBe(sizeOf(before!)[1]! - 32)
+    await call('apply_ops', { component: 'site-image', ops: [{ op: 'create', html: '<img src="/wide.svg" alt="">' }] })
+    expect(sizeOf((await shoot({ component: 'site-image' })).images[0]!)[1]).toBeGreaterThanOrEqual(123)
+    await rm(join(directory, 'wide.svg'))
+    expect((await shoot({ component: 'site-image' })).texts).toEqual([
+      'default: Not loaded, not in the project and screenshots have no network: /wide.svg',
+    ])
+    expect((await call('list_components')).text).toContain('--- custom properties of the site ---\n--site-color: #123456;')
+  })
+
   it.each(['app-button', 'invoice-table', 'tab-bar', 'text-field', 'user-list'])('shows every case of %s', async (component) => {
     const cases = Object.keys(JSON.parse(await read(`${component}/${component}.fixtures.json`)) as object)
     const { texts, images } = await shoot({ component })

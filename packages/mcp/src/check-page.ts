@@ -22,8 +22,8 @@ export interface Finding {
 }
 
 /** Shows a component and checks its accessibility. */
-export async function check(source: ProjectSource, shot: Shot, level: 'A' | 'AA' | 'AAA'): Promise<Finding[]> {
-  const origins = mount(source, shot)
+export async function check(source: ProjectSource, siteStyles: string, shot: Shot, level: 'A' | 'AA' | 'AAA'): Promise<Finding[]> {
+  const origins = mount(source, siteStyles, shot)
   const { issues, errors } = await checkDocument({ wcag: { version: '2.2', level } })
   if (errors.length > 0) throw new Error(errors.map(({ message }) => message).join(' '))
 

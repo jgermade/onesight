@@ -123,3 +123,67 @@ function parseCss(css: string): Root {
 function isKeyframe(rule: Rule): boolean {
   return rule.parent?.type === 'atrule' && /keyframes$/i.test((rule.parent as AtRule).name)
 }
+
+export interface CssFile {
+  /** What the addresses inside it are relative to, for the caller. */
+  readonly path: string
+  readonly css: string
+}
+
+export interface CssReader {
+  /** The file that an `@import` names, or `undefined` if there is none. */
+  readonly open: (address: string, from: string) => Promise<CssFile | undefined>
+  /** The address to write instead of one in `url()`. */
+  readonly address: (address: string, from: string) => string
+  readonly onProblem: (message: string) => void
+}
+
+const REMOTE = /^(?:[a-z][a-z\d+.-]*:|\/\/)/i
+const URL_VALUE = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^"')\s]*))\s*\)/gi
+const IMPORT = /^(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^"')\s]+))\s*\)?\s*(?:(layer)(?:\(([^)]*)\))?(?=\s|$))?\s*(?:supports\((.*?)\)(?=\s|$))?\s*(.*)$/is
+
+/** Puts the content of each `@import` in its place, and rewrites the addresses of other files. */
+export async function bundleCss(file: CssFile, reader: CssReader): Promise<string> {
+  return (await bundle(file, reader, [])).toString()
+}
+
+async function bundle(file: CssFile, reader: CssReader, parents: readonly string[]): Promise<Root> {
+  let root: Root
+  try {
+    root = parseCss(file.css)
+  } catch (error) {
+    const { reason, line } = error as { reason?: string; line?: number }
+    reader.onProblem(`${file.path}: ${reason ?? (error as Error).message}${line === undefined ? '' : ` (line ${line})`}.`)
+    return postcss.root()
+  }
+  root.walkAtRules('charset', (rule) => void rule.remove())
+  root.walkDecls((node) => {
+    node.value = node.value.replace(URL_VALUE, (whole, double?: string, single?: string, bare?: string) => {
+      const address = double ?? single ?? bare ?? ''
+      if (address === '' || /^[/#]/.test(address) || REMOTE.test(address)) return whole
+      return `url(${JSON.stringify(reader.address(address, file.path))})`
+    })
+  })
+  const seen = [...parents, file.path]
+  for (const rule of root.nodes.filter((node): node is AtRule => node.type === 'atrule' && node.name.toLowerCase() === 'import')) {
+    const [, double, single, bare, layer, layerName, supports, media] = IMPORT.exec(rule.params) ?? []
+    const address = double ?? single ?? bare ?? ''
+    const found = REMOTE.test(address) ? undefined : await reader.open(address, file.path)
+    if (!found) {
+      reader.onProblem(REMOTE.test(address)
+        ? `${file.path}: "${address}" is not loaded, because it is on the network.`
+        : `${file.path}: there is no file for @import "${address}".`)
+      rule.remove()
+      continue
+    }
+    let nodes = seen.includes(found.path) ? [] : (await bundle(found, reader, seen)).nodes
+    const wrap = (name: string, params: string): void => {
+      nodes = [postcss.atRule({ name, params, nodes })]
+    }
+    if (media) wrap('media', media)
+    if (supports !== undefined) wrap('supports', /^\s*(?:\(|not\b)/.test(supports) ? supports : `(${supports})`)
+    if (layer) wrap('layer', layerName ?? '')
+    rule.replaceWith(nodes)
+  }
+  return root
+}

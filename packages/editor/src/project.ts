@@ -7,12 +7,20 @@ export interface Fixture {
   readonly slots?: Readonly<Record<string, string>>
 }
 
+/** The site that the components are for. */
+export interface Site {
+  readonly styles: string
+  readonly margin: number | null
+  readonly problems: readonly string[]
+}
+
 /** Answer of the local server. */
 interface State {
   readonly project: ProjectSource
   readonly revisions: Readonly<Record<string, string>>
   readonly undo: string | null
   readonly redo: string | null
+  readonly site: Site
 }
 
 /** What this window shows, for the `get_selection` tool. */
@@ -144,6 +152,9 @@ export function useProject() {
   })
   return {
     source: computed(() => state.value?.project),
+    siteStyles: computed(() => state.value?.site.styles ?? ''),
+    siteMargin: computed(() => state.value?.site.margin ?? undefined),
+    siteProblems: computed(() => state.value?.site.problems ?? []),
     revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),

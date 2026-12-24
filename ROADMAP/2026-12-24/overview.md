@@ -60,9 +60,9 @@ gantt
     Operations and MCP   :done, f3a, after f1, 5d
     MCP output           :done, f3b, after f2, 2d
     Editor               :done, f4, after f2, 30d
-    Svelte and jq79      :active, f5, after f4, 10d
+    Svelte and jq79      :done, f5, after f4, 10d
     section Pages
-    Site settings        :f6a, after f5, 4d
+    Site settings        :done, f6a, after f5, 4d
     Content in YAML      :f6b, after f6a, 6d
     Rich text            :f6c, after f6a, 4d
     Astro exporter       :f6d, after f6c, 4d

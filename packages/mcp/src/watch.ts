@@ -2,13 +2,20 @@ import type { FSWatcher } from 'node:fs'
 import { readdirSync, watch } from 'node:fs'
 import { join } from 'node:path'
 
+export interface Watch {
+  /** Also watches these directories, instead of the ones of the last call. */
+  follow(paths: readonly string[]): void
+  stop(): void
+}
+
 /**
  * Calls `onChange` after a change in a components directory. It watches each directory
  * and not its files: a recursive watch loses, on Linux, a file that another one replaces.
  */
-export function watchComponents(directory: string, onChange: () => void): () => void {
+export function watchComponents(directory: string, onChange: () => void): Watch {
   const watchers = new Map<string, FSWatcher>()
   let timer: NodeJS.Timeout | undefined
+  let others: readonly string[] = []
 
   const notify = (file: string | null): void => {
     if (file?.endsWith('.tmp')) return
@@ -31,7 +38,7 @@ export function watchComponents(directory: string, onChange: () => void): () => 
   }
   const watchAll = (): void => {
     const names = readdirSync(directory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name)
-    const wanted = new Set([directory, ...names.map((name) => join(directory, name))])
+    const wanted = new Set([directory, ...names.map((name) => join(directory, name)), ...others])
     for (const [path, watcher] of watchers) {
       if (wanted.has(path)) continue
       watcher.close()
@@ -48,8 +55,14 @@ export function watchComponents(directory: string, onChange: () => void): () => 
   }
 
   watchAll()
-  return () => {
-    clearTimeout(timer)
-    watchers.forEach((watcher) => watcher.close())
+  return {
+    follow: (paths) => {
+      others = paths
+      watchAll()
+    },
+    stop: () => {
+      clearTimeout(timer)
+      watchers.forEach((watcher) => watcher.close())
+    },
   }
 }

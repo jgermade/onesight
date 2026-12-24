@@ -13,6 +13,9 @@ const props = defineProps<{
   project: CompiledProject
   component: string
   fixture: Fixture
+  siteStyles: string
+  /** Pixels around the component, or `undefined` for the usual space. */
+  margin: number | undefined
   /** Viewport width in pixels, or `undefined` to fill the space. */
   width: number | undefined
   selected: NodePath | undefined
@@ -28,6 +31,7 @@ const emit = defineEmits<{ select: [id: string | undefined]; hover: [id: string 
 interface Box { left: number; top: number; width: number; height: number }
 
 const MARGIN = 24
+const margin = computed(() => props.margin ?? MARGIN)
 const frame = ref<HTMLIFrameElement>()
 const height = ref(200)
 /** Where each rendered node comes from. Replaced on every render. */
@@ -39,13 +43,9 @@ let observer: ResizeObserver | undefined
 function render(): void {
   const page = frame.value?.contentDocument
   if (!page?.body) return
-  let style = page.querySelector('style')
-  if (!style) {
-    style = page.createElement('style')
-    page.head.append(style)
-  }
-  style.textContent = renderStyles(props.project)
-  page.body.style.margin = `${MARGIN}px`
+  setStyles(page, 'site', props.siteStyles)
+  setStyles(page, 'components', renderStyles(props.project))
+  page.body.style.margin = `${margin.value}px`
   origins = new Map()
   const { props: values, slots = {} } = props.fixture
   page.body.replaceChildren(renderComponent(props.project, props.component, {
@@ -56,10 +56,23 @@ function render(): void {
   emit('rendered', renderedFrom(origins))
 }
 
+/** Only when they change: with the ones of a site, the browser would load its fonts again. */
+function setStyles(page: Document, id: string, css: string): void {
+  let style = page.getElementById(`onesight-${id}`)
+  if (!style) {
+    style = page.createElement('style')
+    style.id = `onesight-${id}`
+    page.head.append(style)
+  }
+  if (style.textContent !== css) style.textContent = css
+}
+
 /** Gives a size to the boxes that have nothing yet, so that they can be seen and filled. */
 function showEmpty(): void {
   for (const node of origins.keys()) {
     if (node.nodeType !== Node.ELEMENT_NODE || node.childNodes.length > 0) continue
+    // The shapes of a drawing are not boxes.
+    if ((node as Element).namespaceURI !== 'http://www.w3.org/1999/xhtml') continue
     const element = node as HTMLElement
     if (element.offsetHeight > 0 || !props.holds(origins.get(node)!) || getComputedStyle(element).display === 'none') continue
     element.style.minHeight = '40px'
@@ -73,7 +86,7 @@ function measure(): void {
   const page = frame.value?.contentDocument
   if (!page?.body) return
   const bottoms = [...page.body.querySelectorAll('*')].map((element) => element.getBoundingClientRect().bottom)
-  height.value = Math.ceil(Math.max(120, ...bottoms) + MARGIN)
+  height.value = Math.ceil(Math.max(120, ...bottoms) + margin.value)
   layout.value = {}
 }
 
@@ -184,7 +197,7 @@ const pixels = ({ left, top, width, height }: Box): Record<string, string> => ({
   left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`,
 })
 
-watch(() => [props.project, props.component, props.fixture], render)
+watch(() => [props.project, props.component, props.fixture, props.siteStyles, props.margin], render)
 onMounted(() => {
   // An empty frame may have loaded before the listener was there.
   if (frame.value?.contentDocument?.readyState === 'complete') onLoad()

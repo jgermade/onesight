@@ -17,7 +17,7 @@ import type { Rendered } from './rendered'
 import type { Row } from './tree'
 import { contains, follow, idOf, nodeOf, rowsOf } from './tree'
 
-const { source, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', value: 375 },
@@ -308,11 +308,20 @@ watch([component, html], ([name, after], [previous, before]) => {
         </ul>
       </div>
 
+      <div v-if="siteProblems.length > 0" class="alert" role="alert">
+        <strong>The settings of the site have problems.</strong>
+        <ul>
+          <li v-for="text in siteProblems" :key="text">{{ text }}</li>
+        </ul>
+      </div>
+
       <CanvasView
         v-if="view"
         :project="view.project"
         :component="view.component"
         :fixture="view.fixture"
+        :site-styles="siteStyles"
+        :margin="siteMargin"
         :width="width"
         :selected="selectedRow?.path"
         :hovered="hoveredRow?.path"
@@ -358,7 +367,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         <StylePanel
           v-if="selectedNode.type === 'element' && selectedElement && rendered"
           :key="`${component} ${selectedRow.id} styles`" :node="selectedNode" :element="selectedElement" :root="rootNode"
-          :path="selectedRow.path" :html="html" :css="files.css" :tokens="source!.tokens" :rendered="rendered" @change="change"
+          :path="selectedRow.path" :html="html" :css="files.css" :tokens="`${source!.tokens}\n${siteStyles}`" :rendered="rendered" @change="change"
         />
         <section v-else-if="isInstance" class="group">
           <h3>Styles</h3>

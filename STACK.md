@@ -15,7 +15,8 @@ The product name is pending; `onesight` is the repository name.
 
 Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) and 4
 (editor) are complete. Phase 5 (Svelte and jq79 exporters) is done except for one
-thing: in jq79, slots in a table need a version later than 0.9.2, not released yet. Phase 6 (pages) is planned.
+thing: in jq79, slots in a table need a version later than 0.9.2, not released yet. Of phase 6 (pages), 6a (site settings)
+is done.
 
 ## Stack
 
@@ -60,6 +61,20 @@ MCP server over HTTP:
 node packages/mcp/dist/cli.js examples --editor
 claude mcp add --transport http onesight http://127.0.0.1:4310/mcp
 ```
+
+To see components as they will look in a site, put an `onesight.json` in the components
+directory. All of it is optional, and nothing in it is exported:
+
+```json
+{ "public": "../public", "styles": ["../src/styles/global.css"], "margin": 0 }
+```
+
+- `public`: directory that the site serves at `/`. Only images, fonts, video and audio.
+- `styles`: global stylesheets, in order. `@import` also finds installed packages. Only
+  plain CSS: nothing is compiled.
+- `margin`: pixels around the component. 0 for sections as wide as the page.
+
+Paths are relative to that directory and cannot leave the repository.
 
 With `--out <directory>` the `export` tool writes there; without it, it returns the code.
 `screenshot` and `check_accessibility` need Chromium (`npx playwright install chromium`) and
