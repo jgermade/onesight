@@ -8,7 +8,12 @@
     "customConditions": [
       "source"
     ],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "lib": [
+      "ES2023",
+      "DOM",
+      "DOM.Iterable"
+    ]
   },
   "include": [
     "src",

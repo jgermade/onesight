@@ -1,17 +1,30 @@
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { ComponentSource, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import {
-  OperationError, applyOperations, outline, parse, positionAt, printProp, printType, projectFiles, validateProject,
+  OperationError, applyOperations, compileProject, outline, parse, positionAt, printProp, printType, projectFiles, validateProject,
 } from '@onesight/core'
+import { exportReact } from '@onesight/export-react'
+import { exportVue } from '@onesight/export-vue'
 import { z } from 'zod'
-import { loadProject, saveEdits } from './files.js'
+import { loadProject, saveEdits, saveFiles } from './files.js'
 import { INSTRUCTIONS } from './instructions.js'
 import { operationSchema } from './schema.js'
+import { PAGE_SCRIPT, ScreenshotError, takeScreenshots } from './screenshot.js'
+
+const MAX_SHOTS = 8
+
+export interface ServerOptions {
+  /** Where `export` writes. Without it, `export` returns the code. */
+  readonly output?: string | undefined
+  /** Bundle of `page.ts`, if it is not the one that the build leaves in `dist`. */
+  readonly pageScript?: string | undefined
+}
 
 /** A server over one components directory. Files are read on every call: they may change outside. */
-export function createServer(directory: string): McpServer {
+export function createServer(directory: string, { output, pageScript }: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: 'onesight', version: '0.0.0' }, { instructions: INSTRUCTIONS })
   const run = serialized()
 
@@ -94,7 +107,86 @@ export function createServer(directory: string): McpServer {
     ])
   }))
 
+  server.registerTool('screenshot', {
+    title: 'See a component',
+    description: 'Render a component with its fixtures and return one image per case. Use it to check a design.',
+    inputSchema: {
+      component: z.string(),
+      fixtures: z.array(z.string()).optional().describe(`Cases to show. If omitted, all of them, up to ${MAX_SHOTS}.`),
+      width: z.number().int().min(100).max(2000).optional().describe('Viewport width in pixels. 800 if omitted.'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  }, ({ component, fixtures, width = 800 }) => run(async () => {
+    const project = await loadProject(directory)
+    if (!Object.hasOwn(project.components, component)) return failure(unknownComponent(project, component))
+    const compiled = compileProject(project)
+    if (!compiled.ok) return failure(problems(project, compiled.diagnostics).join('\n\n'))
+    // Validation guarantees this shape.
+    const cases = JSON.parse(project.components[component]!.fixtures) as Record<
+      string, { props: Record<string, unknown>; slots?: Record<string, string> }
+    >
+    const unknown = fixtures?.find((name) => !Object.hasOwn(cases, name))
+    if (unknown !== undefined) return failure(`There is no fixture "${unknown}". There are: ${Object.keys(cases).join(', ')}.`)
+    const names = fixtures?.length ? fixtures : Object.keys(cases)
+    const shown = names.slice(0, MAX_SHOTS)
+    const shots = shown.map((name) => ({ component, props: cases[name]!.props, slots: cases[name]!.slots ?? {} }))
+
+    let images
+    try {
+      images = await takeScreenshots(project, shots, width, pageScript ?? PAGE_SCRIPT)
+    } catch (error) {
+      if (error instanceof ScreenshotError) return failure(error.message)
+      throw error
+    }
+    const content = images.flatMap(({ png, blocked, isCut }, index): CallToolResult['content'] => {
+      const notes = [
+        `${shown[index]}:`,
+        ...(isCut ? ['The image is cut: the component is too large.'] : []),
+        ...(blocked.length > 0 ? [`Not loaded, screenshots have no network: ${blocked.join(', ')}`] : []),
+      ]
+      return [{ type: 'text', text: notes.join(' ') }, { type: 'image', data: png.toString('base64'), mimeType: 'image/png' }]
+    })
+    const rest = names.slice(MAX_SHOTS)
+    if (rest.length > 0) content.push({ type: 'text', text: `Not shown: ${rest.join(', ')}.` })
+    return { content }
+  }))
+
+  server.registerTool('export', {
+    title: 'Export to a framework',
+    description: output === undefined
+      ? 'Return the code of a component for Vue or React. Never edit exported code by hand.'
+      : 'Write all components as Vue or React code to the output directory. Never edit exported code by hand.',
+    inputSchema: {
+      target: z.enum(['vue', 'react']),
+      ...(output === undefined && { component: z.string() }),
+    },
+    annotations: { readOnlyHint: output === undefined, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, ({ target, component }: { target: 'vue' | 'react'; component?: string | undefined }) => run(async () => {
+    const project = await loadProject(directory)
+    if (component !== undefined && !Object.hasOwn(project.components, component)) {
+      return failure(unknownComponent(project, component))
+    }
+    const compiled = compileProject(project)
+    if (!compiled.ok) return failure(problems(project, compiled.diagnostics).join('\n\n'))
+    const { files, warnings } = target === 'vue' ? exportVue(compiled.project) : exportReact(compiled.project)
+    if (output === undefined) {
+      const own = Object.entries(files).filter(([file]) => file.startsWith(`${component}/`))
+      const ownWarnings = warnings.filter((warning) => warning.startsWith(`${component}: `))
+      return text([...own.map(([file, code]) => section(file, code)), ...listWarnings(ownWarnings)])
+    }
+    const changed = await saveFiles(join(output, target), files)
+    return text([
+      `Exported ${compiled.project.components.size} components to ${join(output, target)}.`,
+      changed.length > 0 ? `Changed: ${changed.join(', ')}` : 'Nothing had changed.',
+      ...listWarnings(warnings),
+    ])
+  }))
+
   return server
+}
+
+function listWarnings(warnings: readonly string[]): string[] {
+  return warnings.length > 0 ? [section('warnings', warnings.join('\n'))] : []
 }
 
 function describe(name: string, source: ComponentSource): string[] {

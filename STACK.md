@@ -13,7 +13,7 @@ The product name is pending; `onesight` is the repository name.
 
 ## Status
 
-Phases 0 (format), 1 (core), 2 (preview, Vue and React) and 3a (operations and MCP) are
+Phases 0 (format), 1 (core), 2 (preview, Vue and React) and 3 (operations and MCP) are
 complete.
 
 ## Stack
@@ -23,7 +23,8 @@ will use Vue + Vite. Components are files in the repository; there is no backend
 
 `core` has no file system access: callers pass it text. Its only runtime dependencies are
 `postcss` and `postcss-selector-parser`; `render` and the exporters only depend on `core`.
-`mcp` also depends on `@modelcontextprotocol/sdk` and `zod`.
+`mcp` also depends on `@modelcontextprotocol/sdk`, `zod` and `playwright`. The version of
+`playwright` is exact because each one needs its own build of Chromium.
 Vue, React, Vite and Playwright are development dependencies, used by `tests/parity`.
 
 ## Commands
@@ -45,6 +46,9 @@ directory:
 ```sh
 claude mcp add onesight -- node "$PWD/packages/mcp/dist/cli.js" "$PWD/examples"
 ```
+
+With `--out <directory>` the `export` tool writes there; without it, it returns the code.
+`screenshot` needs Chromium (`npx playwright install chromium`) and has no network access.
 
 The verification commands are `check`, `test` and `build`.
 

@@ -23,6 +23,8 @@ The format:
   the three things.
 - Every component has example data ("fixtures"); keep a useful "default" case.
 
+After changing how something looks, check it with screenshot.
+
 Node paths are lists of child indexes, as printed under "nodes": 0.1 is [0, 1]. [] is the component
 itself and [0] its root element. A failed call saves nothing.
 `

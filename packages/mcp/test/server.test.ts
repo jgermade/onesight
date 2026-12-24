@@ -5,20 +5,29 @@ import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { compileProject } from '@onesight/core'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { buildPage } from '../build-page.js'
 import { createServer, loadProject } from '../src/index.js'
 
 const examples = fileURLToPath(new URL('../../../examples', import.meta.url))
+const page = fileURLToPath(new URL('../../../.tmp/mcp-page/', import.meta.url))
 let directory: string
 let client: Client
+
+beforeAll(() => buildPage(page))
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'onesight-'))
   await cp(examples, directory, { recursive: true })
-  const [near, far] = InMemoryTransport.createLinkedPair()
-  client = new Client({ name: 'test', version: '0.0.0' })
-  await Promise.all([createServer(directory).connect(far), client.connect(near)])
+  client = await connect()
 })
+
+async function connect(output?: string): Promise<Client> {
+  const [near, far] = InMemoryTransport.createLinkedPair()
+  const connected = new Client({ name: 'test', version: '0.0.0' })
+  await Promise.all([createServer(directory, { output, pageScript: join(page, 'page.js') }).connect(far), connected.connect(near)])
+  return connected
+}
 
 afterEach(async () => {
   await client.close()
@@ -37,7 +46,7 @@ const read = (path: string): Promise<string> => readFile(join(directory, path), 
 describe('MCP server', () => {
   it('offers its tools and explains the format', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map(({ name }) => name)).toEqual(['list_components', 'read_component', 'apply_ops'])
+    expect(tools.map(({ name }) => name)).toEqual(['list_components', 'read_component', 'apply_ops', 'screenshot', 'export'])
     expect(client.getInstructions()).toContain('<template each=')
   })
 
@@ -120,5 +129,91 @@ describe('MCP server', () => {
     })
     const results = await Promise.all([change('a'), change('b')])
     expect(results.map(({ failed }) => failed)).toEqual([false, true])
+  })
+})
+
+describe('screenshot', () => {
+  interface Image { data: string; mimeType: string }
+  async function shoot(args: Record<string, unknown>): Promise<{ texts: string[]; images: Image[]; failed: boolean }> {
+    const result = await client.callTool({ name: 'screenshot', arguments: args })
+    const content = result.content as ({ type: 'text'; text: string } | ({ type: 'image' } & Image))[]
+    return {
+      texts: content.flatMap((part) => (part.type === 'text' ? [part.text] : [])),
+      images: content.flatMap((part) => (part.type === 'image' ? [part] : [])),
+      failed: result.isError === true,
+    }
+  }
+  /** Width and height from the header of a PNG. */
+  const sizeOf = ({ data }: Image): number[] => {
+    const png = Buffer.from(data, 'base64')
+    expect(png.subarray(1, 4).toString()).toBe('PNG')
+    return [png.readUInt32BE(16), png.readUInt32BE(20)]
+  }
+
+  it.each(['app-button', 'invoice-table', 'tab-bar', 'text-field', 'user-list'])('shows every case of %s', async (component) => {
+    const cases = Object.keys(JSON.parse(await read(`${component}/${component}.fixtures.json`)) as object)
+    const { texts, images } = await shoot({ component })
+    expect(texts).toEqual(cases.map((name) => `${name}:`))
+    expect(new Set(images.map(({ data }) => data)).size).toBe(cases.length)
+    for (const image of images) expect(sizeOf(image)[1]).toBeGreaterThan(40)
+  })
+
+  it('takes chosen cases at a width', async () => {
+    const { texts, images } = await shoot({ component: 'user-list', fixtures: ['compact'], width: 320 })
+    expect(texts).toEqual(['compact:'])
+    expect(sizeOf(images[0]!)[0]).toBe(320)
+  })
+
+  it('includes overlays, loads nothing from the network and says so', async () => {
+    const plain = await shoot({ component: 'app-button', fixtures: ['default'] })
+    const { text } = await call('read_component', { component: 'app-button' })
+    const changed = await call('apply_ops', {
+      component: 'app-button', revision: revision(text), ops: [
+        { op: 'insert', parent: [0], html: '<span class="tip">tip<img src="https://example.com/a.png" alt=""></span>' },
+        { op: 'setStyle', selector: '.tip', declarations: { position: 'absolute', top: '300px' } },
+      ],
+    })
+    expect(changed.failed).toBe(false)
+    const { texts, images } = await shoot({ component: 'app-button', fixtures: ['default'] })
+    expect(texts[0]).toContain('no network: https://example.com/a.png')
+    expect(sizeOf(plain.images[0]!)[1]).toBeLessThan(100)
+    expect(sizeOf(images[0]!)[1]).toBeGreaterThan(300)
+  })
+
+  it('explains what is wrong', async () => {
+    expect((await shoot({ component: 'nope' })).texts[0]).toContain('There is no component')
+    expect((await shoot({ component: 'app-button', fixtures: ['nope'] })).texts[0]).toContain('There are: default, secondarySmall, disabled')
+    await writeFile(join(directory, 'app-button/app-button.css'), '.button {')
+    expect(await shoot({ component: 'app-button' })).toMatchObject({ failed: true, images: [] })
+  })
+})
+
+describe('export', () => {
+  it.each(['vue', 'react'])('returns the %s code of a component', async (target) => {
+    const { text, failed } = await call('export', { target, component: 'user-list' })
+    expect(failed).toBe(false)
+    expect(text).toContain(`--- user-list/user-list.${target === 'vue' ? 'vue' : 'tsx'} ---`)
+    expect(text).not.toContain('app-button')
+  })
+
+  it('writes everything to the output directory, and only what changed', async () => {
+    const output = join(directory, 'exported')
+    await client.close()
+    client = await connect(output)
+    const first = await call('export', { target: 'react' })
+    expect(first.text).toContain('Exported 5 components')
+    expect((await readdir(join(output, 'react'))).sort()).toEqual([
+      'app-button', 'invoice-table', 'tab-bar', 'text-field', 'tokens.css', 'types.ts', 'user-list',
+    ])
+    expect((await call('export', { target: 'react' })).text).toContain('Nothing had changed.')
+    await writeFile(join(directory, 'user-list/user-list.css'), '.list { color: red }')
+    expect((await call('export', { target: 'react' })).text).toContain('Changed: user-list/user-list.css')
+  })
+
+  it('does not export a project with errors', async () => {
+    await writeFile(join(directory, 'tab-bar/tab-bar.css'), '.tabs {')
+    const { text, failed } = await call('export', { target: 'vue', component: 'user-list' })
+    expect(failed).toBe(true)
+    expect(text).toContain('tab-bar/tab-bar.css')
   })
 })

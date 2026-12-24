@@ -24,6 +24,19 @@ export async function loadProject(directory: string): Promise<ProjectSource> {
   return { types: await read('types.ts'), tokens: await read('tokens.css'), components }
 }
 
+/** Writes generated files, and returns the paths of the ones that changed. */
+export async function saveFiles(directory: string, files: Readonly<Record<string, string>>): Promise<string[]> {
+  const changed: string[] = []
+  for (const [file, text] of Object.entries(files)) {
+    const path = join(directory, file)
+    const current = await readFile(path, 'utf8').catch(() => undefined)
+    if (current === text) continue
+    await write(path, text)
+    changed.push(file)
+  }
+  return changed
+}
+
 /** Writes the files that the edits touched, as they are in `project`. */
 export async function saveEdits(directory: string, project: ProjectSource, edits: readonly Edit[]): Promise<void> {
   const files = projectFiles(project)
@@ -34,10 +47,14 @@ export async function saveEdits(directory: string, project: ProjectSource, edits
       await rm(path)
       continue
     }
-    await mkdir(dirname(path), { recursive: true })
-    // Written aside and renamed, so that nobody reads half a file.
-    const temporary = `${path}.${process.pid}.tmp`
-    await writeFile(temporary, text)
-    await rename(temporary, path)
+    await write(path, text)
   }
+}
+
+/** Writes aside and renames, so that nobody reads half a file. */
+async function write(path: string, text: string): Promise<void> {
+  await mkdir(dirname(path), { recursive: true })
+  const temporary = `${path}.${process.pid}.tmp`
+  await writeFile(temporary, text)
+  await rename(temporary, path)
 }
