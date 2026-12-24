@@ -1,0 +1,148 @@
+import type { ComponentSource } from '@onesight/core'
+
+/** Components that exercise the points where Vue, React and plain DOM disagree. */
+export const STRESS_TYPES = `
+export interface Person { id: string; name: string; boss?: Person; tags?: string[] }
+export interface XBox { id: string }
+`
+
+const person = { id: 'p1', name: 'Ana', boss: { id: 'p2', name: 'Bo', tags: ['x', 'y'] } }
+
+export const STRESS: Readonly<Record<string, ComponentSource>> = {
+  'x-box': {
+    html: `<template component="x-box" props="tone: 'a' | 'b' = 'a'; open?: boolean; count: number = 0">
+      <span class="box" data-tone="{tone}" data-open="{open}" data-count="{count}">
+        <slot name="icon"><i>fallback icon</i></slot>
+        <slot>fallback text</slot>
+        <button type="button" on-click="toggle(open)">toggle</button>
+        <button type="button" on-click="step(count)">step</button>
+      </span>
+    </template>`,
+    css: `.box { padding: 2px; border: 1px solid green } .box i { color: red } .box[data-open='true'] { background: yellow }`,
+    fixtures: JSON.stringify({
+      default: { props: {} },
+      open: { props: { open: true, tone: 'b', count: 3 }, slots: { default: 'one <b>two</b>\n three', icon: '&lt;&amp;&#123;' } },
+      closed: { props: { open: false } },
+    }),
+  },
+  'x-text': {
+    html: `<template component="x-text" props="person: Person; zero: number; empty: string; missing?: string">
+      <div>
+        <p>
+          {person.name}
+          <b>bold</b>
+          <i>italic</i> <u>under</u>
+          tail
+        </p>
+        <p>a <!-- note --> b&nbsp;&nbsp;c &#123;x&#125; &#123;&#123; y &lt;z&gt; &amp;amp; "q" 'r' \\n</p>
+        <p title="&quot;a&quot; &amp;lt; &#123;b&#125; \\ 'c'">[{zero}][{empty}][{missing}][{missing.length}]</p>
+        <p>{person.boss.name} {person.boss.boss.name} {person.boss.tags.length}</p>
+        <pre>
+  kept   as
+    written {person.name}
+  <b> in  bold </b>
+</pre>
+        <template if="zero"><b>never</b></template>
+        <template if="!zero">text only {zero}</template>
+        <template if="missing.length"><b>never</b></template>
+        <template each="tag of person.tags" key="tag"><b>{tag}</b></template>
+        <template each="tag of person.boss.tags" key="tag">{tag}, </template>
+      </div>
+    </template>`,
+    css: `pre { background: #eee } p b { color: blue }`,
+    fixtures: JSON.stringify({ default: { props: { person, zero: 0, empty: '' } }, other: { props: { person: { id: '1', name: 'B' }, zero: 1, empty: 'e', missing: 'mm' } } }),
+  },
+  'x-attributes': {
+    html: `<template component="x-attributes" props="on: boolean; off: boolean; maybe?: boolean; text?: string; n: number">
+      <div hidden="{off}" data-on="{on}" data-off="{off}" data-maybe="{maybe}" data-empty="" data-bare aria-hidden="{off}" title="{text}" tabindex="{n}">
+        <button type="button" disabled="{on}" on-click="a()">a</button>
+        <button type="button" disabled="{maybe}" on-click="b(maybe)">b</button>
+        <button type="button" disabled on-click="c()">c</button>
+        <details open="{on}"><summary>s</summary>details</details>
+        <video playsinline="{off}" controls="{on}" width="60" height="40"></video>
+        <table><tbody><tr><td colspan="2" rowspan="1">cell</td></tr></tbody></table>
+        <svg viewBox="0 0 20 20" width="40" height="40" xmlns:xlink="http://www.w3.org/1999/xlink">
+          <defs><linearGradient id="g"><stop offset="0" stop-color="red"></stop></linearGradient></defs>
+          <circle cx="10" cy="10" r="8" fill="url(#g)" stroke="black" stroke-width="{n}"></circle>
+          <foreignObject width="10" height="10"><p>f</p></foreignObject>
+        </svg>
+      </div>
+    </template>`,
+    css: `circle { opacity: 0.5 } p { margin: 0 }`,
+    fixtures: JSON.stringify({ default: { props: { on: true, off: false, n: 2 } }, more: { props: { on: false, off: false, maybe: true, text: 't', n: 1 } } }),
+  },
+  'x-form': {
+    html: `<template component="x-form" props="value: string; checked: boolean; choice: string; note?: string">
+      <form on-submit="save(value)">
+        <input type="text" value="{value}" on-input="typed($value)" on-focus="enter()" on-blur="exit()">
+        <input type="text" value="initial &amp; static">
+        <input type="number" value="{value.length}">
+        <input type="checkbox" value="v" checked="{checked}" on-change="check($checked)">
+        <input type="checkbox" checked>
+        <input type="checkbox" checked="{checked}">
+        <select value="{choice}" on-change="choose($value)">
+          <option value="a">A</option>
+          <option value="b">B</option>
+        </select>
+        <textarea value="{note}" rows="2" on-input="note2($value)"></textarea>
+        <textarea value="static"></textarea>
+        <button type="submit">go</button>
+      </form>
+    </template>`,
+    css: `input { border: 1px solid blue }`,
+    fixtures: JSON.stringify({
+      default: { props: { value: 'abc', checked: true, choice: 'b' } },
+      note: { props: { value: '', checked: false, choice: 'a', note: 'long\nnote' } },
+    }),
+  },
+  'x-compose': {
+    html: `<template component="x-compose" props="people: Person[]; show: boolean; label?: string">
+      <div class="compose">
+        <x-box></x-box>
+        <x-box><template if="show">shown</template></x-box>
+        <x-box>{label}</x-box>
+        <x-box><template slot="icon"></template></x-box>
+        <x-box><template slot="icon"><template if="show"><i>mine</i></template></template></x-box>
+        <x-box><slot name="inner"></slot></x-box>
+        <x-box><slot>own fallback</slot></x-box>
+        <x-box open count="7" tone="b" on-toggle="toggled($value)" on-step="stepped($value)">
+          <template slot="icon"><i>mine</i> and text</template>
+          <!-- note -->
+          Some <i>content</i>
+        </x-box>
+        <template each="person of people" key="person.id">
+          <x-box open="{show}" on-step="picked(person.id)">{person.name}</x-box>
+          <template each="tag of person.tags" key="tag"><x-box>{tag}</x-box></template>
+        </template>
+      </div>
+    </template>`,
+    css: `.compose { font-size: 14px } i { color: purple; font-weight: bold } @media (min-width: 1px) { .compose > i { color: red } }`,
+    fixtures: JSON.stringify({
+      default: { props: { people: [person, { id: 'p3', name: 'C', tags: ['t'] }], show: true, label: 'L' } },
+      hidden: { props: { people: [], show: false }, slots: { inner: 'inner', default: '<b>given</b>' } },
+    }),
+  },
+  // The documented way to hide the wrapper of a slot that nobody filled.
+  'x-footer': {
+    html: `<template component="x-footer" props="label: string">
+      <div>{label}
+        <footer class="footer">
+          <slot name="footer"></slot>
+        </footer>
+      </div>
+    </template>`,
+    css: `.footer { padding: 10px; background: orange } .footer:empty { display: none }`,
+    fixtures: JSON.stringify({
+      default: { props: { label: 'unfilled' } },
+      filled: { props: { label: 'filled' }, slots: { footer: 'content' } },
+    }),
+  },
+  // The name of the component is also the name of a shared type.
+  'x-names': {
+    html: `<template component="x-names" props="box: XBox; quote: 'it' | 'a b' = 'a b'">
+      <p data-quote="{quote}"><x-box>{box.id}</x-box></p>
+    </template>`,
+    css: `@keyframes blink { from { opacity: 1 } to { opacity: 1 } } p { animation: blink 1s; color: teal } p:first-child::before { content: '>' }`,
+    fixtures: JSON.stringify({ default: { props: { box: { id: '9' } } } }),
+  },
+}

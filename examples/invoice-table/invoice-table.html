@@ -4,8 +4,8 @@
     <thead>
       <tr>
         <th scope="col">Concept</th>
-        <th scope="col">Quantity</th>
-        <th scope="col">Amount</th>
+        <th scope="col" class="number">Quantity</th>
+        <th scope="col" class="number">Amount</th>
         <template if="removable"><th scope="col">Actions</th></template>
       </tr>
     </thead>
@@ -29,7 +29,11 @@
     </tbody>
     <tfoot>
       <slot name="footer">
-        <tr><th scope="row" colspan="2">Total</th><td class="number">{total}</td></tr>
+        <tr>
+          <th scope="row" colspan="2">Total</th>
+          <td class="number">{total}</td>
+          <template if="removable"><td></td></template>
+        </tr>
       </slot>
     </tfoot>
   </table>

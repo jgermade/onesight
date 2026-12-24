@@ -8,7 +8,7 @@ export function loadExamples(): ProjectSource {
   const components: Record<string, ComponentSource> = {}
   for (const name of readdirSync(root)) {
     if (!existsSync(new URL(`${name}/${name}.html`, root))) continue
-    components[name] = { html: read(`${name}/${name}.html`), fixtures: read(`${name}/${name}.fixtures.json`) }
+    components[name] = { html: read(`${name}/${name}.html`), css: read(`${name}/${name}.css`), fixtures: read(`${name}/${name}.fixtures.json`) }
   }
-  return { types: read('types.ts'), components }
+  return { types: read('types.ts'), tokens: read('tokens.css'), components }
 }

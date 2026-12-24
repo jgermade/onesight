@@ -1,6 +1,8 @@
 export * from './ast.js'
+export * from './css.js'
 export * from './diagnostics.js'
 export * from './expression.js'
+export * from './model.js'
 export { parse } from './parser.js'
 export * from './semantics.js'
 export { serialize } from './serializer.js'

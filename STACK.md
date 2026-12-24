@@ -13,14 +13,16 @@ The product name is pending; `onesight` is the repository name.
 
 ## Status
 
-Phases 0 (format) and 1 (core: parser, validation, serializer) are complete.
+Phases 0 (format), 1 (core) and 2 (preview, Vue and React) are complete.
 
 ## Stack
 
 TypeScript monorepo with npm workspaces, Vitest for tests, Node 22 or later. The editor
 will use Vue + Vite. Components are files in the repository; there is no backend.
 
-`core` has no runtime dependencies and no file system access: callers pass it text.
+`core` has no file system access: callers pass it text. Its only runtime dependencies are
+`postcss` and `postcss-selector-parser`; `render` and the exporters only depend on `core`.
+Vue, React, Vite and Playwright are development dependencies, used by `tests/parity`.
 
 ## Commands
 
@@ -31,13 +33,17 @@ npm test        # all tests
 npm run build   # packages/*/dist
 ```
 
+Packages declare a `source` export condition, so checks and tests need no build.
+`tests/parity` needs Chromium: run `npx playwright install chromium` once if it is missing.
+It writes the exported code to `.tmp/parity/`.
+
 The verification commands are `check`, `test` and `build`.
 
 ## Boundaries
 
 | Package | Responsibility | May depend on |
 |---|---|---|
-| `core` | Parser, AST, validation, serializer, operations | nothing in the repo |
+| `core` | Parser, AST, validation, serializer, model, scoped CSS, operations | nothing in the repo |
 | `render` | AST + fixtures → DOM | `core` |
 | `export-vue`, `export-react` | AST → code | `core` |
 | `editor` | Iframe canvas, selection layer, panels | `core`, `render`, exporters |

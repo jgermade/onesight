@@ -3,19 +3,30 @@
   "private": true,
   "type": "module",
   "workspaces": [
-    "packages/*"
+    "packages/core",
+    "packages/render",
+    "packages/export-vue",
+    "packages/export-react"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "check": "npm run check --workspaces",
+    "check": "npm run check --workspaces && tsc -p tests/tsconfig.json",
     "test": "vitest run",
     "build": "npm run build --workspaces"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "playwright": "^1.63.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.1.2",
-    "vitest": "^5.1.2"
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2",
+    "vue": "^3.5.48"
   }
 }

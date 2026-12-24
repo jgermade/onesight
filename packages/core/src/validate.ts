@@ -1,5 +1,6 @@
 import type { Attribute, ElementNode, Node, Span } from './ast.js'
 import { getAttribute, isBlank } from './ast.js'
+import { checkCss } from './css.js'
 import type { Diagnostic } from './diagnostics.js'
 import { FormatError } from './diagnostics.js'
 import type { Condition, Path } from './expression.js'
@@ -13,6 +14,7 @@ import {
 
 export interface ComponentSource {
   readonly html: string
+  readonly css: string
   /** Text of the fixtures JSON. */
   readonly fixtures: string
 }
@@ -20,6 +22,8 @@ export interface ComponentSource {
 export interface ProjectSource {
   /** Text of `types.ts`. */
   readonly types: string
+  /** Text of `tokens.css`. */
+  readonly tokens: string
   readonly components: Readonly<Record<string, ComponentSource>>
 }
 
@@ -45,7 +49,7 @@ export interface ProjectAnalysis {
 
 const COMPONENT_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/
 
-const BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
+export const BOOLEAN_ATTRIBUTES: ReadonlySet<string> = new Set([
   'allowfullscreen', 'async', 'autofocus', 'autoplay', 'checked', 'controls', 'default', 'defer', 'disabled',
   'formnovalidate', 'hidden', 'inert', 'ismap', 'itemscope', 'loop', 'multiple', 'muted', 'nomodule', 'novalidate',
   'open', 'playsinline', 'readonly', 'required', 'reversed', 'selected',
@@ -74,6 +78,7 @@ export function validateProject(project: ProjectSource): ProjectAnalysis {
     diagnostics.push({ ...diagnosticOf(error), file: 'types.ts' })
     return { diagnostics, types, signatures }
   }
+  reportCss('tokens.css', project.tokens)
 
   const lookup: Lookup = (name) => {
     if (!Object.hasOwn(project.components, name)) return 'unknown'
@@ -83,9 +88,10 @@ export function validateProject(project: ProjectSource): ProjectAnalysis {
   }
   const visit = (name: string): void => {
     state.set(name, 'visiting')
-    const { html, fixtures } = project.components[name]!
+    const { html, css, fixtures } = project.components[name]!
     const { signature, diagnostics: found } = validateComponent(name, html, types, lookup)
     diagnostics.push(...found.map((diagnostic) => ({ ...diagnostic, file: `${name}/${name}.html` })))
+    reportCss(`${name}/${name}.css`, css)
     if (signature) {
       signatures.set(name, signature)
       const problems = validateFixtures(fixtures, signature, types)
@@ -95,6 +101,14 @@ export function validateProject(project: ProjectSource): ProjectAnalysis {
   }
   for (const name of Object.keys(project.components)) if (!state.has(name)) visit(name)
   return { diagnostics, types, signatures }
+
+  function reportCss(file: string, css: string): void {
+    try {
+      checkCss(css)
+    } catch (error) {
+      diagnostics.push({ ...diagnosticOf(error), file })
+    }
+  }
 }
 
 type Lookup = (name: string) => Signature | 'unknown' | 'cycle' | 'invalid'
@@ -223,7 +237,7 @@ function validateComponent(
           report('invalid-list', `"${printPath(path)}" is ${describe(list.type)}, not a list.`, node.span)
         }
         if (context.scope.has(variable)) report('shadowed-name', `"${variable}" is already in scope.`, node.span)
-        if (RESERVED_NAMES.has(variable)) report('reserved-name', `"${variable}" cannot be a loop variable.`, node.span)
+        if (RESERVED_NAMES.has(variable) || /^on[A-Z]/.test(variable)) report('reserved-name', `"${variable}" cannot be a loop variable.`, node.span)
         // Without the item type every use of the variable would be a false error.
         if (list?.type.kind !== 'array') return
         const item: Member = { type: list.type.of, optional: false }
@@ -242,6 +256,9 @@ function validateComponent(
       case 'instance':
         return visitInstance(node, context)
       case 'element':
+        if (node.name === 'textarea' && node.children.length > 0) {
+          report('textarea-content', 'Set the text of a <textarea> with its value attribute.', node.span)
+        }
         for (const attribute of node.attributes) attempt(() => checkAttribute(node, attribute, context))
         return visitAll(node.children, context)
     }
@@ -254,6 +271,9 @@ function validateComponent(
     if (name.toLowerCase() === 'style') return report('inline-style', 'Styles belong in the component CSS.', span)
     if (TEMPLATE_ATTRIBUTES.has(name)) {
       return report('unexpected-attribute', `"${name}" is only allowed on <template>.`, span)
+    }
+    if (name === 'ref' || name.startsWith('v-') || name.startsWith('data-c-')) {
+      return report('reserved-name', `"${name}" is reserved for the frameworks or for scoped styles.`, span)
     }
     const isBoolean = BOOLEAN_ATTRIBUTES.has(name)
     if (value.kind !== 'expression') {

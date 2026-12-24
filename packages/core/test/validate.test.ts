@@ -21,9 +21,10 @@ const wrap = (body: string, props = PROPS): string =>
 function codes(html: string, fixtures: unknown = FIXTURE): string[] {
   const { diagnostics } = validateProject({
     types: TYPES,
+    tokens: '',
     components: {
-      'x-test': { html, fixtures: JSON.stringify(fixtures) },
-      'x-child': { html: CHILD, fixtures: '{"default":{"props":{"label":"a"}}}' },
+      'x-test': { html, css: '', fixtures: JSON.stringify(fixtures) },
+      'x-child': { html: CHILD, css: '', fixtures: '{"default":{"props":{"label":"a"}}}' },
     },
   })
   return diagnostics.map((diagnostic) => diagnostic.code)
@@ -92,6 +93,9 @@ describe('invalid components', () => {
     ['misplaced-fill', '<template slot="icon">x</template>'],
     ['native-handler', '<b onclick="go()">x</b>'],
     ['inline-style', '<b style="color: red">x</b>'],
+    ['textarea-content', '<textarea>x</textarea>'],
+    ['reserved-name', '<b ref="x">x</b>'],
+    ['reserved-name', '<b v-html="x">x</b>'],
     ['invalid-handler', '<b on-click="go">x</b>'],
     ['invalid-handler', '<b on-click="go(user.id, n)">x</b>'],
     ['invalid-event-value', '<b on-click="go($value)">x</b>'],
@@ -140,10 +144,12 @@ describe('invalid components', () => {
   it('finds a cycle through another component', () => {
     const component = (name: string, uses: string) => ({
       html: `<template component="${name}"><div><${uses}></${uses}></div></template>`,
+      css: '',
       fixtures: '{"default":{"props":{}}}',
     })
     const { diagnostics } = validateProject({
       types: '',
+      tokens: '',
       components: { 'x-a': component('x-a', 'x-b'), 'x-b': component('x-b', 'x-a') },
     })
     expect(diagnostics.map(({ code, file }) => [code, file])).toEqual([['component-cycle', 'x-b/x-b.html']])

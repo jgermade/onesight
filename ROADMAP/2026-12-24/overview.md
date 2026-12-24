@@ -55,7 +55,7 @@ gantt
     section MVP
     Format               :done, f0, 2026-12-28, 7d
     Core                 :done, f1, after f0, 14d
-    Render and export    :f2, after f1, 14d
+    Render and export    :done, f2, after f1, 14d
     Operations and MCP   :f3a, after f1, 5d
     MCP output           :f3b, after f2, 2d
     Editor               :f4, after f2, 30d

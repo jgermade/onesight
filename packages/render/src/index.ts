@@ -1,0 +1,169 @@
+import type {
+  CompiledProject, ComponentModel, ModelArgument, ModelElement, ModelHandler, ModelInstance, ModelNode,
+  ResolvedCondition, ResolvedPath,
+} from '@onesight/core'
+import { compileStatic, scopeAttribute, scopeCss } from '@onesight/core'
+
+export interface RenderOptions {
+  readonly props: Readonly<Record<string, unknown>>
+  /** Static HTML by slot name, as fixtures give it. */
+  readonly slots?: Readonly<Record<string, string>>
+  readonly onEvent?: (event: string, argument: unknown) => void
+}
+
+type Scope = ReadonlyMap<string, unknown>
+
+/** What the nodes written by one component need to render. */
+interface Frame {
+  /** `undefined` for slot content that belongs to no component. */
+  readonly component: string | undefined
+  readonly scope: Scope
+  readonly slots: ReadonlyMap<string, (namespace: string) => Node[]>
+  readonly emit: (event: string, argument: unknown) => void
+}
+
+const HTML = 'http://www.w3.org/1999/xhtml'
+const SVG = 'http://www.w3.org/2000/svg'
+const MATHML = 'http://www.w3.org/1998/Math/MathML'
+
+/** Tokens and the scoped CSS of every component. */
+export function renderStyles(project: CompiledProject): string {
+  const styles = [...project.components.values()].map(({ name, css }) => scopeCss(css, name))
+  return [project.tokens, ...styles].join('\n')
+}
+
+/** Renders a component once. To show other props, render it again. */
+export function renderComponent(
+  project: CompiledProject,
+  name: string,
+  { props, slots = {}, onEvent = () => {} }: RenderOptions,
+  document: Document,
+): Element {
+  const model = componentOf(project, name)
+  const none = { component: undefined, scope: new Map(), slots: new Map(), emit: () => {} }
+  const content = Object.entries(slots).map(([slot, html]) => {
+    const nodes = compileStatic(html)
+    return [slot, (namespace: string) => renderer.nodes(nodes, none, namespace)] as const
+  })
+  const renderer = new Renderer(project, document)
+  return renderer.component(model, props, new Map(content), onEvent, HTML)
+}
+
+function componentOf(project: CompiledProject, name: string): ComponentModel {
+  const model = project.components.get(name)
+  if (!model) throw new Error(`There is no component "${name}".`)
+  return model
+}
+
+class Renderer {
+  constructor(private readonly project: CompiledProject, private readonly document: Document) {}
+
+  component(
+    model: ComponentModel,
+    props: Readonly<Record<string, unknown>>,
+    slots: Frame['slots'],
+    emit: Frame['emit'],
+    namespace: string,
+  ): Element {
+    const scope = new Map(model.props.map((prop) => [prop.name, props[prop.name] ?? prop.default]))
+    return this.element(model.root, { component: model.name, scope, slots, emit }, namespace)
+  }
+
+  nodes(nodes: readonly ModelNode[], frame: Frame, namespace: string): Node[] {
+    return nodes.flatMap((node) => this.node(node, frame, namespace))
+  }
+
+  private node(node: ModelNode, frame: Frame, namespace: string): Node[] {
+    switch (node.kind) {
+      case 'text':
+        return [this.document.createTextNode(node.value)]
+      case 'expression':
+        return [this.document.createTextNode(String(read(node.path, frame.scope) ?? ''))]
+      case 'if':
+        return test(node.condition, frame.scope) ? this.nodes(node.children, frame, namespace) : []
+      case 'each': {
+        const list = (read(node.list, frame.scope) ?? []) as readonly unknown[]
+        return list.flatMap((item) => {
+          const scope = new Map(frame.scope).set(node.variable, item)
+          return this.nodes(node.children, { ...frame, scope }, namespace)
+        })
+      }
+      case 'slot':
+        return frame.slots.get(node.slot)?.(namespace) ?? this.nodes(node.children, frame, namespace)
+      case 'instance':
+        return [this.instance(node, frame, namespace)]
+      case 'element':
+        return [this.element(node, frame, namespace)]
+    }
+  }
+
+  private instance(node: ModelInstance, frame: Frame, namespace: string): Element {
+    const props: Record<string, unknown> = {}
+    for (const { name, value } of node.props) {
+      props[name] = value.kind === 'static' ? value.value : evaluate(value.condition, frame.scope)
+    }
+    const slots = node.fills.map((fill) => [fill.slot, (inner: string) => this.nodes(fill.children, frame, inner)] as const)
+    const emit = (event: string, argument: unknown): void => {
+      const handler = node.handlers.find(({ on }) => on === event)
+      if (handler) frame.emit(handler.emit, argumentOf(handler.argument, frame.scope, () => argument))
+    }
+    return this.component(componentOf(this.project, node.component), props, new Map(slots), emit, namespace)
+  }
+
+  private element(node: ModelElement, frame: Frame, parentNamespace: string): Element {
+    const namespace = node.name === 'svg' ? SVG : node.name === 'math' ? MATHML : parentNamespace
+    const element = this.document.createElementNS(namespace, node.name)
+    if (frame.component) element.setAttribute(scopeAttribute(frame.component), '')
+    const childNamespace = node.name === 'foreignObject' ? HTML : namespace
+    element.append(...this.nodes(node.children, frame, childNamespace))
+    for (const { name, value } of node.attributes) {
+      setAttribute(element, name, value.kind === 'static' ? value.value : evaluate(value.condition, frame.scope), value.kind)
+    }
+    for (const handler of node.handlers) this.listen(element, handler, frame)
+    return element
+  }
+
+  private listen(element: Element, handler: ModelHandler, frame: Frame): void {
+    element.addEventListener(handler.on, (event) => {
+      if (handler.on === 'submit') event.preventDefault()
+      const field = element as HTMLInputElement
+      const current = (kind: 'value' | 'checked'): unknown => field[kind]
+      frame.emit(handler.emit, argumentOf(handler.argument, frame.scope, current))
+    })
+  }
+}
+
+function setAttribute(element: Element, name: string, value: unknown, kind: 'static' | 'expression'): void {
+  // The current value and state of a field are properties; the attributes are only initial.
+  const isField = ['input', 'textarea', 'select'].includes(element.localName)
+  if (isField && name === 'value' && (kind === 'expression' || element.localName !== 'input')) {
+    ;(element as HTMLInputElement).value = String(value ?? '')
+    return
+  }
+  if (isField && name === 'checked' && kind === 'expression') {
+    ;(element as HTMLInputElement).checked = value === true
+    return
+  }
+  const isText = /^(?:data|aria)-/.test(name)
+  if (value === undefined || value === null || (value === false && !isText)) return
+  element.setAttribute(name, value === true && !isText ? '' : String(value))
+}
+
+function argumentOf(argument: ModelArgument | undefined, scope: Scope, current: (kind: 'value' | 'checked') => unknown): unknown {
+  if (!argument) return undefined
+  return argument.kind === 'path' ? read(argument.path, scope) : current(argument.kind)
+}
+
+function read({ path }: ResolvedPath, scope: Scope): unknown {
+  const [first, ...rest] = path
+  return rest.reduce<unknown>((value, name) => (value as Record<string, unknown> | null | undefined)?.[name], scope.get(first))
+}
+
+function test(condition: ResolvedCondition, scope: Scope): boolean {
+  return Boolean(read(condition, scope)) !== condition.negated
+}
+
+function evaluate(condition: ResolvedCondition, scope: Scope): unknown {
+  return condition.negated ? test(condition, scope) : read(condition, scope)
+}
+

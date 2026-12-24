@@ -44,7 +44,9 @@ components/
 - The name is kebab-case with at least one hyphen (`app-button`). Exporters turn it
   into PascalCase where the framework wants it.
 - The component has exactly one root element: not text, `<slot>` or `<template>`.
-- `<script>`, `<style>`, inline `style` and native `on…` attributes are errors.
+- `<script>`, `<style>`, inline `style` and native `on…` attributes are errors, and so are
+  `ref`, `v-*` and `data-c-*`, which the exported code uses.
+- `<textarea>` has no content; its text is the `value` attribute.
 
 ## Props
 
@@ -116,6 +118,9 @@ See `examples/tab-bar`.
 Boolean attributes are the HTML list plus `hidden`. Written statically, they take no
 value: `disabled="false"` is an error, because HTML reads it as disabled.
 
+An expression in `value` or `checked` is the current state of a field. A static one is
+only its initial state.
+
 ## Conditionals
 
 `<template if="condition">…</template>`. There is no `else` in this version: write a
@@ -136,7 +141,8 @@ second `if` with the negated condition.
 - Each name appears at most once in a component.
 - A slot inside `each` is an error. To customize rows, use a component inside the list.
 - A component cannot ask whether a slot was filled. Hide an empty wrapper with CSS
-  (`.footer:empty { display: none }`); to be tested in phase 2.
+  (`.footer:empty { display: none }`).
+- A slot that was filled never shows its fallback, even if the content renders nothing.
 - Slot content belongs to whoever writes it: the component's scoped CSS does not
   reach it. Fallback content belongs to the component.
 
@@ -192,7 +198,8 @@ This affects rendering only. The source keeps its whitespace.
 
 ## Styles
 
-- `<name>.css` is plain CSS, scoped to the elements the component writes.
+- `<name>.css` is plain CSS, scoped to the elements the component writes. `@keyframes`
+  are scoped too.
 - Tokens are custom properties from `tokens.css`: `var(--color-accent)`.
 - A **variant** is a prop reflected in a `data-*` attribute and matched in CSS:
   `size: 'sm' | 'md' = 'md'`, `data-size="{size}"`, `.button[data-size='sm']`.
@@ -223,18 +230,29 @@ static HTML. Each case must satisfy the declared props, without unknown members.
 
 ## Exporter obligations
 
-The first two rows were observed by rendering the same markup in Vue 3 and React. The
-jq79 behavior comes from its documentation. The remaining rows are known framework
-behavior, to be tested in phase 2.
+Exporters and the preview work from the model that `compileProject` builds, which has
+whitespace, types and optional paths already resolved. `tests/parity` runs the preview,
+Vue and React in Chromium and compares DOM, pixels and events.
 
-| Case | Difference | Exporter must |
+| Case | Difference | What the exporter does |
 |---|---|---|
-| `{name}` ⏎ `<small>` | Vue keeps a space, React drops it, jq79 keeps all | React: emit `{" "}`; jq79: strip dropped whitespace |
-| `if="users.length"` | `0 && …` prints `0` in React | Emit a ternary |
-| Path through a missing value | Throws in Vue and React | Emit `?.` where the type is optional |
-| `on-input` with `value` | React expects `onChange` | Rename |
+| Whitespace | JSX drops line breaks, jq79 keeps all | Print text and its neighbors on one line; jq79: strip dropped whitespace |
+| `if="users.length"` | `0 && …` prints `0` in React | Ternary |
+| Path through a missing value | Throws in Vue and React | `?.` where a step is optional |
+| Missing optional boolean prop | Vue makes it `false` | Default of `undefined` |
+| Filled slot that renders nothing | Vue shows the fallback | Vue: an empty text in the slot |
+| `value` and `checked` without a listener | React warns | Empty `onChange` |
 | `<template if>`, `<template each>` | jq79 does not render a nested `<template>` | jq79: move the directive onto each child |
 | `<slot>` in `<table>` | jq79 parses as HTML, which moves it out of the table | jq79: unresolved, phase 5 |
+
+Known differences that remain. The first three are reported as warnings on export:
+
+- **Vue:** scoped styles also reach the root element of a child component.
+- **React:** `change` on a text field fires with every keystroke. Prefer `on-input`.
+- **React:** some DOM events do not exist, such as `fullscreenchange`.
+- **React:** `focus` and `blur` bubble, so on a container they also fire for its children.
+- **React:** a field with a `value` expression goes back to it if the parent does not
+  update it. In Vue and the preview the typed text stays.
 
 ## Examples
 
