@@ -66,10 +66,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "onesight-export"
+version = "0.0.0"
+dependencies = [
+ "indexmap",
+ "onesight-core",
+ "serde",
+]
+
+[[package]]
 name = "onesight-wasm"
 version = "0.0.0"
 dependencies = [
  "onesight-core",
+ "onesight-export",
  "serde",
  "serde_json",
  "wasm-bindgen",

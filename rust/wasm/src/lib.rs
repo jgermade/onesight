@@ -180,6 +180,12 @@ fn dispatch(name: &str, mut args: Arguments) -> Result<Value, Failure> {
             let KnownFiles { missing, unwritten, problems, .. } = reader;
             value(json!({ "css": css, "missing": missing, "unwritten": unwritten, "problems": problems }))
         }
+        #[cfg(feature = "export")]
+        "export" => {
+            let (target, source) = (args.take()?, args.take()?);
+            let project = model::compile_project(&source).map_err(|problems| Failure::new("Error", &problems[0].diagnostic.message))?;
+            value(onesight_export::export(target, &project)?)
+        }
         _ => Err(Failure::new("TypeError", format!("There is no function \"{name}\"."))),
     }
 }

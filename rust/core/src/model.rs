@@ -545,8 +545,8 @@ pub fn walk_model<'a>(nodes: &'a [ModelNode], visit: &mut impl FnMut(&'a ModelNo
     }
 }
 
-/// Names of the shared types that a component mentions in its own props and events.
-pub fn named_types(model: &ComponentModel) -> Vec<String> {
+/// Names of the shared types that some types mention.
+pub fn named_types<'a>(kinds: impl IntoIterator<Item = &'a Type>) -> Vec<String> {
     fn name_of(kind: &Type) -> Option<String> {
         match kind {
             Type::Array { of } => name_of(of),
@@ -555,7 +555,6 @@ pub fn named_types(model: &ComponentModel) -> Vec<String> {
             _ => None,
         }
     }
-    let events = model.events.values().flatten().map(|member| &member.kind);
-    let names: std::collections::BTreeSet<String> = model.props.iter().map(|prop| &prop.kind).chain(events).filter_map(name_of).collect();
+    let names: std::collections::BTreeSet<String> = kinds.into_iter().filter_map(name_of).collect();
     names.into_iter().collect()
 }

@@ -16,7 +16,7 @@ same input, and the old one is deleted when the new one gives the same output.
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 9a. Core (done) | `rust/core`, also as WebAssembly for the browser | The tests of the core, the exporters and the MCP server pass on it, and so does the comparison of both cores |
-| 9b. Exporters | Vue, React, Svelte, jq79 and Astro | The code of every example, and of the sites used as test bench, is identical |
+| 9b. Exporters (done) | Vue, React, Svelte, jq79 and Astro | The code of every example, and of the sites used as test bench, is identical |
 | 9c. Server | Files, HTTP, MCP and `--export`, with the editor in Vue on top | The tests of the editor and of the MCP server pass on it |
 | 9d. Editor | First screen, panels and, last, the canvas, in jq79 | The tests of the editor pass on it, with either server |
 | 9e. Change | Node and Vue are deleted | One binary does everything that both programs did |
@@ -26,7 +26,7 @@ gantt
     title Rust and jq79
     dateFormat YYYY-MM-DD
     Core      :done, a, 2027-05-01, 3d
-    Exporters :b, after a, 5d
+    Exporters :done, b, after a, 5d
     Server    :c, after b, 14d
     Editor    :d, after c, 30d
     Change    :e, after d, 3d

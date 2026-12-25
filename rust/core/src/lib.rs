@@ -19,7 +19,7 @@ pub mod rich_text;
 pub mod semantics;
 pub mod serializer;
 pub mod stylesheet;
-mod text;
+pub mod text;
 pub mod tree;
 pub mod types;
 pub mod validate;

@@ -58,8 +58,24 @@ export const compileProject: typeof Core.compileProject = (source) => {
   const result = call<any>('compileProject', source)
   if (!result.ok) return result
   const components = mapOf<any, Core.ComponentModel>(result.project.components, (model) => ({ ...model, events: eventsOf(model.events) }))
-  return { ok: true, project: { ...result.project, components } }
+  const project = { ...result.project, components }
+  sources.set(project, source)
+  return { ok: true, project }
 }
+
+/** What each project was compiled from: a model does not go back to Rust. */
+const sources = new WeakMap<Core.CompiledProject, Core.ProjectSource>()
+
+const exporter = (target: string) => (project: Core.CompiledProject): Core.ExportResult => {
+  const source = sources.get(project)
+  if (!source) throw new TypeError('Only a project compiled in Rust can be exported there.')
+  return call('export', target, source)
+}
+export const exportVue = exporter('vue')
+export const exportReact = exporter('react')
+export const exportSvelte = exporter('svelte')
+export const exportJq79 = exporter('jq79')
+export const exportAstro = exporter('astro')
 export const compileStatic: typeof Core.compileStatic = (html) => call('compileStatic', html)
 
 export const applyOperations: typeof Core.applyOperations = (project, component, operations) => call('applyOperations', project, component, operations)

@@ -33,7 +33,7 @@ Vue, React, Svelte, jq79, Vite and Playwright are development dependencies of th
 
 `rust/` has the stack that will take the place of this one, still without a program to run: see
 `rust-and-jq79.md` in the current plan. Until then a fix goes in both. `rust/core` is `core` in
-Rust, and `rust/wasm` makes it available to JavaScript.
+Rust, `rust/export` has the exporters, and `rust/wasm` makes both available to JavaScript.
 
 ## Commands
 
@@ -55,7 +55,8 @@ cargo test
 ```
 
 After `build.sh`, `ONESIGHT_CORE=rust npx vitest run packages tests/parity` runs the same tests on that
-core, and `tests/cores` compares both (`SEED` and `ROUNDS` change its input).
+core and its exporters, and `tests/cores` compares both stacks (`SEED` and `ROUNDS` change its input, and
+`PROJECT` is another directory of components for the exporters).
 
 Packages declare an `onesight-source` export condition, so checks and tests need no build.
 `vue-tsgo` checks the `.vue` files, because `vue-tsc` does not work with TypeScript 7. It
@@ -237,7 +238,7 @@ The verification commands are `check`, `test` and `build`, and the ones of `rust
 | `editor` | Iframe canvas, selection layer, panels | `core`, `render`, exporters |
 | `mcp` | Tools over `core`, and the only file system access | `core`, `render`, exporters, the built `editor` |
 
-In `rust/`, `core` depends on nothing in the repo and `wasm` on `core`. Its dependencies are the ones
+In `rust/`, `core` depends on nothing in the repo, `export` on `core`, and `wasm` on both. Its dependencies are the ones
 that [`deploymatic`](https://github.com/jgermade/deploymatic) uses where both need the same.
 
 Ask before: adding a dependency, adding syntax to the format, or adding a package.

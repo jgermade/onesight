@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "wasm"]
+members = ["core", "export", "wasm"]
 
 [workspace.package]
 version = "0.0.0"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 onesight-core = { path = "core" }
+onesight-export = { path = "export" }
 indexmap = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

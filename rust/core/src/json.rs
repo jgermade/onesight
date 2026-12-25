@@ -55,7 +55,7 @@ fn print_line(value: &Value) -> String {
 }
 
 /// A text as JSON writes it.
-pub(crate) fn quote(text: &str) -> String {
+pub fn quote(text: &str) -> String {
     Value::String(text.into()).to_string()
 }
 
