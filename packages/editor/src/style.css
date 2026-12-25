@@ -144,7 +144,7 @@ ul { list-style: none; }
 .inspector > .note { padding-top: 12px; }
 .group { display: grid; gap: 6px; padding: 10px 12px; }
 .group:has(> h3) { border-top: 1px solid var(--line); }
-.inspector > header + .group { border-top: 0; }
+.inspector > header + .group, .inspector > header + * > .group:first-child { border-top: 0; }
 .value { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: center; }
 .value.stacked { grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .new small { grid-column: 1 / -1; color: var(--muted); }

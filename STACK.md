@@ -71,7 +71,8 @@ The last one runs the same tests on the server in Rust. It drives Chromium itsel
 anyway, and says what it lacks when it is needed.
 
 The editor is being written again in jq79, in `packages/editor` too (`*.html` in `src/`). `ONESIGHT_EDITOR=jq79` builds
-what is already there in place of the same in Vue, and works for the tests as well:
+what is already there in place of the same in Vue, and works for the tests as well. `bridge.ts` puts those panels in
+the page that is still in Vue. A fix goes in both:
 
 ```bash
 ONESIGHT_EDITOR=jq79 npx vitest run tests/editor

@@ -1,0 +1,117 @@
+<script :setup="{ element, css, offered, spaces, rendered }: Props" lang="ts">
+  import type { Offered } from './design'
+  import type { Rendered } from './rendered'
+  import type { Target } from './rules'
+
+  type Space = 'margin' | 'padding'
+  interface Rule { readonly target: Target; readonly declarations: ReadonlyMap<string, string> }
+  interface Props {
+    element: Element
+    css: string
+    /** Spaces of the design system. */
+    offered: readonly Offered[]
+    /** The rule to change for each of them, with what it has. */
+    spaces: Readonly<Record<Space, Rule>>
+    /** What it measures is another when this is. */
+    rendered: Rendered
+  }
+
+  const TokenChips = await import('./TokenChips.html')
+  const TypedInput = await import('./TypedInput.html')
+  const { changeOf, FAMILIES, lengthOf, partsFor, pixelsOf, removalOf, valuesIn } = await import('./box-values')
+
+  const SIDES = ['top', 'right', 'bottom', 'left']
+  const KINDS: Space[] = ['margin', 'padding']
+
+  const styleNow = (): CSSStyleDeclaration => element.ownerDocument.defaultView!.getComputedStyle(element)
+  const shown = (property: string, ..._: readonly unknown[]): string => String(Math.round(Number.parseFloat(styleNow().getPropertyValue(property)) || 0))
+  const sizeOf = (of: Element, ..._: readonly unknown[]): string => {
+    const { width, height } = of.getBoundingClientRect()
+    return `${Math.round(width)} × ${Math.round(height)}`
+  }
+  const sizes = (): { root: number; own: number } => ({
+    root: Number.parseFloat(element.ownerDocument.defaultView!.getComputedStyle(element.ownerDocument.documentElement).fontSize), own: Number.parseFloat(styleNow().fontSize),
+  })
+  $: written = $raw({ margin: valuesIn('margin', spaces.margin.declarations), padding: valuesIn('padding', spaces.padding.declarations) })
+
+  /** Where the next value goes. */
+  let focused: { kind: Space; part: number } | undefined
+  /** The name of a value has no room here: its size is shown. The name is in the title and under the drawing. */
+  const short = (kind: Space, part: number, ..._: readonly unknown[]): string => {
+    const value = written[kind][part] ?? ''
+    return value.startsWith('var(') ? shown(FAMILIES[kind].parts[part]!) : value
+  }
+  /** The keys that were held when the value was given, as with the handles of the canvas. */
+  let held = { shift: false, ctrl: false }
+
+  const set = (kind: Space, part: number, text: string): void => {
+    const property = FAMILIES[kind].parts[part]!
+    const { target, declarations } = spaces[kind]
+    const before = written[kind][part]
+    // Without a unit, they are pixels, in the unit that was there.
+    const value = /^-?[\d.]+$/.test(text) ? lengthOf(Number(text), before, sizes()) : text
+    const parts = partsFor(kind, part, held)
+    held = { shift: false, ctrl: false }
+    if (value === '') {
+      if (before === undefined) return
+      $emit('change', { target, declarations: removalOf(kind, declarations, parts) })
+      return
+    }
+    if (!CSS.supports(property, value)) $emit('wrong', { property, value })
+    else $emit('change', { target, declarations: changeOf(kind, declarations, parts, value) })
+  }
+
+  const placeOf = (event: Event): { kind: Space; part: number } => {
+    const index = [...(event.currentTarget as Element).querySelectorAll('input')].indexOf(event.target as HTMLInputElement)
+    return { kind: KINDS[Math.floor(index / 4)]!, part: index % 4 }
+  }
+  /** What is typed takes the place of what was there. */
+  const onFocus = (event: FocusEvent): void => {
+    focused = placeOf(event)
+    ;(event.target as HTMLInputElement).select()
+  }
+  const pick = (reference: string): void => {
+    if (focused) set(focused.kind, focused.part, reference)
+  }
+
+  /** The last step of the arrows. A key that is held goes faster than the steps are saved. */
+  let stepped: { property: string; to: number; at: number } | undefined
+
+  const onKeydown = (event: KeyboardEvent): void => {
+    const input = event.target as HTMLInputElement
+    const { kind, part } = placeOf(event)
+    const step = { ArrowUp: 1, ArrowDown: -1 }[event.key]
+    if (step === undefined) stepped = undefined
+    if (event.key === 'Enter') {
+      held = { shift: event.shiftKey, ctrl: event.ctrlKey || event.metaKey }
+      // Without a change there would be no event, and the other sides can still need it.
+      if (held.shift || held.ctrl) {
+        event.preventDefault()
+        const text = input.value.trim() || input.placeholder
+        set(kind, part, text === short(kind, part) ? written[kind][part] ?? text : text)
+      }
+    } else if (step !== undefined) {
+      event.preventDefault()
+      const property = FAMILIES[kind].parts[part]!
+      const now = stepped?.property === property && event.timeStamp - stepped.at < 1000 ? stepped.to : pixelsOf(input.value || input.placeholder, sizes()) ?? Number(shown(property))
+      const next = now + step * (event.shiftKey ? 10 : 1)
+      if (kind === 'padding' && next < 0) return
+      stepped = { property, to: next, at: event.timeStamp }
+      set(kind, part, String(next))
+    }
+  }
+</script>
+
+<div class="drawing" role="group" aria-label="Space around and inside" @keydown="onKeydown" @focusin="onFocus" @focusout="focused = undefined">
+  <div :each="kind in KINDS" :key="kind" style="display: contents">
+    <span class="ring" :class="kind">{{ kind }}</span>
+    <TypedInput
+      :each="side, index in SIDES" :key="side" :look="[kind, side, { has: written[kind][index] !== undefined }]" :now="short(kind, index, css, rendered)"
+      :placeholder="shown(`${kind}-${side}`, css, rendered)" :label="`${kind === 'margin' ? 'Margin' : 'Padding'} ${side}`" :title="written[kind][index]"
+      @commit="set(kind, index, $event.detail)"
+    />
+  </div>
+  <span class="core">{{ sizeOf(element, css, rendered) }}</span>
+</div>
+<TokenChips :if="focused && offered.length > 0" :kind="'space'" :items="offered" :now="written[focused.kind][focused.part] ?? ''" @pick="pick($event.detail)" />
+<p class="hint">Shift+Enter: the four sides. Ctrl+Enter: also the opposite.</p>

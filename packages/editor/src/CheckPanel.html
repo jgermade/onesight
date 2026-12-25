@@ -1,0 +1,88 @@
+<!-- What an automatic check of accessibility finds, with every example. It checks again after each change. -->
+<script :setup="{ component, revision, width, language, chosen, labelOf }: Props" lang="ts">
+  import type { NodePath } from '@onesight/core'
+
+  interface Props { component: string; revision: string | undefined; width: number; language: string | undefined; chosen: NodePath | undefined; labelOf: (path: NodePath) => string }
+  interface Finding {
+    readonly rule: string
+    readonly outcome: 'violation' | 'incomplete'
+    readonly impact?: string
+    readonly help: string
+    readonly wcag: readonly string[]
+    readonly node: NodePath
+    /** Component that writes the element. */
+    readonly writer?: string
+    readonly message?: string
+    readonly fixtures: readonly string[]
+  }
+
+  const AppIcon = await import('./AppIcon.html')
+
+  let findings: readonly Finding[] | undefined
+  let problem: string | undefined
+  let isBusy = false
+
+  const { schedule, stop } = (() => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let latest = 0
+    let checked: string | undefined
+
+    const check = async (): Promise<void> => {
+      const request = ++latest
+      try {
+        const response = await fetch('/api/check', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ component, width: Math.max(100, Math.round(width)), language: language ?? null }),
+        })
+        const answer = (await response.json()) as readonly Finding[] | { error: string }
+        if (request !== latest) return
+        problem = 'error' in answer ? answer.error : undefined
+        findings = 'error' in answer ? undefined : $raw(answer)
+      } catch {
+        if (request === latest) problem = 'It was not checked: there is no connection.'
+      }
+      if (request === latest) isBusy = false
+    }
+    const stop = (): void => {
+      latest++
+      clearTimeout(timer)
+    }
+    const schedule = (name: string, ..._: readonly unknown[]): void => {
+      const isFirst = checked === undefined
+      if (checked !== name) findings = undefined
+      checked = name
+      isBusy = true
+      stop()
+      // Several changes in a row are checked once.
+      timer = setTimeout(check, isFirst ? 0 : 600)
+    }
+    return { schedule, stop }
+  })()
+  $: schedule(component, revision, width, language)
+  $destroyed(stop)
+
+  const go = ({ node, writer }: Finding): void => {
+    if (writer !== undefined && writer !== component) $emit('enter', writer)
+    else $emit('select', node)
+  }
+  const count = (outcome: Finding['outcome']): number => findings?.filter((finding) => finding.outcome === outcome).length ?? 0
+  const isCurrent = ({ node, writer }: Finding): boolean => chosen?.join('.') === node.join('.') && (writer ?? component) === component
+</script>
+
+<section class="check-panel" aria-label="Accessibility">
+  <header>
+    <h2>Accessibility</h2>
+    <span role="status">{{ isBusy ? 'Checking…' : findings ? `${count('violation')} to fix, ${count('incomplete')} to review` : '' }}</span>
+    <button type="button" aria-label="Close the accessibility check" @click="$emit('close')">×</button>
+  </header>
+  <p :if="problem" class="problem" role="alert">{{ problem }}</p>
+  <p :elseif="findings?.length === 0" class="note"><AppIcon name="check" />Nothing found. A person still has to try it: a check finds only part of the problems.</p>
+  <ul :elseif="findings">
+    <li :each="finding in findings">
+      <button type="button" :class="finding.outcome" :aria-current="isCurrent(finding)" :title="finding.message" @click="go(finding)">
+        <b>{{ finding.outcome === 'violation' ? finding.impact ?? 'problem' : 'review' }}</b>
+        <span>{{ finding.help }}<small :if="finding.writer && finding.writer !== component"> In {{ finding.writer }}.</small><small :else> {{ labelOf(finding.node) }}</small></span>
+        <small>{{ finding.wcag.length > 0 ? `WCAG ${finding.wcag.join(', ')} · ` : '' }}{{ finding.fixtures.join(', ') }}</small>
+      </button>
+    </li>
+  </ul>
+</section>

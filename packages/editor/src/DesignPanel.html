@@ -1,0 +1,225 @@
+<script :setup="{ values, brand }: { values: readonly DesignValue[]; brand: Brand | undefined }" lang="ts">
+  import type { ValueGroup, ValueKind } from './design'
+  import type { Brand, DesignValue, NameChange, ValueChange } from './project'
+
+  const AppIcon = await import('./AppIcon.html')
+  const NameChanger = await import('./NameChanger.html')
+  const TypedInput = await import('./TypedInput.html')
+  const { isValueName, kindOf, pixelsIn, resolveValue, shortLength } = await import('./design')
+  const every = $raw((await import('./design')).VALUE_GROUPS)
+  const { newId, styleOf } = await import('./markup')
+  const id = newId()
+
+  interface Shown extends DesignValue { readonly resolved: string; readonly kind: ValueKind }
+  $: texts = new Map(values.map(({ name, value }) => [name, value]))
+  const shownOf = (item: DesignValue): Shown => {
+    const resolved = resolveValue(item.value, texts)
+    return { ...item, resolved, kind: kindOf(item.name, resolved) }
+  }
+  $: shown = $raw(values.map(shownOf))
+  /** Lengths go from the smallest, wherever they are written. */
+  const sorted = (kind: ValueKind, items: Shown[]): Shown[] =>
+    (['space', 'radius', 'size', 'width'].includes(kind) ? items.sort((a, b) => pixelsIn(a.resolved) - pixelsIn(b.resolved)) : items)
+  $: groups = $raw(every.map((group) => ({ ...group, items: sorted(group.kind, shown.filter(({ kind }) => kind === group.kind)) }))
+    .filter(({ kind, items }) => items.length > 0 || !['width', 'other'].includes(kind)))
+
+  let chosenName: string | undefined
+  /** Whether a value of the brand is changed only in this project. */
+  let isOnlyHere = false
+  let wrong: string | undefined
+  /** Whether the chosen one is getting another name, or going away. */
+  let naming: 'rename' | 'remove' | undefined
+  /** The chosen one, if it is of this kind. */
+  const chosenIn = (kind: ValueKind): readonly Shown[] => $raw(shown.filter((item) => item.name === chosenName && item.kind === kind))
+  const startNaming = (what: 'rename' | 'remove'): void => {
+    naming = naming === what ? undefined : what
+  }
+  const { setName, onValues, onChosen } = (() => {
+    let renamed: { name: string; to: string } | undefined
+    let last: string | undefined
+    return {
+      setName: (change: NameChange): void => {
+        // It stays chosen with its new name, if it is saved.
+        if (change.action === 'rename') renamed = change
+        $emit('name', change)
+      },
+      onValues: (now: readonly DesignValue[]): void => {
+        const change = renamed
+        renamed = undefined
+        wrong = undefined
+        if (change && chosenName === change.name && now.some(({ name }) => name === change.to)) chosenName = change.to
+      },
+      onChosen: (name: string | undefined): void => {
+        if (name !== last) naming = wrong = undefined
+        last = name
+      },
+    }
+  })()
+  $: onValues(values)
+  $: onChosen(chosenName)
+  /** The ones that can take its place. */
+  const othersLike = ({ name, kind }: Shown): string[] => $raw(shown.filter((item) => item.kind === kind && item.name !== name).map((item) => item.name))
+  const choose = async (name: string): Promise<void> => {
+    chosenName = chosenName === name ? undefined : name
+    isOnlyHere = false
+    adding = undefined
+    $emit('preview')
+    // Its fields are under the others of its kind, which can be many.
+    await $tick()
+    $self('.editor')?.scrollIntoView({ block: 'nearest' })
+  }
+
+  /** The property that would take it, to refuse what is not a value. */
+  const PROPERTY: Partial<Record<ValueKind, string>> = {
+    color: 'color', space: 'width', radius: 'border-radius', size: 'font-size', font: 'font-family', shadow: 'box-shadow', width: 'width',
+  }
+  const ARTICLES: Record<ValueKind, string> = {
+    color: 'a color', space: 'a space', radius: 'a corner', size: 'a text size', font: 'a font', shadow: 'a shadow', width: 'a width', other: 'a value',
+  }
+  const isValue = (kind: ValueKind, value: string): boolean => {
+    const property = PROPERTY[kind]
+    return value !== '' && (property === undefined || CSS.supports(property, resolveValue(value, texts)))
+  }
+  const save = (item: Shown, value: string): void => {
+    if (value === item.value) return void $emit('preview')
+    if (!isValue(item.kind, value)) {
+      wrong = `"${value}" does not work as ${ARTICLES[item.kind]}.`
+      return void $emit('preview')
+    }
+    $emit('save', [{ name: item.name, before: item.value, value, ...(isOnlyHere && item.place === 'brand' && { here: true }) }])
+  }
+  const remove = ({ name, value }: Shown): void => {
+    chosenName = undefined
+    $emit('save', [{ name, before: value, value: null }])
+  }
+
+  /** What the color field of the browser takes. The transparency is kept apart. */
+  const hexOf = (color: string): string => {
+    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
+    context.fillStyle = color
+    context.fillRect(0, 0, 1, 1)
+    const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data
+    const isClear = alpha! > 0 && alpha! < 255
+    return `#${[r, g, b].map((part) => Math.min(255, part!).toString(16).padStart(2, '0')).join('')}${isClear ? alpha!.toString(16).padStart(2, '0') : ''}`
+  }
+  const picked = (item: Shown, event: Event): string => (event.currentTarget as HTMLInputElement).value + hexOf(item.resolved).slice(7)
+
+  /** Only a plain length can be pulled. */
+  const isPlain = ({ kind, value }: Shown): boolean => ['space', 'radius', 'size', 'width'].includes(kind) && /^[\d.]+(?:px|rem|em)$/.test(value)
+  const limitOf = ({ kind, value }: Shown): number => Math.max(({ space: 128, radius: 48, size: 96, width: 1600 } as Partial<Record<ValueKind, number>>)[kind] ?? 100, pixelsIn(value))
+  const pulled = ({ value }: Shown, event: Event): string => {
+    const pixels = Number((event.currentTarget as HTMLInputElement).value)
+    const unit = /[a-z]+$/.exec(value)![0]
+    return `${unit === 'px' ? pixels : Number((pixels / 16).toFixed(4))}${unit}`
+  }
+
+  let adding: ValueKind | undefined
+  let newName = ''
+  let newValue = ''
+  const startAdding = async (group: ValueGroup): Promise<void> => {
+    chosenName = undefined
+    adding = adding === group.kind ? undefined : group.kind
+    newName = group.prefix
+    newValue = group.initial
+    wrong = undefined
+    await $tick()
+    const field = $self<HTMLInputElement>(`#${id}-name`)
+    field?.focus()
+    field?.setSelectionRange(group.prefix.length, group.prefix.length)
+  }
+  const add = (kind: ValueKind): void => {
+    const [name, value] = [newName.trim(), newValue.trim()]
+    if (!isValueName(name) || name.endsWith('-')) wrong = 'Give it a name, such as --color-accent.'
+    else if (texts.has(name)) wrong = `There is already a "${name}".`
+    else if (!isValue(kind, value)) wrong = `"${value}" does not work as ${ARTICLES[kind]}.`
+    else {
+      adding = undefined
+      chosenName = name
+      $emit('save', [{ name, before: null, value }])
+    }
+  }
+  const scaleOf = ({ prefix, scale = [] }: ValueGroup): ValueChange[] =>
+    scale.filter(([name]) => !texts.has(prefix + name)).map(([name, value]) => ({ name: prefix + name, before: null, value }))
+
+  /** How a value is seen in its tile. */
+  const lookOf = ({ kind, resolved }: Shown): Record<string, string> => {
+    if (kind === 'color') return { background: resolved }
+    if (kind === 'radius') return { 'border-top-left-radius': resolved }
+    if (kind === 'shadow') return { 'box-shadow': resolved }
+    if (kind === 'space') return { width: `${Math.min(64, pixelsIn(resolved))}px` }
+    if (kind === 'size') return { 'font-size': `${Math.min(34, pixelsIn(resolved))}px` }
+    return kind === 'font' ? { 'font-family': resolved } : {}
+  }
+  const labelOf = (name: string, prefix: string): string => (name.startsWith(prefix) && name !== prefix ? name.slice(prefix.length) : name.slice(2))
+</script>
+
+<div class="design">
+  <header><h2>Design values</h2></header>
+  <slot></slot>
+  <p class="note">Every component that uses one changes with it. The menus offer them.</p>
+  <div :if="values.length === 0" class="group"><button type="button" class="action primary" @click="$emit('save', every.flatMap(scaleOf))">Start with usual values of every kind</button></div>
+  <section :each="group in groups" :key="group.kind" class="group" :aria-label="group.title">
+    <div class="title">
+      <h3>{{ group.title }}</h3>
+      <button type="button" :aria-expanded="adding === group.kind" :aria-label="`Add to ${group.title}`" @click="startAdding(group)">Add</button>
+    </div>
+    <div :if="group.items.length > 0" class="tiles" :class="group.kind">
+      <button
+        :each="item in group.items" :key="item.name" type="button" class="tile" :aria-label="item.name" :aria-expanded="chosenName === item.name"
+        :title="`${item.name}: ${item.value}`" @click="choose(item.name)"
+      >
+        <span class="sight" :class="item.kind" aria-hidden="true">
+          <b :if="item.kind === 'size' || item.kind === 'font'" :style="styleOf(lookOf(item))">Aa</b>
+          <small :elseif="item.kind === 'width' || item.kind === 'other'">{{ shortLength(item.resolved) }}</small>
+          <i :else :style="styleOf(lookOf(item))"></i>
+        </span>
+        <span class="name"><AppIcon :if="item.place === 'brand'" name="brand" />{{ labelOf(item.name, group.prefix) }}</span>
+      </button>
+    </div>
+    <button :elseif="group.scale && adding !== group.kind" type="button" class="action" @click="$emit('save', scaleOf(group))">Start with a usual set</button>
+
+    <form :if="adding === group.kind" class="editor" :aria-label="`New in ${group.title}`" @submit.prevent="add(group.kind)">
+      <div class="value"><label :for="`${id}-name`">Name</label><input :id="`${id}-name`" :value="newName" autocomplete="off" spellcheck="false" @input="newName = $event.target.value"></div>
+      <div class="value" :class="{ colored: group.kind === 'color' }">
+        <label :for="`${id}-value`">Value</label>
+        <input :if="group.kind === 'color'" :value="newValue" type="color" class="color" aria-label="Pick the color" @input="newValue = $event.target.value">
+        <input :id="`${id}-value`" :value="newValue" autocomplete="off" spellcheck="false" @input="newValue = $event.target.value">
+      </div>
+      <p :if="wrong" class="problem" role="alert">{{ wrong }}</p>
+      <button type="submit" class="action">Create</button>
+    </form>
+
+    <div :each="chosen in chosenIn(group.kind)" :key="chosen.name" class="editor" role="group" :aria-label="chosen.name">
+      <div class="titled">
+        <strong>{{ chosen.name }}</strong>
+        <span class="tools">
+          <button type="button" aria-label="Rename" title="Rename" :aria-pressed="naming === 'rename'" @click="startNaming('rename')"><AppIcon name="pencil" /></button>
+          <button :if="chosen.place !== 'project' || chosen.brandValue === undefined" type="button" aria-label="Delete" title="Delete" :aria-pressed="naming === 'remove'" @click="startNaming('remove')"><AppIcon name="trash" /></button>
+        </span>
+      </div>
+      <NameChanger :each="what in naming ? [naming] : []" :key="what" :kind="'value'" :name="chosen.name" :what="what" :others="othersLike(chosen)" @change="setName($event.detail)" @cancel="naming = undefined" />
+      <div class="value" :class="{ colored: chosen.kind === 'color' }">
+        <label :for="`${id}-now`">Value</label>
+        <input
+          :if="chosen.kind === 'color'" type="color" class="color" :aria-label="`Pick ${chosen.name}`" :value="hexOf(chosen.resolved).slice(0, 7)"
+          @input="$emit('preview', { name: chosen.name, value: picked(chosen, $event) })" @change="save(chosen, picked(chosen, $event))"
+        >
+        <TypedInput :id="`${id}-now`" :now="chosen.value" @commit="save(chosen, $event.detail)" />
+      </div>
+      <label :if="isPlain(chosen)" class="range">
+        <input
+          type="range" min="0" :max="limitOf(chosen)" :value="pixelsIn(chosen.value)" :aria-label="`Size of ${chosen.name}`"
+          @input="$emit('preview', { name: chosen.name, value: pulled(chosen, $event) })" @change="save(chosen, pulled(chosen, $event))"
+        >
+        <output>{{ shortLength(chosen.value) }}px</output>
+      </label>
+      <p :if="wrong" class="problem" role="alert">{{ wrong }}</p>
+      <div class="uses">
+        <span class="hint">{{ chosen.uses === 0 ? 'Not used yet.' : `Used ${chosen.uses} ${chosen.uses === 1 ? 'time' : 'times'}.` }}</span>
+        <button :if="chosen.place === 'project' && chosen.brandValue !== undefined" type="button" class="action" @click="remove(chosen)">Back to the brand</button>
+      </div>
+      <label :if="chosen.place === 'brand'" class="check"><input type="checkbox" :checked="isOnlyHere" @change="isOnlyHere = $event.target.checked">Change it only in this project</label>
+      <button :elseif="brand && chosen.place === 'project'" type="button" class="action" @click="$emit('share', chosen.name)">Share it with the brand</button>
+    </div>
+  </section>
+</div>

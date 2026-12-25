@@ -18,7 +18,7 @@ same input, and the old one is deleted when the new one gives the same output.
 | 9a. Core (done) | `rust/core`, also as WebAssembly for the browser | The tests of the core, the exporters and the MCP server pass on it, and so does the comparison of both cores |
 | 9b. Exporters (done) | Vue, React, Svelte, jq79 and Astro | The code of every example, and of the sites used as test bench, is identical |
 | 9c. Server (done) | Files, HTTP, MCP and `--export`, with the editor in Vue on top | The tests of the editor and of the MCP server pass on it |
-| 9d. Editor | First screen (done), panels and, last, the canvas, in jq79 | The tests of the editor pass on it, with either server |
+| 9d. Editor | First screen (done), panels (done) and, last, the canvas, in jq79 | The tests of the editor pass on it, with either server |
 | 9e. Change | Node and Vue are deleted | One binary does everything that both programs did |
 
 ```mermaid

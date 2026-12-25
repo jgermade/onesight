@@ -1,0 +1,79 @@
+<script :setup="{ label, now, look, placeholder, options, kind, offered, multiline, swatch }: Props" lang="ts">
+  import type { Offered, ValueKind } from './design'
+
+  interface Props {
+    label: string
+    now: string
+    look?: string
+    placeholder?: string | undefined
+    /** Suggestions. */
+    options?: readonly string[] | undefined
+    /** Values of the design system, shown while it is being changed. */
+    kind?: ValueKind | undefined
+    offered?: readonly Offered[]
+    multiline?: boolean
+    /** The color that the element has, to show it. */
+    swatch?: string | undefined
+  }
+
+  const TokenChips = await import('./TokenChips.html')
+  const { newId } = await import('./markup')
+  const id = newId()
+  let isFocused = false
+  let draft: string = now
+
+  // In a function, because what follows a change from outside must not wait for the rest.
+  const { follow, onInput, commit, pick, onKeydown } = (() => {
+    let isDirty = false
+    const commit = (): void => {
+      if (!isDirty) return
+      isDirty = false
+      $emit('commit', draft)
+    }
+    return {
+      commit,
+      // A change from outside does not take away what someone is typing.
+      follow: (text: string): void => { if (!isDirty) draft = text },
+      onInput: (event: Event): void => {
+        draft = (event.currentTarget as HTMLInputElement | HTMLTextAreaElement).value
+        isDirty = draft !== now
+      },
+      pick: (reference: string): void => {
+        draft = reference
+        isDirty = reference !== now
+        commit()
+      },
+      onKeydown: (event: KeyboardEvent): void => {
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+          event.preventDefault()
+          commit()
+        } else if (event.key === 'Escape' && isDirty) {
+          event.stopPropagation()
+          draft = now
+          isDirty = false
+        } else if ((event.ctrlKey || event.metaKey) && 'zy'.includes(event.key.toLowerCase()) && isDirty) {
+          // The browser undoes the typing; the project is not involved yet.
+          event.stopPropagation()
+        }
+      },
+    }
+  })()
+  $: follow(now)
+
+  const leave = (): void => {
+    isFocused = false
+    commit()
+  }
+</script>
+
+<div class="value" :class="[look, { colored: swatch }]">
+  <label :for="id">{{ label }}</label>
+  <span :if="swatch" class="color" aria-hidden="true"><i :style="`background: ${swatch}`"></i></span>
+  <textarea :if="multiline" :id="id" rows="3" :value="draft" @input="onInput" @blur="commit()" @keydown="onKeydown"></textarea>
+  <input
+    :else :id="id" type="text" autocomplete="off" spellcheck="false" :value="draft" :placeholder="placeholder"
+    :list="options?.length ? `${id}-options` : undefined" @input="onInput" @focus="isFocused = true" @blur="leave()" @keydown="onKeydown"
+  >
+  <TokenChips :if="!multiline && isFocused && kind && offered?.length" :kind="kind" :items="offered" :now="draft" @pick="pick($event.detail)" />
+  <datalist :if="!multiline && options?.length" :id="`${id}-options`"><option :each="option in options" :key="option" :value="option"></option></datalist>
+</div>

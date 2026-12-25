@@ -1,0 +1,23 @@
+<!-- Its keys and its focus are heard in what is around it. -->
+<script :setup="{ now, id, label, placeholder, title, look }: { now: string; id?: string; label?: string; placeholder?: string; title?: string; look?: unknown }" lang="ts">
+  let draft: string = now
+  const { follow, onInput, onChange } = (() => {
+    let isTyping = false
+    return {
+      // A change from outside does not take away what someone is typing.
+      follow: (text: string): void => { if (!isTyping) draft = text },
+      onInput: (event: Event): void => {
+        draft = (event.currentTarget as HTMLInputElement).value
+        isTyping = true
+      },
+      /** What is not right stays there, to be corrected. */
+      onChange: (): void => {
+        isTyping = false
+        $emit('commit', draft.trim())
+      },
+    }
+  })()
+  $: follow(now)
+</script>
+
+<input type="text" :id="id" :class="look" :value="draft" :aria-label="label" :placeholder="placeholder" :title="title" autocomplete="off" spellcheck="false" @input="onInput" @change="onChange">

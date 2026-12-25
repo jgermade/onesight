@@ -1,0 +1,14 @@
+<!-- The values of the design system for a field, at one click. -->
+<script :setup="{ kind, items, now }: { kind: ValueKind; items: readonly Offered[]; now: string }" lang="ts">
+  import type { Offered, ValueKind } from './design'
+
+  const { shortLength } = await import('./design')
+</script>
+
+<!-- The field keeps the focus. -->
+<div class="tokens" role="group" aria-label="Design values" @pointerdown="$event.preventDefault()">
+  <button
+    :each="item in items" :key="item.name" type="button" tabindex="-1" :title="`${item.name}: ${item.resolved}`" :aria-label="item.name" :aria-pressed="now === item.reference"
+    :class="{ dye: kind === 'color' }" @click="$emit('pick', item.reference)"
+  ><i :if="kind === 'color'" :style="`background: ${item.resolved}`"></i><span :else aria-hidden="true">{{ shortLength(item.resolved) }}</span></button>
+</div>

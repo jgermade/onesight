@@ -1,0 +1,82 @@
+<script :setup="{ rows, chosen, hovered, place, holds }: Props" lang="ts">
+  import type { Place } from './place'
+  import type { Row } from './tree'
+
+  interface Props { rows: readonly Row[]; chosen: string | undefined; hovered: string | undefined; place: Place | undefined; holds: (row: Row) => boolean }
+
+  const AppIcon = await import('./AppIcon.html')
+  const { iconOfRow } = await import('./icons')
+  const { chooseEffect, dragged, endDrag, startDrag } = await import('./place')
+  const { contains, idOf } = await import('./tree')
+
+  const onDragstart = (event: DragEvent, row: Row): void => {
+    // The root element stays where it is.
+    if (row.path.length < 2) return event.preventDefault()
+    $emit('select', row.id)
+    startDrag(event, { label: row.name, tag: row.name, path: row.path })
+  }
+
+  const onDragover = (event: DragEvent, row: Row): void => {
+    chooseEffect(event)
+    if (!dragged.value) return
+    const { top, height } = (event.currentTarget as HTMLElement).getBoundingClientRect()
+    const at = (event.clientY - top) / height
+    const kind = holds(row) && (row.path.length < 2 || (at > 0.25 && at < 0.75)) ? 'inside' : at < 0.5 ? 'before' : 'after'
+    $emit('place', { kind, path: row.path })
+  }
+
+  const dropClass = (row: Row): string => (place && idOf(place.path) === row.id ? `drop-${place.kind}` : '')
+
+  const targetOf = (key: string): Row | undefined => {
+    const index = rows.findIndex(({ id }) => id === chosen)
+    const row = rows[index]
+    const next = rows[index + 1]
+    if (key === 'ArrowDown') return next
+    if (key === 'ArrowUp') return index === -1 ? rows.at(-1) : rows[index - 1]
+    if (key === 'ArrowLeft') return row && rows.find(({ id }) => id === idOf(row.path.slice(0, -1)))
+    if (key === 'ArrowRight') return row && next && contains(row.path, next.path) ? next : undefined
+    return key === 'Home' ? rows[0] : rows.at(-1)
+  }
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return
+    if (!['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const target = targetOf(event.key)
+    if (target) $emit('select', target.id)
+  }
+
+  const show = (() => {
+    let isFirst = true
+    return async (_: string | undefined): Promise<void> => {
+      if (isFirst) return void (isFirst = false)
+      await $tick()
+      const list = $self('ul')
+      const row = list?.querySelector<HTMLElement>('[aria-selected="true"]')
+      row?.scrollIntoView({ block: 'nearest' })
+      // Follow the selection with the focus only when the tree already has it.
+      if (row && list?.contains(document.activeElement)) row.focus()
+    }
+  })()
+  $: show(chosen)
+</script>
+
+<ul class="tree" role="tree" aria-label="Nodes" @keydown="onKeydown" @pointerleave="$emit('hover')" @dragover="$event.preventDefault()" @drop.prevent="$emit('drop')">
+  <li
+    :each="row, index in rows"
+    :key="row.id"
+    role="treeitem"
+    class="row"
+    :class="[row.kind, { hovered: row.id === hovered }, dropClass(row)]"
+    :style="`--depth: ${row.path.length - 1}`"
+    :aria-level="row.path.length"
+    :aria-selected="row.id === chosen"
+    :tabindex="row.id === chosen || (chosen === undefined && index === 0) ? 0 : -1"
+    :data-node="row.id"
+    :draggable="row.path.length > 1"
+    @dragstart="onDragstart($event, row)"
+    @dragend="endDrag()"
+    @dragover="onDragover($event, row)"
+    @click="$emit('select', row.id)"
+    @pointerenter="$emit('hover', row.id)"
+  ><AppIcon :name="iconOfRow(row)" /><span class="name">{{ row.name }}</span><span :if="row.detail" class="detail">{{ row.detail }}</span></li>
+</ul>

@@ -1,0 +1,28 @@
+<script :setup="{ components, thumbs }: { components: readonly PaletteItem[]; thumbs: Thumbs | undefined }" lang="ts">
+  import type { PaletteItem } from './palette'
+  import type { Thumbs } from './thumbs'
+
+  const AppIcon = await import('./AppIcon.html')
+  const ComponentThumb = await import('./ComponentThumb.html')
+  const { iconOfTag } = await import('./icons')
+  const elements = $raw((await import('./palette')).ELEMENTS)
+  const { endDrag, startDrag } = await import('./place')
+
+  $: usable = $raw(components.filter(({ problem }) => problem === undefined))
+  $: others = $raw(components.filter(({ problem }) => problem !== undefined))
+</script>
+
+<div class="palette" role="group" aria-label="Insert">
+  <button
+    :each="item in elements" :key="item.label" type="button" draggable="true"
+    @click="$emit('insert', item)" @dragstart="startDrag($event, item)" @dragend="endDrag()"
+  ><AppIcon :name="iconOfTag(item.tag)" /><span>{{ item.label }}</span></button>
+  <div :each="item in usable" :key="item.label" class="card">
+    <ComponentThumb :name="item.tag" :thumbs="thumbs" />
+    <button type="button" draggable="true" @click="$emit('insert', item)" @dragstart="startDrag($event, item)" @dragend="endDrag()"><span>{{ item.label }}</span></button>
+  </div>
+  <details :if="others.length > 0">
+    <summary>{{ others.length }} need other data</summary>
+    <button :each="item in others" :key="item.label" type="button" disabled :title="item.problem">{{ item.label }}</button>
+  </details>
+</div>
