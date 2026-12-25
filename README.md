@@ -7,7 +7,8 @@ assistant such as Claude can design with you in the same files.
 - A **project** has brands and apps. A **brand** has the colors, fonts, logos and components that its apps share.
 - The code goes out to Vue, React, Svelte, Astro and [jq79](https://github.com/jgermade/jq79), while you edit if you want.
 - It checks the accessibility of what you design.
-- One program without anything else to install, for your computer: without accounts, and closed to the network.
+- One program without anything else to install. On your computer it has no accounts and is closed to the network. In a server, each
+  person enters with their account in the projects that are shared with them.
 
 ## Install
 
@@ -32,7 +33,7 @@ docker run -d --name onesight --init --user "$(id -u):$(id -g)" \
   -p 127.0.0.1:4310:4310 -v ~/designs:/designs ghcr.io/jgermade/onesight
 ```
 
-Leave the `127.0.0.1`: there are no accounts, so who reaches the port can change your designs.
+Leave the `127.0.0.1`: there are no accounts like this, so who reaches the port can change your designs.
 
 ## Use
 
@@ -46,6 +47,26 @@ For an assistant, add the MCP server of an app, which is next to its editor:
 
 ```sh
 claude mcp add --transport http onesight http://127.0.0.1:4310/acme/apps/web/-/mcp
+```
+
+## For several people
+
+In a server, behind a proxy with HTTPS that sends `https://design.example.com` to `127.0.0.1:4310` and keeps the `Host`:
+
+```sh
+onesight ~/designs --serve --url https://design.example.com
+```
+
+The first time it prints a code, to make your account and tell it which mail server to use. People enter with a code by mail or with a
+passkey: there are no passwords. An administrator creates the projects. The owners of a project add its people, as owners or as
+editors, and nobody sees the projects that are not shared with them. "Your account" has tokens for assistants, each for one project.
+
+The accounts are in `.onesight/accounts.db`, in the directory of the designs. In Docker, put the same options after the image:
+
+```sh
+docker run -d --name onesight --init --user "$(id -u):$(id -g)" \
+  -p 127.0.0.1:4310:4310 -v ~/designs:/designs ghcr.io/jgermade/onesight /designs --serve --url https://design.example.com
+docker logs onesight   # the code of the first time
 ```
 
 [`STACK.md`](STACK.md) has every option, and how to build it. For agents and people who work here, the rules are in [`AGENTS.md`](AGENTS.md).

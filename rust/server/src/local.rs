@@ -33,6 +33,7 @@ pub struct Request {
     /// As a browser reads it, without `..`.
     pub url: Url,
     pub content_type: Option<String>,
+    pub headers: HeaderMap,
     /// `None` if it is too large.
     pub body: Option<Bytes>,
 }
@@ -104,20 +105,30 @@ pub async fn listen(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((address, port)).await
 }
 
-pub fn url_of(listener: &TcpListener) -> io::Result<String> {
-    Ok(format!("http://127.0.0.1:{}/", listener.local_addr()?.port()))
+/// Who the server is for.
+pub enum Access {
+    /// This machine.
+    Local,
+    /// The people that go to this address, which arrive through a proxy.
+    Public(Url),
 }
 
 struct Shared {
     service: Arc<dyn Service>,
-    port: u16,
+    /// The ones that a browser can say that it is asking to, such as `http://localhost:4310`.
+    origins: Vec<String>,
     is_closed: Arc<AtomicBool>,
 }
 
-pub fn serve(listener: TcpListener, service: Arc<dyn Service>) -> io::Result<Running> {
-    let (url, port) = (url_of(&listener)?, listener.local_addr()?.port());
+pub fn serve(listener: TcpListener, access: &Access, service: Arc<dyn Service>) -> io::Result<Running> {
+    let port = listener.local_addr()?.port();
+    let origins = match access {
+        Access::Local => vec![format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")],
+        Access::Public(url) => vec![url.origin().ascii_serialization()],
+    };
+    let url = format!("{}/", origins[0]);
     let is_closed = Arc::new(AtomicBool::new(false));
-    let shared = Arc::new(Shared { service: Arc::clone(&service), port, is_closed: Arc::clone(&is_closed) });
+    let shared = Arc::new(Shared { service: Arc::clone(&service), origins, is_closed: Arc::clone(&is_closed) });
     let router = Router::new().fallback(handle).with_state(shared);
     let (stop, stopped) = oneshot::channel::<()>();
     let server = axum::serve(listener, router).with_graceful_shutdown(async {
@@ -129,7 +140,11 @@ pub fn serve(listener: TcpListener, service: Arc<dyn Service>) -> io::Result<Run
 }
 
 async fn handle(State(shared): State<Arc<Shared>>, request: axum::extract::Request) -> Response<Body> {
-    if !is_own(request.headers(), shared.port) || shared.is_closed.load(Ordering::Relaxed) {
+    // For who watches that it runs, by its own address.
+    if request.uri().path() == "/healthz" {
+        return send_text(200, "ok");
+    }
+    if !is_own(request.headers(), &shared.origins) || shared.is_closed.load(Ordering::Relaxed) {
         return send(403, "Forbidden", "text/plain; charset=utf-8");
     }
     let (parts, body) = request.into_parts();
@@ -141,7 +156,7 @@ async fn handle(State(shared): State<Arc<Shared>>, request: axum::extract::Reque
         Ok(body) => body,
         Err(error) => return send(400, error.to_string(), "text/plain; charset=utf-8"),
     };
-    let request = Request { method: parts.method, url, content_type, body };
+    let request = Request { method: parts.method, url, content_type, headers: parts.headers, body };
     let service = Arc::clone(&shared.service);
     let answer = tokio::task::spawn_blocking(move || service.answer(request)).await;
     match answer {
@@ -157,10 +172,10 @@ fn failed(error: &dyn std::error::Error) -> Response<Body> {
 }
 
 /// Any page in the browser can reach these ports; the headers tell them apart from the editor.
-fn is_own(headers: &HeaderMap, port: u16) -> bool {
-    let is_here = |host: &str| [format!("127.0.0.1:{port}"), format!("localhost:{port}")].iter().any(|own| own == host);
+fn is_own(headers: &HeaderMap, origins: &[String]) -> bool {
+    let is_here = |host: &str| origins.iter().any(|own| own.split_once("://").is_some_and(|(_, own)| own == host));
+    let is_origin_here = |origin: &str| origins.iter().any(|own| own == origin);
     let host = headers.get(header::HOST).and_then(|host| host.to_str().ok());
-    let is_origin_here = |origin: &str| origin.strip_prefix("http://").is_some_and(is_here);
     host.is_some_and(is_here) && headers.get(header::ORIGIN).is_none_or(|origin| origin.to_str().is_ok_and(is_origin_here))
 }
 

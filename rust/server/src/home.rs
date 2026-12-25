@@ -245,12 +245,25 @@ fn timestamp() -> String {
     format!("{year}{month:02}{:02}{:02}{:02}{:02}{thousandths:03}", days + 1, rest / 3600, rest / 60 % 60, rest % 60)
 }
 
+/// Where something of the trash was, if it is there.
+pub fn trashed_path(folder: &Path, id: &str) -> io::Result<Option<String>> {
+    if !is_trash_id(id) {
+        return Ok(None);
+    }
+    let Some(text) = read_optional(&folder.join(TRASH).join(format!("{id}.json")))? else { return Ok(None) };
+    Ok(serde_json::from_str::<Value>(&text)?["path"].as_str().map(Into::into))
+}
+
+fn is_trash_id(id: &str) -> bool {
+    let is_name = |name: &str| !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    id.split_once('-').is_some_and(|(date, name)| !date.is_empty() && date.bytes().all(|b| b.is_ascii_digit()) && is_name(name))
+}
+
 /// Brings back what `remove_entry` took away.
 pub fn restore_entry(folder: &Path, id: &str) -> Result<(), HomeError> {
     const NOTHING: &str = "There is nothing to bring back.";
     let root = folder.canonicalize()?;
-    let is_name = |name: &str| !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if !id.split_once('-').is_some_and(|(date, name)| !date.is_empty() && date.bytes().all(|b| b.is_ascii_digit()) && is_name(name)) {
+    if !is_trash_id(id) {
         return refuse(NOTHING);
     }
     let trash = root.join(TRASH);

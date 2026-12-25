@@ -5,9 +5,17 @@
   const AppIcon = await import('./AppIcon.html')
   const ComponentThumb = await import('./ComponentThumb.html')
   const EntryForm = await import('./EntryForm.html')
+  const AccountDialog = await import('./AccountDialog.html')
+  const PeopleDialog = await import('./PeopleDialog.html')
+  const ServerDialog = await import('./ServerDialog.html')
+  const { leftOut } = await import('./api')
   const { filesOf, lookOf } = await import('./entries')
 
   let projects: readonly Project[] | undefined
+  /** Whose screen it is, in a server. */
+  let account: { email: string; isAdmin: boolean } | null = null
+  /** The project whose people are shown, or another dialog. */
+  let dialog: Project | 'account' | 'server' | undefined
   let entries: readonly Entry[] = []
   let looks: ReadonlyMap<string, Look> = new Map()
   let problem: string | undefined
@@ -38,14 +46,16 @@
   const load = async (): Promise<void> => {
     try {
       const response = await fetch('api/home')
+      if (leftOut(response)) return
       if (!response.ok) throw new Error(response.statusText)
       const text = await response.text()
       // Not what an action could not do.
       if (problem === OFFLINE) problem = undefined
       if (text === last) return
       last = text
-      const found = JSON.parse(text) as { name: string; projects: Project[]; entries: Entry[] }
+      const found = JSON.parse(text) as { name: string; account: typeof account; projects: Project[]; entries: Entry[] }
       projects = found.projects
+      account = found.account
       entries = found.entries
       document.title = `${found.name} · onesight`
       await Promise.all(found.entries.map(async (entry) => {
@@ -64,6 +74,7 @@
     problem = undefined
     try {
       const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      if (leftOut(response)) return undefined
       const answer = (await response.json()) as Answer | { error: string }
       if (!('error' in answer)) return answer
       problem = answer.error
@@ -84,12 +95,12 @@
     await load()
   }
   type Kind = 'project' | 'brand' | 'app'
-  const rename = async (kind: Kind, { path }: Project, name: string): Promise<void> => {
+  const rename = async (kind: Kind, { path }: Pick<Project, 'path'>, name: string): Promise<void> => {
     if (!(await send('api/home/rename', { kind, path, name }))) return
     renaming = undefined
     await load()
   }
-  const remove = async (kind: Kind, { path, name }: Project): Promise<void> => {
+  const remove = async (kind: Kind, { path, name }: Pick<Project, 'path' | 'name'>): Promise<void> => {
     const done = await send<{ id: string }>('api/home/remove', { kind, path })
     if (!done) return
     removed = { id: done.id, name }
@@ -125,7 +136,9 @@
   <header class="home-bar">
     <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
     <h1>Projects</h1>
-    <button type="button" class="action" @click="naming = { kind: 'project' }"><AppIcon name="plus" />New project</button>
+    <button :if="account?.isAdmin" type="button" class="action" @click="dialog = 'server'"><AppIcon name="server" />Server</button>
+    <button :if="account" type="button" class="action" @click="dialog = 'account'"><AppIcon name="person" />{{ account.email }}</button>
+    <button :if="!account || account.isAdmin" type="button" class="action" @click="naming = { kind: 'project' }"><AppIcon name="plus" />New project</button>
   </header>
   <p :if="problem" class="alert" role="alert">{{ problem }}</p>
   <div :if="removed" class="alert notice dismissible" role="status">
@@ -133,7 +146,11 @@
     <button type="button" :disabled="isBusy" @click="restore">Undo</button>
     <button type="button" @click="removed = undefined">Dismiss</button>
   </div>
-  <section :if="naming?.kind === 'project' || projects?.length === 0" class="home-new">
+  <section :if="projects?.length === 0 && account && !account.isAdmin" class="home-new">
+    <h2>There is no project for you yet</h2>
+    <p>Ask an owner of one to add {{ account.email }}.</p>
+  </section>
+  <section :elseif="naming?.kind === 'project' || projects?.length === 0" class="home-new">
     <h2>{{ projects?.length === 0 ? 'What is your first project called?' : 'What is the project called?' }}</h2>
     <p>A project has one or more brands, and the apps that use them: a website, a shop, a panel.</p>
     <EntryForm label="New project" placeholder="Acme" @create="naming = { kind: 'project' }, create($event.detail)" @cancel="naming = undefined" />
@@ -144,10 +161,11 @@
       <header class="home-title">
         <EntryForm :if="renaming === `project ${project.path}`" :label="`Rename ${project.name}`" :name="project.name" action="Rename" @create="rename('project', project, $event.detail)" @cancel="renaming = undefined" />
         <h2 :else>{{ project.name }}</h2>
-        <span class="tools">
+        <span :if="project.role !== 'editor'" class="tools">
           <button type="button" :aria-label="`Rename the project ${project.name}`" title="Rename" @click="renaming = `project ${project.path}`"><AppIcon name="pencil" /></button>
           <button :if="project.path !== ''" type="button" :aria-label="`Delete the project ${project.name}`" title="Delete" :disabled="isBusy" @click="remove('project', project)"><AppIcon name="trash" /></button>
         </span>
+        <button :if="project.role === 'owner' && project.path !== ''" type="button" class="action people-of" @click="dialog = project"><AppIcon name="people" />People<span class="unseen"> of {{ project.name }}</span></button>
         <button type="button" class="action" @click="naming = { kind: 'brand', project: project.path }"><AppIcon name="brand" />New brand<span class="unseen"> of {{ project.name }}</span></button>
       </header>
       <section :if="naming?.kind === 'brand' && naming.project === project.path" class="home-new">
@@ -191,4 +209,7 @@
       </section>
     </section>
   </main>
+  <AccountDialog :if="dialog === 'account'" :projects="projects" :entries="entries" @close="dialog = undefined" />
+  <ServerDialog :elseif="dialog === 'server'" @close="dialog = undefined" />
+  <PeopleDialog :elseif="dialog" :project="dialog" :own="account?.email" @close="dialog = undefined, load()" />
 </div>

@@ -1,0 +1,91 @@
+<!-- The passkeys and the tokens of who is here. -->
+<script :setup="{ projects, entries }: { projects: readonly Project[]; entries: readonly Entry[] }" lang="ts">
+  import type { Entry, Project } from './entries'
+
+  const AppIcon = await import('./AppIcon.html')
+  const { ask } = await import('./api')
+  const { HAS_PASSKEYS, addPasskey } = await import('./passkeys')
+
+  interface Key { readonly id: number; readonly name: string; readonly used: number | null }
+  let account: { email: string; passkeys: readonly Key[]; tokens: readonly (Key & { project: string })[] } | undefined
+  /** The one that was just created, which is not shown again. */
+  let token: { text: string; project: string } | undefined
+  $: shared = projects.filter(({ path }) => path !== '')
+
+  let problem: string | undefined
+  let isBusy = false
+  const attempt = async (act: () => Promise<unknown>): Promise<void> => {
+    if (isBusy) return
+    isBusy = true
+    problem = undefined
+    try {
+      await act()
+      await load()
+    } catch (error) {
+      problem = (error as Error).message
+    } finally {
+      isBusy = false
+    }
+  }
+  const load = async (): Promise<void> => { account = await ask('api/account') }
+  const valuesOf = (event: Event): Record<string, string> => Object.fromEntries(new FormData(event.target as HTMLFormElement)) as Record<string, string>
+  const register = (event: Event) => attempt(async () => {
+    const form = event.target as HTMLFormElement
+    if (await addPasskey(valuesOf(event).name!)) form.reset()
+  })
+  const createToken = (event: Event) => attempt(async () => {
+    const form = event.target as HTMLFormElement
+    const values = valuesOf(event)
+    token = { text: (await ask<{ token: string }>('api/account/tokens', values)).token, project: values.project! }
+    form.reset()
+  })
+  const leave = () => attempt(async () => {
+    await ask('api/account/leave', {})
+    location.assign('/login')
+  })
+  const used = (time: number | null): string => (time === null ? 'Not used yet' : `Used on ${new Date(time * 1000).toLocaleDateString('en', { dateStyle: 'medium' })}`)
+  /** Of the first app, because the token is for all the ones of the project. */
+  const addressIn = (path: string): string => new URL(`${entries.find((entry) => entry.project === path)?.url ?? `${path}/apps/…/-/`}mcp`, `${location.origin}/`).href
+  const nameOf = (path: string): string => projects.find((project) => project.path === path)?.name ?? path
+
+  await $mounted()
+  $self('dialog')?.showModal()
+  await attempt(async () => {})
+</script>
+
+<dialog class="window" aria-label="Your account" @close="$emit('close')">
+  <header>
+    <h2>{{ account?.email ?? 'Your account' }}</h2>
+    <span><button type="button" class="action" :disabled="isBusy" @click="leave">Leave</button> <button type="button" class="action" autofocus @click="$event.target.closest('dialog').close()">Close</button></span>
+  </header>
+  <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+  <h3>Passkeys</h3>
+  <p class="hint">To enter with your fingerprint, your face or your phone, without a code.</p>
+  <ul aria-label="Passkeys">
+    <li :each="key in account?.passkeys ?? []" :key="key.id" class="person">
+      <span>{{ key.name }}<small>{{ used(key.used) }}</small></span>
+      <span class="tools"><button type="button" :aria-label="`Delete the passkey ${key.name}`" title="Delete" :disabled="isBusy" @click="attempt(() => ask('api/account/passkeys/remove', { id: key.id }))"><AppIcon name="trash" /></button></span>
+    </li>
+  </ul>
+  <form :if="HAS_PASSKEYS" class="form row" aria-label="New passkey" @submit.prevent="register">
+    <label>Name<input name="name" required maxlength="80" placeholder="Laptop" autocomplete="off"></label>
+    <button type="submit" class="action" :disabled="isBusy">Add a passkey</button>
+  </form>
+  <h3>Tokens for agents</h3>
+  <p class="hint">An agent uses the MCP server of the apps of one project with a token, and can do what you can.</p>
+  <ul aria-label="Tokens">
+    <li :each="key in account?.tokens ?? []" :key="key.id" class="person">
+      <span>{{ key.name }}<small>{{ nameOf(key.project) }} · {{ used(key.used) }}</small></span>
+      <span class="tools"><button type="button" :aria-label="`Delete the token ${key.name}`" title="Delete" :disabled="isBusy" @click="attempt(() => ask('api/account/tokens/remove', { id: key.id }))"><AppIcon name="trash" /></button></span>
+    </li>
+  </ul>
+  <div :if="token" role="status">
+    <p class="hint">Copy it now, because it is not shown again. For another app of the project, use its address and then <code>mcp</code>.</p>
+    <code class="command">claude mcp add --transport http onesight {{ addressIn(token.project) }} --header "Authorization: Bearer {{ token.text }}"</code>
+  </div>
+  <form :if="shared.length > 0" class="form row" aria-label="New token" @submit.prevent="createToken">
+    <label>Name<input name="name" required maxlength="80" placeholder="Claude" autocomplete="off"></label>
+    <label class="narrow">Project<select name="project"><option :each="project in shared" :key="project.path" :value="project.path">{{ project.name }}</option></select></label>
+    <button type="submit" class="action" :disabled="isBusy">Create a token</button>
+  </form>
+</dialog>

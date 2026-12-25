@@ -1,0 +1,71 @@
+<!-- Who works in a project, for its owners. -->
+<script :setup="{ project, own }: { project: Project; own?: string }" lang="ts">
+  import type { Project, Role } from './entries'
+
+  const AppIcon = await import('./AppIcon.html')
+  const { ask } = await import('./api')
+
+  let people: readonly { email: string; role: Role }[] = []
+  /** How many times somebody was added, to have the fields empty again. */
+  let added = 0
+
+  let problem: string | undefined
+  let isBusy = false
+  const attempt = async (act: () => Promise<unknown>): Promise<void> => {
+    if (isBusy) return
+    isBusy = true
+    problem = undefined
+    try {
+      await act()
+      await load()
+    } catch (error) {
+      problem = (error as Error).message
+    } finally {
+      isBusy = false
+    }
+  }
+  const load = async (): Promise<void> => {
+    people = await ask(`api/people?${new URLSearchParams({ project: project.path })}`)
+  }
+  const setRole = (email: string, role: string | null) => attempt(() => ask('api/people', { project: project.path, email, role }))
+  const add = async (event: Event): Promise<void> => {
+    const form = event.target as HTMLFormElement
+    const { email, role } = Object.fromEntries(new FormData(form)) as Record<string, string>
+    let unsent: string | null = null
+    await attempt(async () => {
+      unsent = (await ask<{ problem: string | null }>('api/people', { project: project.path, email, role })).problem
+      form.reset()
+    })
+    if (unsent) problem = `${email} can enter now, but the mail to tell them was not sent. ${unsent}`
+  }
+
+  await $mounted()
+  $self('dialog')?.showModal()
+  await attempt(async () => {})
+</script>
+
+<dialog class="window" :aria-label="`People of ${project.name}`" @close="$emit('close')">
+  <header>
+    <h2>People of {{ project.name }}</h2>
+    <button type="button" class="action" @click="$event.target.closest('dialog').close()">Close</button>
+  </header>
+  <p class="hint">Editors change the brands and the apps. Owners also decide who is here, and can delete the project. Administrators of the server can enter everywhere.</p>
+  <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+  <ul aria-label="People">
+    <li :each="person in people" :key="person.email" class="person">
+      <span>{{ person.email }}<small :if="person.email === own">You</small></span>
+      <select :aria-label="`Role of ${person.email}`" :disabled="isBusy" @change="setRole(person.email, $event.target.value)">
+        <option value="editor" :selected="person.role === 'editor'">Editor</option>
+        <option value="owner" :selected="person.role === 'owner'">Owner</option>
+      </select>
+      <span class="tools"><button type="button" :aria-label="`Take ${person.email} out`" title="Take out" :disabled="isBusy" @click="setRole(person.email, null)"><AppIcon name="trash" /></button></span>
+    </li>
+  </ul>
+  <h3>Add a person</h3>
+  <p class="hint">They get a mail with the address, and enter with a code or a passkey.</p>
+  <form class="form row" aria-label="Add a person" @submit.prevent="add">
+    <label>Email<input name="email" type="email" required autocomplete="off" autofocus></label>
+    <label class="narrow">Role<select name="role"><option value="editor">Editor</option><option value="owner">Owner</option></select></label>
+    <button type="submit" class="action primary" :disabled="isBusy">Add</button>
+  </form>
+</dialog>

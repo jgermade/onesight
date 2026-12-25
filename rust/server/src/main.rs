@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use onesight_server::assets::{load_assets, load_scripts};
 use onesight_server::exports::export_to_site;
-use onesight_server::first_screen::start_home;
+use onesight_server::first_screen::{start_home, start_server};
 use onesight_server::http::{Options, start_http};
 use onesight_server::local::listen;
 use onesight_server::mcp;
 use onesight_server::paths::resolve;
 use onesight_server::tools::Tools;
 use onesight_server::workspace::Workspace;
+use url::Url;
 
 const USAGE: &str = "Usage:
   onesight <components directory> [--out <export directory>]
@@ -22,6 +23,8 @@ const USAGE: &str = "Usage:
       every change to the directories of \"export\" in onesight.json.
   onesight <directory> --home [--port <port>]
       The projects under a directory, with their brands and apps: creates them, and opens each one in the editor.
+  onesight <directory> --serve --url https://design.example.com [--port <port>]
+      The same for several people, with accounts, in a server behind a proxy with that address.
   onesight <components directory> --export
       Exports to those directories once, for a build. Fails if the project has errors.
   onesight --version";
@@ -33,6 +36,9 @@ struct Arguments {
     port: u16,
     is_editor: bool,
     is_home: bool,
+    /// The address for the people, with `--serve`.
+    url: Option<Url>,
+    is_server: bool,
     is_export: bool,
 }
 
@@ -49,6 +55,11 @@ fn read_arguments(arguments: ArgsOs) -> Result<Arguments, String> {
         match name {
             "--editor" => read.is_editor = true,
             "--home" => read.is_home = true,
+            "--serve" => read.is_server = true,
+            "--url" => {
+                let url = value()?;
+                read.url = Some(Url::parse(&url).map_err(|_| format!("\"{url}\" is not an address."))?);
+            }
             "--export" => read.is_export = true,
             "--out" => read.output = Some(resolve(&here, value()?)),
             "--port" => {
@@ -62,6 +73,9 @@ fn read_arguments(arguments: ArgsOs) -> Result<Arguments, String> {
     let [directory] = directories.as_slice() else { return Err("One components directory is needed.".into()) };
     if !directory.is_dir() {
         return Err(format!("\"{}\" is not a directory.", directory.display()));
+    }
+    if read.is_server != read.url.is_some() {
+        return Err("--serve and --url go together.".into());
     }
     read.directory.clone_from(directory);
     Ok(read)
@@ -88,7 +102,7 @@ fn main() -> ExitCode {
     };
     let result = if arguments.is_export {
         export(&arguments)
-    } else if arguments.is_editor || arguments.is_home {
+    } else if arguments.is_editor || arguments.is_home || arguments.is_server {
         serve(&arguments)
     } else {
         answer_input(arguments)
@@ -109,13 +123,20 @@ fn export(Arguments { directory, .. }: &Arguments) -> io::Result<ExitCode> {
 }
 
 #[tokio::main]
-async fn serve(Arguments { directory, output, port, is_home, .. }: &Arguments) -> io::Result<ExitCode> {
+async fn serve(Arguments { directory, output, port, is_home, url, .. }: &Arguments) -> io::Result<ExitCode> {
     let options = Options { output: output.clone(), scripts: Arc::new(load_scripts(None)), assets: Arc::new(load_assets(None)?), home: None };
     let listener = listen(*port).await.map_err(|error| match error.kind() {
         io::ErrorKind::AddrInUse => io::Error::other(format!("Port {port} is in use. Choose another with --port.")),
         _ => error,
     })?;
-    let server = if *is_home {
+    let server = if let Some(url) = url {
+        let (server, code) = start_server(directory, listener, url.clone(), options).await?;
+        println!("Server: {} (port {port})", server.url);
+        if let Some(code) = code {
+            println!("It has no administrator yet. Go to {}login and use this code, in the next hour:\n{code}", server.url);
+        }
+        server
+    } else if *is_home {
         let server = start_home(directory, listener, options).await?;
         println!("Projects: {}", server.url);
         server

@@ -1,5 +1,6 @@
 //! The server: the files of a project, the editor over them, and MCP.
 
+pub mod accounts;
 pub mod assets;
 pub mod brands;
 pub mod browser;

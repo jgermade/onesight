@@ -263,6 +263,12 @@ async function serve(name: 'startHttp' | 'startHome', directory: string, { port,
 export const startHttp = (directory: string, options: ServerOptions): Promise<RunningServer> => serve('startHttp', directory, options)
 export const startHome = (directory: string, options: ServerOptions): Promise<RunningServer> => serve('startHome', directory, options)
 
+/** With accounts, at an address of this machine. `code` is the one for the first administrator. */
+export async function startServer(directory: string, port: number, editorDirectory: string): Promise<RunningServer & { readonly code: string | null }> {
+  const { id, url, code } = await callRust<{ id: number; url: string; code: string | null }>('startServer', directory, `http://localhost:${port}`, port, editorDirectory)
+  return { url, code, close: () => callRust('close', id) }
+}
+
 /** A server for the transport that the tests have in memory. */
 export function createServer(directory: string, { output, scripts }: { readonly output?: string | undefined; readonly scripts?: string | undefined } = {}): { connect(transport: Transport): Promise<void> } {
   /** In order, as the program answers to its input. */

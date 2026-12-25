@@ -1,0 +1,25 @@
+<!-- The server that sends the mail. `mailIn` reads what is typed. -->
+<script :setup="{ mail }: { mail?: Omit<MailServer, 'password'> | null }" lang="ts">
+  import type { MailServer } from './api'
+</script>
+
+<div class="form">
+  <div class="two">
+    <label>Mail server<input name="host" required placeholder="smtp.example.com" autocomplete="off" :value="mail?.host ?? ''"></label>
+    <label>Port<input name="port" type="number" required min="1" max="65535" :value="mail?.port ?? 587"></label>
+  </div>
+  <div class="two halves">
+    <label>User<input name="username" autocomplete="off" :value="mail?.username ?? ''"></label>
+    <label>Password<input name="password" type="password" autocomplete="new-password" :placeholder="mail?.username ? 'The same' : ''"></label>
+  </div>
+  <div class="two halves">
+    <label>The mail comes from<input name="from" type="email" required placeholder="onesight@example.com" :value="mail?.from ?? ''"></label>
+    <label>Connection
+      <select name="tls">
+        <option value="starttls" :selected="(mail?.tls ?? 'starttls') === 'starttls'">STARTTLS (587)</option>
+        <option value="tls" :selected="mail?.tls === 'tls'">TLS (465)</option>
+        <option value="none" :selected="mail?.tls === 'none'">Not encrypted</option>
+      </select>
+    </label>
+  </div>
+</div>

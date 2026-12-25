@@ -10,5 +10,5 @@ export default defineConfig({
   base: './',
   // The server does not let the page make functions from text.
   plugins: [jq79({ safeEval: true })],
-  build: { emptyOutDir: true, target: 'esnext', rolldownOptions: { input: ['index.html', 'home.html'].map(pathOf) } },
+  build: { emptyOutDir: true, target: 'esnext', rolldownOptions: { input: ['index.html', 'home.html', 'login.html'].map(pathOf) } },
 })

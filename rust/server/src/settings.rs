@@ -190,7 +190,9 @@ pub fn has_root(directory: &Path) -> std::io::Result<bool> {
 /// The closest directory above with a project, a repository or a package: what the settings can reach.
 fn repository_of(directory: &Path) -> std::io::Result<PathBuf> {
     let start = directory.canonicalize()?;
-    let found = MARKS.iter().find_map(|mark| start.ancestors().find(|path| path.join(mark).exists()));
+    // A project inside another one reaches nothing of it, as in the first screen: they can have other people.
+    let above = |marks: &[&str]| start.ancestors().find(|path| marks.iter().any(|mark| path.join(mark).exists()));
+    let found = above(&[PROJECT, ".git"]).or_else(|| above(&["package.json"]));
     Ok(found.unwrap_or(&start).into())
 }
 

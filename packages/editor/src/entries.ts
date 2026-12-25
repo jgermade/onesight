@@ -5,11 +5,16 @@ import { BASE, cssAt } from './address'
 import { kindOf, resolveValue } from './design'
 import type { Thumbs } from './thumbs'
 
+/** An editor changes what is in a project, and an owner also its people. */
+export type Role = 'editor' | 'owner'
+
 /** What has brands and apps. */
 export interface Project {
   /** Empty for the directory of the screen. */
   readonly path: string
   readonly name: string
+  /** What this person can do in it, in a server. */
+  readonly role: Role | null
 }
 
 /** An app or a brand in the first screen. */

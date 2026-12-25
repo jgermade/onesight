@@ -152,7 +152,7 @@ ul { list-style: none; }
 .welcome { width: min(420px, 90%); margin: 12vh auto; padding: 24px; border-radius: 14px; background: var(--panel); box-shadow: var(--lift); }
 .welcome h2 { margin: 0; font-size: 18px; }
 .welcome p { color: var(--muted); }
-.action.primary { background: var(--accent); color: #fff; }
+.action.primary { background: var(--accent); color: light-dark(#fff, #16181d); }
 .welcome .new { padding: 0; }
 .welcome p { margin: 6px 0 14px; }
 .new .suggestions button { background: var(--surface); color: var(--text); }
@@ -557,3 +557,37 @@ a.home-link:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
 .home-brand .naming { grid-template-columns: minmax(180px, 1fr) auto auto; }
 .home-brand .naming input { grid-column: auto; }
 .card.changing > :is(button, a)::after { content: none; }
+
+/* Who can enter. */
+.home-title .people-of { margin-left: auto; }
+.people-of + .action { margin-left: 0; }
+.login { display: grid; min-height: 100dvh; padding: 24px 16px; place-content: center; box-sizing: border-box; }
+.login main { box-sizing: border-box; width: min(400px, calc(100vw - 32px)); padding: 28px; border-radius: 16px; background: var(--panel); box-shadow: var(--lift); }
+.login h1 { margin: 18px 0 4px; font-size: 22px; }
+.login .hint { margin-bottom: 18px; }
+.login .or { display: flex; align-items: center; gap: 10px; margin: 16px 0; color: var(--muted); }
+.login .or::before, .login .or::after { flex: 1; height: 1px; background: var(--line); content: ''; }
+.form { display: grid; gap: 12px; }
+.form label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.form :is(input, select), .person select { box-sizing: border-box; width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--text); font-size: 14px; }
+.form .code { font-size: 22px; font-variant-numeric: tabular-nums; letter-spacing: 0.3em; text-align: center; }
+.form .two { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 10px; }
+.form .halves { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:is(.login, .window) .action { padding: 9px 14px; }
+.login .wide { width: 100%; }
+:is(.login, .window) .hint { color: var(--muted); }
+:is(.login, .window) .alert { margin: 0 0 14px; box-shadow: none; }
+.window { box-sizing: border-box; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 22px 24px 24px; overflow: auto; border: 0; border-radius: 16px; background: var(--panel); color: var(--text); box-shadow: 0 12px 48px rgb(0 0 0 / 0.35); }
+.window::backdrop { background: rgb(20 24 28 / 0.45); }
+.window > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.window h2 { font-size: 18px; }
+.window h3 { margin: 24px 0 4px; font-size: 14px; }
+.window .hint { margin: 0 0 10px; }
+.window .row { display: flex; gap: 8px; align-items: end; }
+.window .row > label { flex: 1; min-width: 0; }
+.window .row > .narrow { flex: 0 0 130px; }
+.person { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--line); }
+.person > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.person small { display: block; color: var(--muted); }
+.person select { width: 110px; padding: 6px 8px; font-size: 13px; }
+.window .command { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; user-select: all; }

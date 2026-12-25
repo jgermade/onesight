@@ -1,3 +1,4 @@
+import { leftOut } from './api'
 import type { CompiledProject, DataPath, ListChange, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import { compileProject, readContent } from '@onesight/core'
 import { cell, derived } from './derive'
@@ -134,6 +135,7 @@ export function useProject() {
     let next: State
     try {
       const response = await fetch('api/project')
+      if (leftOut(response)) return
       if (!response.ok) throw new Error(response.statusText)
       next = (await response.json()) as State
     } catch {
@@ -157,6 +159,7 @@ export function useProject() {
         response = await fetch(path, {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body()),
         })
+        if (leftOut(response)) return undefined
         answer = await response.json()
       } catch {
         connected.value = false

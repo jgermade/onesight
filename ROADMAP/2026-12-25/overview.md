@@ -44,7 +44,7 @@ The format is specified in [`docs/format.md`](../../docs/format.md).
 | 7. Direct editing | Handles, keys and zoom in the canvas: see [`direct-editing.md`](./direct-editing.md) | A box is adjusted without going to the panel |
 | 8. Design system | Values, brands and a first page from nothing: see [`design-system.md`](./design-system.md) | Two sites share the elements of one brand |
 | 9. Rust and jq79 (done) | A second stack that took the place of the first one: see [`rust-and-jq79.md`](./rust-and-jq79.md) | The tests of the first stack pass on it, and Node and Vue are deleted |
-| 10. Entities | Projects with brands and apps, and users: see [`entities.md`](./entities.md) | Two people work in different projects of one server |
+| 10. Entities (done) | Projects with brands and apps, and users: see [`entities.md`](./entities.md) | Two people work in different projects of one server |
 
 The MCP comes before the editor because it is cheaper and exercises the operations.
 
@@ -87,7 +87,7 @@ gantt
     section Entities
     Projects and apps    :done, f10a, after f9b, 2d
     One address          :done, f10c, after f10a, 1d
-    Users                :f10b, after f10c, 6d
+    Users                :done, f10b, after f10c, 1d
 ```
 
 Durations are indicative and were not re-estimated after composition was added, which

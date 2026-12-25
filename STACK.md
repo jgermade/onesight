@@ -17,7 +17,7 @@ Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) 
 (editor) are complete. Phase 5 (Svelte and jq79 exporters) is done except for one
 thing: in jq79, slots in a table need a version later than 0.9.2, not released yet. Of phase 6 (pages), 6a (site settings)
 and 6b (content) are done. Phase 9 (everything in Rust and jq79) is complete, and so are
-10a (projects with brands and apps) and 10c (one address).
+10a (projects with brands and apps), 10b (users) and 10c (one address).
 
 ## Stack
 
@@ -102,6 +102,22 @@ The screen creates the three. Each app and brand has its own editor and MCP serv
 `norte/apps/web`, `http://127.0.0.1:4310/norte/apps/web/-/` and `…/-/mcp`. They open when something is asked to them. The logo of the editor goes back to it. A new name does not move the directory. Deleting moves it to
 `.onesight/trash`, which is not in git, and "Undo" brings it back; a brand with apps, a project with
 anything in it, or a directory with files that are not of the design, is not deleted.
+
+For several people, in a server, the same screen with accounts:
+
+```sh
+rust/target/release/onesight ~/designs --serve --url https://design.example.com
+```
+
+- It listens where it did, so a proxy goes before it, with TLS and with the same `Host`. `--url` is the only address that it answers to, except
+  `/healthz`. It is `https`, or `http://localhost:<port>` to try it.
+- Without an administrator, it prints a code when it starts, valid for an hour, to make one and to set the mail server.
+- To enter: a code by mail or a passkey. A session lasts 30 days.
+- In each project, an **editor** changes everything in it, and an **owner** also its people and its name, and deletes it. An **administrator** creates the
+  projects and is as an owner in all of them. What is in no project is only for administrators.
+- A token is for the MCP servers of one project (`Authorization: Bearer …`), and can do what its person can at that moment.
+- `.onesight/accounts.db` has the accounts, and also the password of the mail server: only its user can read it. The designs are not in it.
+- Two people in the same component at once: the second one to save is told that it changed. The server makes no commits.
 
 In the code and in the MCP tools, `project` is what the core works with: one app with what it takes from its brand.
 
@@ -261,6 +277,8 @@ Ask before: adding a dependency, adding syntax to the format, or adding a packag
 5. The format has no free JavaScript: property paths and negation only.
 6. The HTTP server listens on `127.0.0.1` only, and rejects any other `Host` or `Origin`. In the image of Docker it
    listens on every address of the container, because Docker publishes the port, and rejects the same.
+   With `--serve` the only `Host` and `Origin` are the ones of `--url`, and nothing is answered without a session or a token, except the page to enter
+   and `/healthz`.
 
 ## Git
 

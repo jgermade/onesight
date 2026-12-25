@@ -21,7 +21,7 @@ use onesight_server::browser::Scripts;
 use onesight_server::entries::{DEPTH, find_entries};
 use onesight_server::exports::export_to_site;
 use onesight_server::files::{Brand, Layer, Layers, load_layers, load_project, split_layers, with_layer};
-use onesight_server::first_screen::start_home;
+use onesight_server::first_screen::{start_home, start_server};
 use onesight_server::home::{HomeError, create_entry, remove_entry, rename_entry, restore_entry};
 use onesight_server::http::{Options, start_http};
 use onesight_server::images::{ImageError, list_brand_images, list_images, save_brand_image, save_image};
@@ -35,6 +35,7 @@ use onesight_server::workspace::{Direction, Failure, Outcome, Session, Workspace
 use onesight_server::yaml::{self, replace_item, replace_value};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use url::Url;
 
 struct Thrown(&'static str, String);
 
@@ -199,6 +200,16 @@ impl Calls {
                 let (id, url) = (self.next.fetch_add(1, Ordering::Relaxed), server.url.clone());
                 self.servers.lock().expect("no call failed").insert(id, server);
                 json!({ "id": id, "url": url })
+            }
+            "startServer" => {
+                let assets = Arc::new(load_assets(given.get::<Option<PathBuf>>(3)?.as_deref())?);
+                let options = Options { output: None, scripts: scripts_of(None), assets, home: None };
+                let url = Url::parse(&given.get::<String>(1)?).map_err(std::io::Error::other)?;
+                let (directory, port) = (path()?, given.get(2)?);
+                let (server, code) = handle.block_on(async { start_server(&directory, listen(port).await?, url, options).await })?;
+                let (id, url) = (self.next.fetch_add(1, Ordering::Relaxed), server.url.clone());
+                self.servers.lock().expect("no call failed").insert(id, server);
+                json!({ "id": id, "url": url, "code": code })
             }
             "close" => {
                 let server = self.servers.lock().expect("no call failed").remove(&given.get::<u64>(0)?);

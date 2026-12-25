@@ -22,8 +22,8 @@ use crate::files::{load_layers, load_project, read_brand_name};
 use crate::findings::problems_in;
 use crate::images::{ImageError, list_brand_images, list_images, save_brand_image, save_image};
 use crate::local::{
-    Answer, Events, MAX_BODY, Request, Running, Service, body_of, json_of, not_found, read_json, refused, send, send_asset, send_error, send_json, send_text,
-    serve,
+    Access, Answer, Events, MAX_BODY, Request, Running, Service, body_of, json_of, not_found, read_json, refused, send, send_asset, send_error, send_json,
+    send_text, serve,
 };
 use crate::mcp;
 use crate::names::{NameChange, NamedKind, uses_of};
@@ -75,7 +75,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub async fn start_http(directory: &Path, listener: TcpListener, options: Options) -> io::Result<Running> {
     let directory = directory.to_path_buf();
     let editor = tokio::task::spawn_blocking(move || Editor::open(directory, options)).await.map_err(io::Error::other)??;
-    serve(listener, editor)
+    serve(listener, &Access::Local, editor)
 }
 
 #[derive(Deserialize)]
