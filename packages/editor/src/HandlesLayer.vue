@@ -2,8 +2,8 @@
 import type { Node, Operation, StyleRule } from '@onesight/core'
 import { setStyle } from '@onesight/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
-import type { FontSizes, Held, Kind } from './box-values'
-import { FAMILIES, changeOf, lengthOf, partsFor, pixelsOf, snapTo, splitValue, tokensFor, valuesIn } from './box-values'
+import type { Bases, Held, Kind } from './box-values'
+import { FAMILIES, changeOf, lengthOf, partsFor, pixelsOf, snapTo, splitValue, tokensFor, valueOf, valuesIn } from './box-values'
 import type { Rendered } from './rendered'
 import type { Target } from './rules'
 import { keyOf, ruleGiving } from './rules'
@@ -23,6 +23,8 @@ const props = defineProps<{
   media: string | undefined
   /** Changes when the canvas may have moved. */
   layout: object
+  /** Pixels on the screen for each one of the design. */
+  zoom: number
 }>()
 const emit = defineEmits<{
   /** The styles with a change that is not saved yet, or `undefined` to go back. */
@@ -39,12 +41,21 @@ interface Handle {
   /** Pixels that it has now. */
   readonly pixels: number
   readonly max: number
+  readonly min?: number
   readonly left: number
   readonly top: number
   /** Where pulling makes it larger. */
   readonly direction: readonly [number, number]
 }
 
+const ARROWS = 'M1 10 7 4v4h6V4l6 6-6 6v-4H7v4z'
+/** The size is a bar on the edge, and the text has its own signs. */
+const BAR = { path: 'M7 2h6v16H7z', isUpright: false }
+const SHAPES: Partial<Record<Kind, { path: string; isUpright: boolean }>> = {
+  width: BAR, 'max-width': BAR, height: BAR, 'min-height': BAR,
+  'font-size': { path: 'M8 2h4l6 16h-4l-1.3-4H7.3L6 18H2zM10 6l-1.7 5h3.4z', isUpright: true },
+  'line-height': { path: 'M2 3h16v3H2zM2 14h16v3H2zM10 7l3 3-3 3-3-3z', isUpright: true },
+}
 const CORNERS = ['top left', 'top right', 'bottom right', 'bottom left']
 const SIDES = ['top', 'right', 'bottom', 'left']
 /** Under this size there is no room inside for the handles. */
@@ -58,23 +69,34 @@ const focused = ref<string>()
 const styleOf = (element: Element): CSSStyleDeclaration => element.ownerDocument.defaultView!.getComputedStyle(element)
 const px = (value: string): number => Number.parseFloat(value) || 0
 
-const sizes = computed<FontSizes>(() => {
+const sizes = computed<Bases>(() => {
   void props.layout
-  return { root: px(styleOf(props.element.ownerDocument.documentElement).fontSize), own: px(styleOf(props.element).fontSize) }
+  const { element } = props
+  const parent = element.parentElement
+  const outer = parent && styleOf(parent)
+  const around = parent && outer ? parent.clientWidth - px(outer.paddingLeft) - px(outer.paddingRight) : 0
+  return { root: px(styleOf(element.ownerDocument.documentElement).fontSize), own: px(styleOf(element).fontSize), around }
 })
+/** The `em` of a font size is the one of the parent. */
+function basesFor(kind: Kind): Bases {
+  const parent = props.element.parentElement
+  return kind === 'font-size' && parent ? { ...sizes.value, own: px(styleOf(parent).fontSize) } : sizes.value
+}
 
 const handles = computed<Handle[]>(() => {
   void props.layout
   const { element } = props
+  // The handles have the same size on the screen with any zoom.
+  const unit = 1 / props.zoom
   if (!element.isConnected || !('offsetWidth' in element)) return []
   const box = element.getBoundingClientRect()
   const style = styleOf(element)
   if (box.width === 0 || box.height === 0 || style.display === 'contents') return []
   const { clientWidth, clientHeight } = element.ownerDocument.documentElement
   const at = (left: number, top: number) => ({
-    left: Math.min(Math.max(left, 12), clientWidth - 12), top: Math.min(Math.max(top, 12), clientHeight - 12),
+    left: Math.min(Math.max(left, 12 * unit), clientWidth - 12 * unit), top: Math.min(Math.max(top, 12 * unit), clientHeight - 12 * unit),
   })
-  const isRoomy = Math.min(box.width, box.height) >= ROOMY
+  const isRoomy = Math.min(box.width, box.height) >= ROOMY * unit
   const found: Handle[] = []
 
   const max = Math.min(box.width, box.height) / 2
@@ -84,7 +106,7 @@ const handles = computed<Handle[]>(() => {
     const written = style.getPropertyValue(FAMILIES.radius.parts[part]!).split(' ')[0]!
     const pixels = Math.min(max, written.endsWith('%') ? (px(written) / 100) * box.width : px(written))
     const [x, y] = [part === 0 || part === 3 ? 1 : -1, part < 2 ? 1 : -1] as const
-    const offset = isRoomy ? Math.max(pixels, 16) : -12
+    const offset = isRoomy ? Math.max(pixels, 16 * unit) : -12 * unit
     found.push({
       key: `radius-${part}`, kind: 'radius', part, label: held.value.shift ? `Radius ${corner}` : 'Radius', pixels, max, direction: [x, y],
       ...at((x > 0 ? box.left : box.right) + x * offset, (y > 0 ? box.top : box.bottom) + y * offset),
@@ -96,7 +118,7 @@ const handles = computed<Handle[]>(() => {
     for (const [part, side] of SIDES.entries()) {
       const pixels = px(style.getPropertyValue(FAMILIES.padding.parts[part]!))
       const inside = pixels + px(style.getPropertyValue(`border-${side}-width`))
-      const offset = isRoomy ? inside : -14
+      const offset = isRoomy ? inside : -14 * unit
       const [x, y] = ([[0, 1], [-1, 0], [0, -1], [1, 0]] as const)[part]!
       const start = [x > 0 ? box.left : x < 0 ? box.right : box.left + box.width / 2, y > 0 ? box.top : y < 0 ? box.bottom : box.top + box.height / 2]
       found.push({
@@ -127,6 +149,28 @@ const handles = computed<Handle[]>(() => {
       })
     }
   }
+  // Shift is for the corners, which need this room.
+  const isShown = (kind: Kind): boolean => !held.value.shift || active.value?.key === kind
+  const add = (kind: Kind, label: string, pixels: number, left: number, top: number, direction: Handle['direction'], min = 0): void => {
+    if (isShown(kind)) found.push({ key: kind, kind, part: 0, label, pixels, max: Infinity, min, direction, ...at(left, top) })
+  }
+  // The size of an inline element is the one of its text.
+  if (/^[\d.]+px$/.test(style.width) && style.display !== 'inline') {
+    // Where a limit decides the size, the limit is what has to change.
+    const isLimited = Math.abs(px(style.maxWidth) - px(style.width)) < 1 && style.maxWidth.endsWith('px')
+    const isStretched = style.minHeight !== '0px' && Math.abs(px(style.minHeight) - px(style.height)) < 1
+    const [x, y] = isRoomy ? [box.right, box.bottom - 14 * unit] : [box.right + 36 * unit, box.top + box.height / 2]
+    add(isLimited ? 'max-width' : 'width', isLimited ? 'Max width' : 'Width', px(style.width), x, y, [1, 0])
+    const [left, top] = isRoomy ? [box.left + 14 * unit, box.bottom] : [box.left + box.width / 2, box.bottom + 36 * unit]
+    add(isStretched ? 'min-height' : 'height', isStretched ? 'Min height' : 'Height', px(style.height), left, top, [0, 1])
+  }
+  if ([...element.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim() !== '')) {
+    const size = px(style.fontSize)
+    // `normal` depends on the font, and it is about this.
+    const line = style.lineHeight === 'normal' ? size * 1.2 : px(style.lineHeight)
+    add('font-size', 'Font size', size, box.left - 12 * unit, box.top - 12 * unit, [0, -1], 1)
+    add('line-height', 'Line height', line, box.left - 12 * unit, box.bottom + 12 * unit, [0, 1], 1)
+  }
   return found
 })
 
@@ -140,7 +184,8 @@ interface Change {
 }
 
 function ruleFor({ kind, part }: Pick<Handle, 'kind' | 'part'>): Pick<Change, 'target' | 'declarations' | 'written'> {
-  const found = ruleGiving(props, (declarations) => valuesIn(kind, declarations)[part] !== undefined)
+  const found = ruleGiving(props, (declarations) =>
+    valuesIn(kind, declarations)[part] !== undefined || ((kind === 'font-size' || kind === 'line-height') && declarations.has('font')))
   return { ...found, written: valuesIn(kind, found.declarations)[part] }
 }
 
@@ -177,9 +222,10 @@ function finish(isSaved: boolean): void {
 
 /** The value for some pixels: a token if there is one near, unless Alt is held. */
 function valueFor({ handle, written }: Change, pixels: number, isFree: boolean): string {
-  const amount = Math.min(handle.max, Math.max(0, pixels))
-  const token = isFree ? undefined : snapTo(amount, tokensFor(handle.kind, props.tokens, sizes.value))
-  return token?.reference ?? lengthOf(amount, written, sizes.value)
+  const amount = Math.min(handle.max, Math.max(handle.min ?? 0, pixels))
+  const bases = basesFor(handle.kind)
+  const token = isFree ? undefined : snapTo(amount, tokensFor(handle.kind, props.tokens, bases))
+  return token?.reference ?? valueOf(handle.kind, amount, written, bases)
 }
 
 let pull: { change: Change; x: number; y: number; at: { x: number; y: number }; isMoved: boolean } | undefined
@@ -205,8 +251,8 @@ function onPointermove(event: PointerEvent): void {
 function followPointer(): void {
   if (!pull) return
   const { change, x, y, at } = pull
-  const [dx, dy] = [at.x - x, at.y - y]
-  if (!pull.isMoved && Math.hypot(dx, dy) < 3) return
+  const [dx, dy] = [(at.x - x) / props.zoom, (at.y - y) / props.zoom]
+  if (!pull.isMoved && Math.hypot(at.x - x, at.y - y) < 3) return
   pull.isMoved = true
   const [towardsX, towardsY] = change.handle.direction
   const along = (dx * towardsX + dy * towardsY) / (Math.abs(towardsX) + Math.abs(towardsY))
@@ -232,7 +278,7 @@ const buttons = ref<HTMLButtonElement[]>()
 /** Opens the field of a handle, with its value or with the first key that was typed. */
 async function edit(handle: Handle, typed?: string): Promise<void> {
   const change = begin(handle)
-  editing.value = { change, text: typed ?? change.written ?? lengthOf(handle.pixels, undefined, sizes.value), isWrong: false }
+  editing.value = { change, text: typed ?? change.written ?? valueOf(handle.kind, handle.pixels, undefined, basesFor(handle.kind)), isWrong: false }
   await nextTick()
   const field = input.value?.[0]
   field?.focus()
@@ -250,7 +296,7 @@ function commit(keys: Pick<Held, 'shift' | 'ctrl'>): boolean {
   const { kind } = change.handle
   // A number alone takes the unit that the value had.
   const typed = text.trim()
-  const unit = /[\d.](rem|em)$/.exec(change.written ?? '')?.[1] ?? 'px'
+  const unit = /[\d.](rem|em)$/.exec(change.written ?? '')?.[1] ?? (kind === 'line-height' ? '' : 'px')
   const value = /^-?\d*\.?\d+$/.test(typed) ? (Number(typed) === 0 ? '0' : `${typed}${unit}`) : typed
   if (value !== '' && !CSS.supports(FAMILIES[kind].shorthand, value)) {
     editing.value = { ...editing.value, isWrong: true }
@@ -296,8 +342,8 @@ function onKeydown(event: KeyboardEvent, handle: Handle): void {
     event.preventDefault()
     event.stopPropagation()
     const change = active.value ?? begin(handle)
-    const now = active.value ? pixelsOf(active.value.value, sizes.value) ?? handle.pixels : handle.pixels
-    return show(change, lengthOf(Math.min(handle.max, Math.max(0, Math.round(now) + step)), change.written, sizes.value), held.value)
+    const now = active.value ? pixelsOf(active.value.value, basesFor(handle.kind)) ?? handle.pixels : handle.pixels
+    return show(change, valueOf(handle.kind, Math.min(handle.max, Math.max(handle.min ?? 0, Math.round(now) + step)), change.written, basesFor(handle.kind)), held.value)
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return
   if (key === 'Enter' || key === ' ') {
@@ -362,8 +408,9 @@ const label = computed(() => {
 })
 
 /** Beside the handle and out of the element, so that it does not cover what changes. */
-function besideOf({ kind, left, top, direction }: Handle): Record<string, string> {
-  const { clientWidth } = props.element.ownerDocument.documentElement
+function besideOf({ kind, left: x0, top: y0, direction }: Handle): Record<string, string> {
+  const [left, top] = [x0 * props.zoom, y0 * props.zoom]
+  const clientWidth = props.element.ownerDocument.documentElement.clientWidth * props.zoom
   let [x, y] = kind === 'gap' ? [0, 1] : [-direction[0], -direction[1]]
   // Without room there, above or below.
   if ((x < 0 && left < 240) || (x > 0 && left > clientWidth - 240)) [x, y] = [0, y || 1]
@@ -374,11 +421,12 @@ function besideOf({ kind, left, top, direction }: Handle): Record<string, string
 
 watch(() => pointed.value?.kind, (kind) => {
   const { shift, ctrl } = { shift: 'Shift', ctrl: isMac ? 'Cmd' : 'Ctrl' }
-  const parts = kind && {
+  const keys: Partial<Record<Kind, string[]>> = {
     radius: [`${shift}: only this corner`, `${shift}+${ctrl}: and the opposite`],
     padding: [`${shift}: the four sides`, `${ctrl}: and the opposite`],
     gap: [`${shift}: only this direction`],
-  }[kind]
+  }
+  const parts = kind && (keys[kind] ?? [])
   emit('hint', parts ? ['Pull, or type a value', ...parts, 'Alt: any size'].join('  ·  ') : '')
 })
 </script>
@@ -389,12 +437,12 @@ watch(() => pointed.value?.kind, (kind) => {
       v-for="handle in handles" :key="handle.key" ref="buttons" type="button" class="handle" :class="handle.kind"
       role="slider" :data-handle="handle.key" :aria-label="handle.label" :aria-valuenow="Math.round(handle.pixels)" aria-valuemin="0"
       :aria-valuetext="`${Math.round(handle.pixels)} pixels`"
-      :style="{ left: `${handle.left}px`, top: `${handle.top}px`, '--turn': `${Math.atan2(handle.direction[1], handle.direction[0])}rad` }"
+      :style="{ left: `${handle.left * zoom}px`, top: `${handle.top * zoom}px`, '--turn': `${SHAPES[handle.kind]?.isUpright ? 0 : Math.atan2(handle.direction[1], handle.direction[0])}rad` }"
       @pointerdown="onPointerdown($event, handle)" @pointermove="onPointermove" @pointerup="onPointerup(handle)" @pointercancel="cancel"
       @pointerenter="hovered = handle.key" @pointerleave="hovered = undefined" @contextmenu.prevent
       @focus="focused = handle.key" @blur="onBlur" @keydown="onKeydown($event, handle)" @keyup="onKeyup"
     >
-      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M1 10 7 4v4h6V4l6 6-6 6v-4H7v4z" /></svg>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path :d="SHAPES[handle.kind]?.path ?? ARROWS" /></svg>
     </button>
     <p v-if="label" class="amount" :style="besideOf(label.handle)">
       <strong>{{ label.value }}</strong> {{ label.handle.label }}

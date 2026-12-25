@@ -24,6 +24,8 @@ const props = defineProps<{
   media: string | undefined
   /** Changes when the canvas may have moved. */
   layout: object
+  /** Pixels on the screen for each one of the design. */
+  zoom: number
 }>()
 const emit = defineEmits<{
   /** The styles with a change that is not saved yet, or `undefined` to go back. */
@@ -225,19 +227,22 @@ function look(): void {
   view.value = { left, top, right: left + canvas.clientWidth, bottom: top + canvas.clientHeight }
   if (open.value) return
   const { left: x, top: y, right, bottom } = props.element.getBoundingClientRect()
-  box.value = { left: x, top: y, right, bottom }
+  const { zoom } = props
+  box.value = { left: x * zoom, top: y * zoom, right: right * zoom, bottom: bottom * zoom }
 }
-watch(() => [props.layout, props.element], look, { flush: 'post' })
+watch(() => [props.layout, props.element, props.zoom], look, { flush: 'post' })
 
 const BAR = 36
 const PANEL = 264
 /** Room for the handles around the element. */
 const AROUND = 28
+/** Under a small one, the handle of its height is further. */
+const UNDER = 52
 
 const bar = computed(() => {
   const { left, top, bottom } = box.value
   const above = top - BAR - AROUND
-  const below = bottom + AROUND
+  const below = bottom + UNDER
   const isBelow = above < view.value.top && below + BAR <= view.value.bottom
   const inside = Math.max(top, view.value.top) + 8
   const x = Math.max(view.value.left + 4, Math.min(left, view.value.right - PANEL - 4))
@@ -250,7 +255,7 @@ const place = computed(() => {
   const height = panelHeight.value
   const limit = view.value
   const beside = Math.max(limit.top + 4, Math.min(top, limit.bottom - height - 4))
-  const under = isBelow || y > bottom ? y + BAR + 4 : bottom + AROUND
+  const under = isBelow || y > bottom ? y + BAR + 4 : bottom + UNDER
   const over = isBelow ? top - AROUND - height : Math.min(y, top) - height - 4
   const spots = [
     ...isBelow ? [{ x, y: under }, { x, y: over }] : [{ x, y: over }, { x, y: under }],

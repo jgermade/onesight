@@ -71,8 +71,8 @@ gantt
     Responsive styles    :done, f6f, after f6e, 3d
     section Direct editing
     Box handles          :done, f7a, after f6b, 3d
-    Size and text        :f7b, after f6f, 3d
-    Zoom, pan and copies :f7c, after f7b, 4d
+    Size and text        :done, f7b, after f6f, 3d
+    Zoom, pan and copies :done, f7c, after f7b, 4d
 ```
 
 Durations are indicative and were not re-estimated after composition was added, which

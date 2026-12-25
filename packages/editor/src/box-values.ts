@@ -1,5 +1,5 @@
 /** Values of a box that can be pulled in the canvas. */
-export type Kind = 'radius' | 'padding' | 'gap'
+export type Kind = 'radius' | 'padding' | 'gap' | 'width' | 'max-width' | 'height' | 'min-height' | 'font-size' | 'line-height'
 
 /** Keys that change what a handle does while they are held. */
 export interface Held {
@@ -19,6 +19,8 @@ interface Family {
   readonly isLinked: boolean
 }
 
+const single = (property: string): Family => ({ shorthand: property, parts: [property], pairs: {}, isLinked: true })
+
 export const FAMILIES: Readonly<Record<Kind, Family>> = {
   radius: {
     shorthand: 'border-radius', pairs: {}, isLinked: true,
@@ -29,6 +31,8 @@ export const FAMILIES: Readonly<Record<Kind, Family>> = {
     parts: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
   },
   gap: { shorthand: 'gap', pairs: {}, isLinked: true, parts: ['row-gap', 'column-gap'] },
+  width: single('width'), 'max-width': single('max-width'), height: single('height'), 'min-height': single('min-height'),
+  'font-size': single('font-size'), 'line-height': single('line-height'),
 }
 
 type Declarations = ReadonlyMap<string, string>
@@ -37,6 +41,7 @@ const IMPORTANT = /\s*!important$/
 /** The parts that a handle changes. */
 export function partsFor(kind: Kind, part: number, { shift, ctrl }: Pick<Held, 'shift' | 'ctrl'>): number[] {
   const { parts, isLinked } = FAMILIES[kind]
+  if (parts.length === 1) return [0]
   if (isLinked !== shift) return parts.map((_, index) => index)
   return ctrl ? [part, (part + parts.length / 2) % parts.length] : [part]
 }
@@ -68,6 +73,7 @@ export function valuesIn(kind: Kind, declarations: Declarations): (string | unde
 
 function join(values: readonly string[]): string {
   const [a, b, c, d] = values
+  if (values.length === 1) return a!
   if (values.length === 2) return a === b ? a! : `${a} ${b}`
   if (b !== d) return values.join(' ')
   return a !== c ? `${a} ${b} ${c}` : a !== b ? `${a} ${b}` : a!
@@ -121,6 +127,20 @@ export function lengthOf(pixels: number, before: string | undefined, { root, own
   return `${Number((whole / (unit === 'rem' ? root : own)).toFixed(4))}${unit}`
 }
 
+/** What a value of one kind can be relative to, in pixels. */
+export interface Bases extends FontSizes {
+  /** The width of the container. */
+  readonly around: number
+}
+
+/** As `lengthOf`, but a line height keeps being a number, and a width a percentage. */
+export function valueOf(kind: Kind, pixels: number, before: string | undefined, bases: Bases): string {
+  const rounded = (value: number): string => String(Number(value.toFixed(2)))
+  if (kind === 'line-height' && !/[a-z%]$/.test(before?.replace('normal', '') ?? '')) return rounded(pixels / bases.own)
+  if ((kind === 'width' || kind === 'max-width') && /^[\d.]+%$/.test(before ?? '') && bases.around > 0) return `${rounded((pixels / bases.around) * 100)}%`
+  return lengthOf(pixels, before, bases)
+}
+
 export interface Token {
   /** As a value: `var(--radius)`. */
   readonly reference: string
@@ -129,6 +149,8 @@ export interface Token {
 
 const NAMES: Readonly<Record<Kind, RegExp>> = {
   radius: /radius|round|corner/, padding: /spac|gap|gutter|pad/, gap: /spac|gap|gutter|pad/,
+  width: /width|container|measure/, 'max-width': /width|container|measure/, height: /height/, 'min-height': /height/,
+  'font-size': /font|text|size|fs/, 'line-height': /line|leading/,
 }
 
 /** Custom properties with a length whose name says that they are for this. */

@@ -114,6 +114,11 @@ ul { list-style: none; }
 
 .canvas { flex: 1; min-height: 0; padding: 24px; overflow: auto; background: var(--backdrop); }
 .sheet { position: relative; margin: 0 auto; background: #fff; color-scheme: light; }
+.canvas.pan, .canvas.pan * { cursor: grab !important; }
+.canvas.pan:active, .canvas.pan:active * { cursor: grabbing !important; }
+.canvas.zoom, .canvas.zoom * { cursor: zoom-in !important; }
+.stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.joined .zoom { width: 56px; font-variant-numeric: tabular-nums; }
 .sheet iframe { display: block; width: 100%; height: 100%; border: 0; }
 .picker, .marks { position: absolute; inset: 0; }
 .picker.off { pointer-events: none; }
@@ -123,6 +128,13 @@ ul { list-style: none; }
 .mark.drop-inside { outline: 2px dashed var(--mark); outline-offset: -2px; }
 .mark.hover { outline: 1px solid var(--mark); }
 .mark.selection { outline: 2px solid var(--mark); outline-offset: 1px; }
+
+.mark.distance { border: 0 solid #d0432f; border-left-width: 1px; }
+.mark.distance.across { border-width: 1px 0 0; }
+.mark.distance span {
+  position: absolute; top: 50%; left: 50%; padding: 0 4px; border-radius: 3px; background: #d0432f; color: #fff;
+  font-size: 11px; line-height: 16px; transform: translate(-50%, -50%);
+}
 
 .handles { position: absolute; inset: 0; pointer-events: none; }
 .handle {

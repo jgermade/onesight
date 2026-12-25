@@ -820,7 +820,39 @@ describe('handles', () => {
     await handle('Radius bottom left').waitFor()
     expect(await page.getByRole('slider').count()).toBe(8)
     await page.keyboard.up('Shift')
-    await expect.poll(() => page.getByRole('slider').count()).toBe(5)
+    // Radius, padding, size and text.
+    await expect.poll(() => page.getByRole('slider').count()).toBe(9)
+  })
+
+  it('change the size, and the limit when that is what decides it', async () => {
+    await open('user-list')
+    const before = await css('user-list')
+    await page.getByRole('button', { name: 'Phone' }).click()
+    await page.getByRole('button', { name: 'Every width' }).click()
+    await row('0').click()
+    await pull('Width', -50, 0)
+    await page.mouse.up()
+    await expect.poll(() => css('user-list')).toBe(before.replace('var(--font);\n', 'var(--font);\n  width: 277px;\n'))
+    await writeFile(join(directory, 'user-list/user-list.css'), before.replace('var(--font);\n', 'var(--font);\n  max-width: 50%;\n  min-height: 200px;\n'))
+    await expect.poll(() => style('section', 'min-height')).toBe('200px')
+    await pull('Min height', 0, 20)
+    await page.mouse.up()
+    await expect.poll(() => css('user-list')).toContain('min-height: 220px;')
+  })
+
+  it('change the text', async () => {
+    await open('app-button')
+    const before = await css('app-button')
+    await pick('button')
+    await pull('Font size', 0, -8)
+    await expect.poll(() => style('button', 'font-size')).toBe('24px')
+    await page.mouse.up()
+    await expect.poll(() => css('app-button')).toBe(before.replace('cursor: pointer;\n', 'cursor: pointer;\n  font-size: 24px;\n'))
+    await handle('Line height').focus()
+    await page.keyboard.type('1.5')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => css('app-button')).toContain('line-height: 1.5;')
+    await expect.poll(() => style('button', 'line-height')).toBe('36px')
   })
 
   it('change the gap, and tell how many nodes it is for', async () => {
@@ -846,6 +878,113 @@ describe('handles', () => {
     const [list, row] = [(await preview('li').nth(1).boundingBox())!, (await handle('Gap between columns').boundingBox())!]
     expect(row.y).toBeGreaterThan(list.y - 10)
     expect(row.y).toBeLessThan(list.y + list.height)
+  })
+})
+
+describe('canvas', () => {
+  const zoom = () => page.getByRole('group', { name: 'Zoom' }).locator('.zoom')
+  const css = (name: string): Promise<string> => file(`${name}/${name}.css`)
+  const boxOf = async (selector: string) => (await preview(selector).first().boundingBox())!
+
+  it('zooms at the pointer, and everything stays in its place', async () => {
+    await open('app-button')
+    const before = await css('app-button')
+    const box = await boxOf('button')
+    await page.mouse.move(box.x + 5, box.y + 5)
+    await page.keyboard.down('Control')
+    for (let index = 0; index < 3; index++) await page.mouse.wheel(0, -50)
+    await page.keyboard.up('Control')
+    await expect.poll(() => zoom().textContent()).toBe('212%')
+    const now = await boxOf('button')
+    expect(now.width / box.width).toBeCloseTo(2.117, 1)
+    await pick('button')
+    const mark = (await marks().boundingBox())!
+    expect(Math.abs(mark.x - now.x)).toBeLessThan(5)
+    expect(Math.abs(mark.width - now.width)).toBeLessThan(8)
+    // The pointer has to go twice as far.
+    const radius = (await page.getByRole('slider', { name: 'Radius', exact: true }).boundingBox())!
+    await page.mouse.move(radius.x + 10, radius.y + 10)
+    await page.mouse.down()
+    await page.mouse.move(radius.x + 10 - 21, radius.y + 10 + 21, { steps: 3 })
+    await page.mouse.up()
+    await expect.poll(() => css('app-button')).toBe(before.replace('border-radius: var(--radius)', 'border-radius: 16px'))
+    await zoom().click()
+    await expect.poll(() => zoom().textContent()).toBe('100%')
+  })
+
+  it('fits a desktop in the window, with its own width', async () => {
+    await open('user-list')
+    await page.getByRole('button', { name: 'Desktop' }).click()
+    await expect.poll(() => zoom().textContent()).toBe('49%')
+    expect(await preview('html').evaluate((element) => element.clientWidth)).toBe(1280)
+    const box = await boxOf('section')
+    expect(box.width).toBeLessThan(640)
+    // A click finds the same element as without zoom.
+    await pick('li:nth-child(2) button')
+    await expect.poll(() => selectedNode().textContent()).toContain('button')
+  })
+
+  it('moves with Space and the pointer, and does not select', async () => {
+    await open('user-list')
+    await page.getByRole('button', { name: 'Desktop' }).click()
+    await zoom().click()
+    await expect.poll(() => zoom().textContent()).toBe('100%')
+    const left = (): Promise<number> => page.locator('.canvas').evaluate((element) => element.scrollLeft)
+    const start = await left()
+    await page.mouse.move(600, 400)
+    await page.keyboard.down('Space')
+    await page.mouse.down()
+    await page.mouse.move(500, 400, { steps: 4 })
+    await page.mouse.up()
+    expect(await left()).toBe(start + 100)
+    await page.keyboard.down('Control')
+    await page.mouse.click(500, 150)
+    await expect.poll(() => zoom().textContent()).toBe('150%')
+    await page.keyboard.up('Control')
+    await page.keyboard.up('Space')
+    expect(await selectedNode().count()).toBe(0)
+    // The next click selects.
+    await pick('h2')
+    await expect.poll(() => selectedNode().count()).toBe(1)
+  })
+
+  it('selects the container with Shift, one more each time', async () => {
+    await open('user-list')
+    const box = await boxOf('li button')
+    const click = (): Promise<void> => page.mouse.click(box.x + 5, box.y + box.height / 2)
+    await page.keyboard.down('Shift')
+    for (const name of ['li', 'ul', 'section']) {
+      await click()
+      await expect.poll(() => selectedNode().locator('.name').textContent()).toBe(name)
+    }
+    await page.keyboard.up('Shift')
+  })
+
+  it('copies what is dragged with Ctrl', async () => {
+    await open('user-list')
+    const [from, to] = [await boxOf('h2'), await boxOf('section')]
+    await page.keyboard.down('Control')
+    await page.mouse.move(from.x + 20, from.y + from.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(from.x + 30, from.y + from.height / 2 + 5, { steps: 3 })
+    await page.mouse.move(to.x + 200, from.y + from.height - 3, { steps: 3 })
+    await page.mouse.up()
+    await page.keyboard.up('Control')
+    await expect.poll(() => preview('h2').count()).toBe(2)
+    expect((await file('user-list/user-list.html')).match(/<h2>/g)).toHaveLength(2)
+  })
+
+  it('measures with Alt how far another element is', async () => {
+    await open('user-list')
+    const [first, second] = [await boxOf('li'), await boxOf('li:nth-child(2)')]
+    await pick('li:first-child button')
+    await page.locator('.crumbs').getByRole('button', { name: 'li' }).click()
+    await page.keyboard.down('Alt')
+    await page.mouse.move(second.x + second.width - 20, second.y + second.height / 2)
+    await expect.poll(() => page.locator('.distance').count()).toBeGreaterThan(0)
+    expect(Number(await page.locator('.distance').first().textContent())).toBeCloseTo(second.y - first.y - first.height, 0)
+    await page.keyboard.up('Alt')
+    await expect.poll(() => page.locator('.distance').count()).toBe(0)
   })
 })
 

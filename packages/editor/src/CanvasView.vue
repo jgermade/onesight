@@ -4,8 +4,10 @@ import { isSafeAddress } from '@onesight/core'
 import type { Items } from '@onesight/render'
 import { renderComponent, renderStyles } from '@onesight/render'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import type { Box } from './distances'
+import { distancesBetween } from './distances'
 import type { Place } from './place'
-import { dragged, endDrag, startDrag } from './place'
+import { chooseEffect, dragged, endDrag, startDrag } from './place'
 import type { Rendered } from './rendered'
 import { renderedFrom } from './rendered'
 import type { Mark } from './rich'
@@ -23,7 +25,11 @@ const props = defineProps<{
   margin: number | undefined
   /** Viewport width in pixels, or `undefined` to fill the space. */
   width: number | undefined
+  /** Pixels on the screen for each one of the design. */
+  zoom: number
   selected: NodePath | undefined
+  /** The copy that was picked, if the node is in a list. */
+  selectedElement: Element | undefined
   hovered: NodePath | undefined
   /** Where the dragged item would go. */
   place: Place | undefined
@@ -34,9 +40,8 @@ const props = defineProps<{
   textAt: (place: DataPath) => string | undefined
   saveText: (place: DataPath, text: string) => Promise<void>
 }>()
-const emit = defineEmits<{ select: [id: string | undefined, items: Items | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; rendered: [rendered: Rendered] }>()
+const emit = defineEmits<{ select: [id: string | undefined, items: Items | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; zoom: [zoom: number]; rendered: [rendered: Rendered] }>()
 
-interface Box { left: number; top: number; width: number; height: number }
 
 const MARGIN = 24
 const margin = computed(() => props.margin ?? MARGIN)
@@ -165,14 +170,143 @@ function elementUnder(event: MouseEvent): { element: Element; at: NodePath } | u
   return undefined
 }
 
-function nodeUnder(event: MouseEvent): string | undefined {
-  const found = elementUnder(event)
-  return found && idOf(found.at)
+function onClick(event: MouseEvent): void {
+  const found = event.shiftKey ? containerUnder(event) : elementUnder(event)
+  emit('select', found && idOf(found.at), found && itemsOf.get(found.element))
 }
 
-function onClick(event: MouseEvent): void {
+/** What contains the element under the pointer or, if that is selected, what contains it. */
+function containerUnder(event: MouseEvent): { element: Element; at: NodePath } | undefined {
+  const under = elementUnder(event)
+  if (!under) return undefined
+  const isSelected = (element: Element): boolean => props.selected !== undefined && idOf(origins.get(element) ?? []) === idOf(props.selected)
+  const above: Element[] = []
+  for (let element: Element | null = under.element; element; element = element.parentElement) if (origins.has(element)) above.push(element)
+  const element = above[above.findIndex(isSelected) + 1] ?? above.at(-1)!
+  const container = above.some(isSelected) ? element : above[1] ?? under.element
+  return { element: container, at: origins.get(container)! }
+}
+
+/** The element under the pointer, to measure how far it is from the selected one. */
+const pointed = shallowRef<Element>()
+const isMeasuring = ref(false)
+function onPointermove(event: PointerEvent): void {
   const found = elementUnder(event)
-  emit('select', found && idOf(found.at), found && itemsOf.get(found.element))
+  pointed.value = found?.element
+  isMeasuring.value = event.altKey
+  emit('hover', found && idOf(found.at))
+}
+function onPointerleave(): void {
+  pointed.value = undefined
+  emit('hover', undefined)
+}
+const distances = computed(() => {
+  void layout.value
+  const other = pointed.value
+  if (!isMeasuring.value || !other?.isConnected || selectedBoxes.value.length === 0) return []
+  const own = props.selectedElement
+  const isSame = other === own
+  // Over the selected one, how far it is from what contains it.
+  const target = (isSame ? other.parentElement! : other).getBoundingClientRect()
+  const farness = (box: Box): number => Math.hypot(box.left + box.width / 2 - target.left - target.width / 2, box.top + box.height / 2 - target.top - target.height / 2)
+  const from = own ? own.getBoundingClientRect() : [...selectedBoxes.value].sort((a, b) => farness(a) - farness(b))[0]!
+  return distancesBetween(from, target)
+})
+
+/* Space and the pointer move the canvas, and with Ctrl they change its zoom. */
+const canvas = useTemplateRef<HTMLElement>('canvas')
+const sheet = useTemplateRef<HTMLElement>('sheet')
+const isOver = ref(false)
+const tool = ref<'pan' | 'zoom'>()
+let grip: { x: number; y: number; left: number; top: number; zoom: number; tool: 'pan' | 'zoom'; isMoved: boolean } | undefined
+/** The click that ends the use of a tool does not select. */
+let isClickUsed = false
+
+/** The point of the screen that stays in its place. Otherwise, the middle of the canvas. */
+let anchor: { x: number; y: number } | undefined
+function zoomTo(zoom: number, x: number, y: number): void {
+  anchor = { x, y }
+  emit('zoom', zoom)
+}
+watch(() => props.zoom, async (zoom, before) => {
+  const [view, page] = [canvas.value, sheet.value]
+  if (!view || !page) return
+  const outer = view.getBoundingClientRect()
+  const { x, y } = anchor ?? { x: outer.left + view.clientWidth / 2, y: outer.top + view.clientHeight / 2 }
+  anchor = undefined
+  const old = page.getBoundingClientRect()
+  const [atX, atY] = [(x - old.left) / before, (y - old.top) / before]
+  await nextTick()
+  const now = page.getBoundingClientRect()
+  view.scrollBy({ left: now.left + atX * zoom - x, top: now.top + atY * zoom - y, behavior: 'instant' })
+  // The menus follow what is in view.
+  layout.value = {}
+})
+
+function onWheel(event: WheelEvent): void {
+  // A pinch on a touchpad comes as a wheel with Ctrl.
+  if (!event.ctrlKey && !event.metaKey) return
+  event.preventDefault()
+  const pixels = event.deltaMode === 0 ? event.deltaY : event.deltaY * 30
+  zoomTo(props.zoom * Math.exp(-Math.max(-60, Math.min(60, pixels)) / 200), event.clientX, event.clientY)
+}
+function onGrab(event: PointerEvent): void {
+  isClickUsed = false
+  const used = event.button === 1 ? 'pan' : event.button === 0 ? tool.value : undefined
+  if (!used || !canvas.value) return
+  event.preventDefault()
+  event.stopPropagation()
+  isClickUsed = event.button === 0
+  const { scrollLeft: left, scrollTop: top } = canvas.value
+  grip = { x: event.clientX, y: event.clientY, left, top, zoom: props.zoom, tool: used, isMoved: false }
+  canvas.value.setPointerCapture(event.pointerId)
+}
+function onGrabMove(event: PointerEvent): void {
+  if (!grip || !canvas.value) return
+  const [dx, dy] = [event.clientX - grip.x, event.clientY - grip.y]
+  if (!grip.isMoved && Math.hypot(dx, dy) < 3) return
+  grip.isMoved = true
+  if (grip.tool === 'pan') canvas.value.scrollTo({ left: grip.left - dx, top: grip.top - dy, behavior: 'instant' })
+  else zoomTo(grip.zoom * Math.exp(dx / 150), grip.x, grip.y)
+}
+function onGrabEnd(event: PointerEvent): void {
+  if (grip?.tool === 'zoom' && !grip.isMoved && event.type === 'pointerup') zoomTo(props.zoom * (event.altKey ? 2 / 3 : 1.5), event.clientX, event.clientY)
+  grip = undefined
+}
+function onCanvasClick(event: MouseEvent): void {
+  if (isClickUsed) event.stopPropagation()
+  isClickUsed = false
+}
+function onMousedown(event: MouseEvent): void {
+  // The middle button scrolls on its own in some systems, and the left one would drag a node.
+  if (event.button === 1 || tool.value) event.preventDefault()
+}
+
+let isSpaceHeld = false
+/** A button that was clicked keeps the focus, but nobody is using it with the keyboard. */
+let isKeyboardUsed = false
+const onPointerUse = (): void => { isKeyboardUsed = false }
+function onKey(event: KeyboardEvent): void {
+  if (event.key === 'Tab') isKeyboardUsed = true
+  if (event.key === 'Alt') {
+    isMeasuring.value = event.type === 'keydown'
+    // On its own, Alt opens the menu of some browsers.
+    if (isOver.value && props.selected) event.preventDefault()
+  }
+  if (event.code === 'Space') {
+    const target = event.target as Element
+    // There, Space writes, or presses what the keyboard is on.
+    const isTaken = isEditing.value || target.closest?.('input, textarea, select') || (isKeyboardUsed && target.matches?.('button, a, [tabindex]'))
+    const isStart = event.type === 'keydown' && isOver.value && !isTaken
+    if (isStart || isSpaceHeld) event.preventDefault()
+    isSpaceHeld = event.type === 'keydown' && (isSpaceHeld || isStart)
+  }
+  tool.value = !isSpaceHeld ? undefined : event.ctrlKey || event.metaKey ? 'zoom' : 'pan'
+}
+function onWindowBlur(): void {
+  isSpaceHeld = false
+  tool.value = undefined
+  isMeasuring.value = false
 }
 
 /** The element that holds a text with markup, if the text is in one. */
@@ -355,12 +489,13 @@ function show(kind: Place['kind'], path: NodePath, box: Box, isRow: boolean): vo
   const { left, top, width, height } = box
   const end = kind === 'after' ? 1 : 0
   dropBox.value = kind === 'inside' ? { kind, left, top, width, height }
-    : isRow ? { kind, left: left + width * end - 1, top, width: 3, height }
-      : { kind, left, top: top + height * end - 1, width, height: 3 }
+    : isRow ? { kind, left: left + width * end - 1, top, width: 3 / props.zoom, height }
+      : { kind, left, top: top + height * end - 1, width, height: 3 / props.zoom }
   emit('place', { kind, path })
 }
 
 function onDragover(event: DragEvent): void {
+  chooseEffect(event)
   if (!dragged.value) return
   const { offsetX: x, offsetY: y } = event
   const root = [0]
@@ -393,14 +528,14 @@ function onDragover(event: DragEvent): void {
 
 function onDragstart(event: DragEvent): void {
   const found = elementUnder(event)
-  if (!found || found.at.length < 2) return event.preventDefault()
+  if (tool.value || !found || found.at.length < 2) return event.preventDefault()
   emit('select', idOf(found.at), itemsOf.get(found.element))
   const label = props.labelOf(found.at)
   startDrag(event, { label, tag: label, path: found.at })
 }
 
 const pixels = ({ left, top, width, height }: Box): Record<string, string> => ({
-  left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`,
+  left: `${left * props.zoom}px`, top: `${top * props.zoom}px`, width: `${width * props.zoom}px`, height: `${height * props.zoom}px`,
 })
 
 watch(() => [props.project, props.component, props.fixture, props.siteStyles, props.margin], render)
@@ -412,45 +547,64 @@ watch(() => props.previewCss, () => {
   measure()
 }, { flush: 'sync' })
 onMounted(() => {
+  window.addEventListener('keydown', onKey)
+  window.addEventListener('keyup', onKey)
+  window.addEventListener('blur', onWindowBlur)
+  window.addEventListener('pointerdown', onPointerUse, true)
   // An empty frame may have loaded before the listener was there.
   if (frame.value?.contentDocument?.readyState === 'complete') onLoad()
 })
-onUnmounted(() => observer?.disconnect())
+onUnmounted(() => {
+  observer?.disconnect()
+  window.removeEventListener('keydown', onKey)
+  window.removeEventListener('keyup', onKey)
+  window.removeEventListener('blur', onWindowBlur)
+  window.removeEventListener('pointerdown', onPointerUse, true)
+})
 </script>
 
 <template>
-  <div class="canvas">
-    <div class="sheet" :style="{ width: width ? `${width}px` : '100%', height: `${height}px` }">
-      <!-- No scripts run in the frame; the editor fills it from outside. -->
-      <iframe
-        ref="frame"
-        title="Preview"
-        sandbox="allow-same-origin"
-        srcdoc="<!DOCTYPE html><html><head></head><body></body></html>"
-        tabindex="-1"
-        @load="onLoad"
-      ></iframe>
-      <!-- Above the frame, so that links, fields and disabled buttons can be picked too. -->
-      <div
-        class="picker"
-        :class="{ off: isEditing }"
-        @pointermove="emit('hover', nodeUnder($event))"
-        @pointerleave="emit('hover', undefined)"
-        @click="onClick"
-        @dblclick="onDblclick"
-        draggable="true"
-        @dragstart="onDragstart"
-        @dragend="endDrag"
-        @dragover.prevent="onDragover"
-        @dragleave="emit('place', undefined)"
-        @drop.prevent="emit('drop')"
-      ></div>
+  <div
+    ref="canvas" class="canvas" :class="tool" @wheel="onWheel" @pointerenter="isOver = true" @pointerleave="isOver = false"
+    @pointerdown.capture="onGrab" @pointermove="onGrabMove" @pointerup="onGrabEnd" @pointercancel="onGrabEnd"
+    @click.capture="onCanvasClick" @mousedown.capture="onMousedown"
+  >
+    <div ref="sheet" class="sheet" :style="{ width: width ? `${width * zoom}px` : `${100 * zoom}%`, height: `${height * zoom}px` }">
+      <div class="stage" :style="{ width: `${100 / zoom}%`, height: `${height}px`, transform: `scale(${zoom})` }">
+        <!-- No scripts run in the frame; the editor fills it from outside. -->
+        <iframe
+          ref="frame"
+          title="Preview"
+          sandbox="allow-same-origin"
+          srcdoc="<!DOCTYPE html><html><head></head><body></body></html>"
+          tabindex="-1"
+          @load="onLoad"
+        ></iframe>
+        <!-- Above the frame, so that links, fields and disabled buttons can be picked too. -->
+        <div
+          class="picker"
+          :class="{ off: isEditing }"
+          @pointermove="onPointermove"
+          @pointerleave="onPointerleave"
+          @click="onClick"
+          @dblclick="onDblclick"
+          draggable="true"
+          @dragstart="onDragstart"
+          @dragend="endDrag"
+          @dragover.prevent="onDragover"
+          @dragleave="emit('place', undefined)"
+          @drop.prevent="emit('drop')"
+        ></div>
+      </div>
       <div class="marks" aria-hidden="true">
         <div v-for="(box, index) in hoveredBoxes" :key="index" class="mark hover" :style="pixels(box)"></div>
         <div v-for="(box, index) in selectedBoxes" :key="index" class="mark selection" :style="pixels(box)"></div>
         <div v-if="place && dropBox" class="mark" :class="`drop-${dropBox.kind}`" :style="pixels(dropBox)"></div>
+        <div v-for="(line, index) in distances" :key="index" class="mark distance" :class="{ across: line.width > 0 }" :style="pixels(line)">
+          <span>{{ Math.round(line.pixels * 10) / 10 }}</span>
+        </div>
       </div>
-      <div v-if="richEdit" class="rich-tools" :style="{ left: `${richEdit.box.left}px`, top: `${richEdit.box.top}px` }">
+      <div v-if="richEdit" class="rich-tools" :style="{ left: `${richEdit.box.left * zoom}px`, top: `${richEdit.box.top * zoom}px` }">
         <button type="button" aria-label="Strong" title="Strong (Ctrl+B)" :aria-pressed="richEdit.marks.has('strong')" @mousedown.prevent @click="useMark('strong')"><strong>B</strong></button>
         <button type="button" aria-label="Emphasis" title="Emphasis (Ctrl+I)" :aria-pressed="richEdit.marks.has('em')" @mousedown.prevent @click="useMark('em')"><em>I</em></button>
         <button type="button" aria-label="Link" title="Link (Ctrl+K)" :aria-pressed="richEdit.marks.has('a')" @mousedown.prevent @click="useMark('a')"><u>A</u></button>

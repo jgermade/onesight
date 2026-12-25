@@ -10,6 +10,8 @@ export interface Dragged {
   readonly tag: string
   readonly path?: NodePath
   readonly html?: string
+  /** The node stays where it is, and a copy goes to the new place. */
+  readonly isCopy?: boolean
 }
 
 export interface Place {
@@ -36,7 +38,7 @@ export function startDrag(event: DragEvent, item: Dragged): void {
   dragged.value = item
   const { dataTransfer } = event
   if (!dataTransfer) return
-  dataTransfer.effectAllowed = item.path ? 'move' : 'copy'
+  dataTransfer.effectAllowed = item.path ? 'copyMove' : 'copy'
   dataTransfer.setData('text/plain', item.label)
   const chip = document.createElement('div')
   chip.className = 'chip'
@@ -45,6 +47,17 @@ export function startDrag(event: DragEvent, item: Dragged): void {
   dataTransfer.setDragImage(chip, -8, -8)
   // The browser takes its picture after this event.
   setTimeout(() => chip.remove())
+}
+
+const isMac = /Mac|iP(?:hone|ad)/.test(navigator.platform)
+
+/** Ctrl makes a copy of what is being moved. On a Mac it is Alt, as in its other programs. */
+export function chooseEffect(event: DragEvent): void {
+  const item = dragged.value
+  if (!item?.path) return
+  const isCopy = isMac ? event.altKey : event.ctrlKey
+  if (isCopy !== (item.isCopy ?? false)) dragged.value = { ...item, isCopy }
+  if (event.dataTransfer) event.dataTransfer.dropEffect = isCopy ? 'copy' : 'move'
 }
 
 const CLOSED = new Set(['textarea', 'select', 'iframe'])
@@ -77,7 +90,7 @@ export function targetOf(html: string, { kind, path }: Place, item: Dragged): Ta
     ? { parent: path, index: countChildren(html, path) }
     : { parent: path.slice(0, -1), index: path.at(-1)! + (kind === 'after' ? 1 : 0) }
   if (isTextElement(html, target.parent) && BLOCKS.has(item.tag)) return undefined
-  return item.path && !movedPath(item.path, target) ? undefined : target
+  return item.path && !item.isCopy && !movedPath(item.path, target) ? undefined : target
 }
 
 /** Where a node is after moving it. `undefined` if it would not move, or is moved into itself. */

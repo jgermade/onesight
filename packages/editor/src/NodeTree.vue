@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import type { Place } from './place'
-import { dragged, endDrag, startDrag } from './place'
+import { chooseEffect, dragged, endDrag, startDrag } from './place'
 import type { Row } from './tree'
 import { contains, idOf } from './tree'
 
@@ -18,6 +18,7 @@ function onDragstart(event: DragEvent, row: Row): void {
 }
 
 function onDragover(event: DragEvent, row: Row): void {
+  chooseEffect(event)
   if (!dragged.value) return
   const { top, height } = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const at = (event.clientY - top) / height

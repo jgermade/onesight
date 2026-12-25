@@ -90,8 +90,9 @@ node packages/mcp/dist/cli.js examples --export
 
 Paths are relative to that directory and cannot leave the repository.
 
-In the editor, the selected element has handles for its radius, its padding and the gap
-between its children. Pull one, or click it (or focus it and type) to write any CSS value:
+In the editor, the selected element has handles for its radius, its padding, the gap between
+its children, its width and height (the bars on the edges), and its font size (the A) and line
+height. Pull one, or click it (or focus it and type) to write any CSS value:
 
 | Key held | Radius | Padding | Gap |
 |---|---|---|---|
@@ -119,6 +120,20 @@ names at the top, go back to where the user was.
 With the canvas at the width of a phone or a tablet, style changes (panel, handles and quick
 menu) are only for screens up to that size: they go in an `@media` rule, with the step that the
 component already uses if it has one. "Every width", next to the widths, changes the plain rule.
+
+In the canvas:
+
+| Action | Result |
+|---|---|
+| Space and drag, or the middle button | Moves the canvas |
+| Ctrl and the wheel, or a pinch | Zooms at the pointer |
+| Ctrl+Space and a click or a drag | Zooms in (with Alt, out), or as far as the drag goes |
+| Shift and click | Selects the container, one more each time |
+| Ctrl and drag (Alt on a Mac) | Copies the element |
+| Alt and point at another element | Shows how far it is from the selected one |
+
+"Desktop" is 1280 pixels wide, with the zoom that fits. A click on the percentage goes between
+the real size and that one.
 
 With the focus on a handle, the arrows change it by 1 and Page Up and Page Down by 10.
 

@@ -31,6 +31,7 @@ const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compil
 const WIDTHS = [
   { label: 'Phone', value: 375 },
   { label: 'Tablet', value: 768 },
+  { label: 'Desktop', value: 1280 },
   { label: 'Fill', value: undefined },
 ]
 
@@ -147,7 +148,7 @@ const savingCss = ref<string>()
 const hint = ref('')
 /** While the canvas is narrow, whether style changes are still for every width. */
 const isEveryWidth = ref(false)
-const narrowQuery = computed(() => (width.value === undefined || !files.value ? undefined : queryFor(files.value.css, width.value)))
+const narrowQuery = computed(() => (width.value === undefined || width.value > 1023 || !files.value ? undefined : queryFor(files.value.css, width.value)))
 const media = computed(() => (isEveryWidth.value ? undefined : narrowQuery.value))
 function setEveryWidth(value: boolean): void {
   isEveryWidth.value = value
@@ -229,9 +230,27 @@ function hover(id: string | undefined): void {
 function setRendered(value: Rendered): void {
   rendered.value = value
 }
+const zoom = ref(1)
+function setZoom(value: number): void {
+  const next = Math.min(4, Math.max(0.1, value))
+  // Easy to come back to the real size.
+  zoom.value = Math.abs(next - 1) < 0.02 ? 1 : next
+}
+/** The largest zoom that shows the whole width, without making it larger. */
+function fitting(): number {
+  const canvas = canvasElement()
+  if (!canvas || !width.value) return 1
+  const { paddingLeft, paddingRight } = getComputedStyle(canvas)
+  return Math.min(1, (canvas.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight)) / width.value)
+}
+/** Between the real size and the one that fits. */
+function toggleZoom(): void {
+  zoom.value = zoom.value === 1 ? fitting() : 1
+}
 function setWidth(value: number | undefined): void {
   width.value = value
   setEveryWidth(false)
+  zoom.value = fitting()
 }
 function setFixture(event: Event): void {
   fixtureName.value = (event.currentTarget as HTMLSelectElement).value
@@ -284,7 +303,9 @@ function drop(): void {
   const [item, at] = [dragged.value, place.value]
   endDrag()
   const target = item && at && targetOf(html.value, at, item)
-  if (target) void put(item, target)
+  if (!target) return
+  const node = item.isCopy && item.path && nodeOf(html.value, item.path)
+  void put(node ? { label: item.label, tag: item.tag, html: serialize([node]) } : item, target)
 }
 
 /** Without a mouse: inside the selection, or after it if it is text or cannot hold anything. */
@@ -520,6 +541,11 @@ watch([component, html], ([name, after], [previous, before]) => {
             {{ label }}
           </button>
         </div>
+        <div class="joined" role="group" aria-label="Zoom">
+          <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+wheel)" @click="setZoom(zoom / 1.25)">−</button>
+          <button type="button" class="zoom" title="Real size, or the whole width" @click="toggleZoom">{{ Math.round(zoom * 100) }}%</button>
+          <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+wheel)" @click="setZoom(zoom * 1.25)">+</button>
+        </div>
         <div v-if="narrowQuery" class="joined" role="group" aria-label="Style changes are for">
           <button type="button" :aria-pressed="!isEveryWidth" :title="`Style changes only apply with ${narrowQuery}`" @click="setEveryWidth(false)">
             Up to {{ widthLimit(narrowQuery) }}px
@@ -556,7 +582,10 @@ watch([component, html], ([name, after], [previous, before]) => {
         :preview-css="previewCss"
         :margin="siteMargin"
         :width="width"
+        :zoom="zoom"
+        @zoom="setZoom"
         :selected="selectedRow?.path"
+        :selected-element="selectedElement"
         :hovered="hoveredRow?.path"
         :place="place"
         :holds="holds"
@@ -575,12 +604,12 @@ watch([component, html], ([name, after], [previous, before]) => {
           <HandlesLayer
             v-if="selectedElement && !isInstance && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected}`"
             :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
-            :rendered="rendered" :rule="chosenRule" :media="media" :layout="layout" @preview="setPreview" @save="saveStyle" @hint="setHint"
+            :rendered="rendered" :rule="chosenRule" :media="media" :layout="layout" :zoom="zoom" @preview="setPreview" @save="saveStyle" @hint="setHint"
           />
           <QuickMenu
             v-if="selectedElement && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected} menu`" @alone="styleAlone"
             :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
-            :rendered="rendered" :rule="chosenRule" :media="media" :layout="layout" @preview="setPreview" @save="saveStyle"
+            :rendered="rendered" :rule="chosenRule" :media="media" :layout="layout" :zoom="zoom" @preview="setPreview" @save="saveStyle"
           >
             <NodeTools
               v-if="canRemove" :what="selectedItem ? 'item' : 'element'" :can-move-back="canMove(-1)" :can-move-forward="canMove(1)"

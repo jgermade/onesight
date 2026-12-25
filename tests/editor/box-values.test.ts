@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { changeOf, lengthOf, partsFor, pixelsOf, snapTo, splitValue, tokensFor, valuesIn } from '../../packages/editor/src/box-values.js'
+import { changeOf, lengthOf, partsFor, pixelsOf, snapTo, splitValue, tokensFor, valueOf, valuesIn } from '../../packages/editor/src/box-values.js'
 
 const rule = (css: string): Map<string, string> =>
   new Map(css.split(';').filter(Boolean).map((line) => line.split(':').map((text) => text.trim()) as [string, string]))
@@ -15,6 +15,19 @@ describe('the values of a box', () => {
     expect(partsFor('padding', 0, { shift: true, ctrl: false })).toEqual([0, 1, 2, 3])
     expect(partsFor('gap', 1, none)).toEqual([0, 1])
     expect(partsFor('gap', 1, { shift: true, ctrl: false })).toEqual([1])
+  })
+
+  it('keeps numbers and percentages', () => {
+    const bases = { root: 16, own: 20, around: 400 }
+    expect(partsFor('width', 0, { shift: false, ctrl: true })).toEqual([0])
+    expect(changeOf('width', rule('width: 50%'), [0], '25%')).toEqual({ width: '25%' })
+    expect(valueOf('width', 100, '50%', bases)).toBe('25%')
+    expect(valueOf('width', 100, 'min(100%, 9px)', bases)).toBe('100px')
+    expect(valueOf('height', 100, '50%', bases)).toBe('100px')
+    expect(valueOf('line-height', 25, undefined, bases)).toBe('1.25')
+    expect(valueOf('line-height', 25, 'normal', bases)).toBe('1.25')
+    expect(valueOf('line-height', 25, '20px', bases)).toBe('25px')
+    expect(valueOf('font-size', 24, '1rem', bases)).toBe('1.5rem')
   })
 
   it('reads shorthands, pairs and parts in order', () => {
