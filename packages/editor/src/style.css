@@ -22,7 +22,7 @@
   --text: light-dark(#16181d, #eceef1);
   --muted: light-dark(#5d626d, #a2a7b2);
   /* What is chosen, and what a change will touch. */
-  --accent: light-dark(#c83c08, #ff8a5c);
+  --accent: light-dark(#bd3806, #ff8a5c);
   --accent-soft: light-dark(#ffe9df, #45261a);
   --hot: #cf4009;
   --alert: light-dark(#fff1cf, #3d3014);

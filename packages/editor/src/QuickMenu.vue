@@ -701,7 +701,7 @@ onUnmounted(() => {
           <button
             v-for="decoration in decor" :key="decoration.name" type="button" :title="decoration.name" :aria-label="decoration.name"
             @pointerenter="tryDecoration(decoration)" @pointerleave="goBack" @click="addDecoration(decoration)"
-          ><span :class="{ flat: !decoration.isPlaced }"><i :style="{ ...decoration.declarations, 'z-index': 'auto', background: 'currentColor' }"></i>{{ decoration.isPlaced ? '' : 'Ag' }}</span></button>
+          ><span :class="{ flat: !decoration.isPlaced }" aria-hidden="true"><i :style="{ ...decoration.declarations, 'z-index': 'auto', background: 'currentColor' }"></i>{{ decoration.isPlaced ? '' : 'Ag' }}</span></button>
         </div>
         <ShadeEditor
           v-else-if="field.kind === 'shade'" :value="states.get(field.name)!.written" :suggested="shadeColor" :colors="colors"
@@ -715,7 +715,7 @@ onUnmounted(() => {
           >
             <span v-if="field.name === 'Weight'" :style="option.look">Ag</span>
             <span v-else-if="field.name === 'Align'" class="lines" :style="option.look"><i></i><i></i><i></i></span>
-            <template v-else-if="field.name === 'Sizes' || open.name === 'Space'">{{ option.text }}</template>
+            <template v-else-if="field.name === 'Sizes' || open.name === 'Space'"><span aria-hidden="true">{{ option.text }}</span></template>
             <span v-else-if="field.name === 'Shape'" class="corner" :style="option.look"></span>
             <span v-else-if="field.name === 'Fit'" class="photo"><i :style="option.look"></i></span>
             <span v-else-if="field.name === 'Position'" class="dot"></span>

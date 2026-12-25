@@ -65,8 +65,10 @@ export const marks = () => page.locator('.mark.selection')
 
 /** Clicks in the canvas over an element of the design. */
 export async function pick(selector: string): Promise<void> {
-  const box = (await preview(selector).first().boundingBox())!
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  // The preview can be drawn again between finding it and measuring it.
+  let box: Awaited<ReturnType<ReturnType<typeof preview>['boundingBox']>> = null
+  await expect.poll(async () => (box = await preview(selector).first().boundingBox())).not.toBeNull()
+  await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
 }
 
 export const file = (path: string): Promise<string> => readFile(join(directory, path), 'utf8')

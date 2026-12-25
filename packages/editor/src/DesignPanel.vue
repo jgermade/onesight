@@ -144,7 +144,7 @@ const labelOf = (name: string, prefix: string): string => (name.startsWith(prefi
           v-for="item in group.items" :key="item.name" type="button" class="tile" :aria-label="item.name" :aria-expanded="chosenName === item.name"
           :title="`${item.name}: ${item.value}`" @click="choose(item.name)"
         >
-          <span class="sight" :class="item.kind">
+          <span class="sight" :class="item.kind" aria-hidden="true">
             <i v-if="item.kind !== 'size' && item.kind !== 'font' && item.kind !== 'width' && item.kind !== 'other'" :style="lookOf(item)"></i>
             <b v-else-if="item.kind === 'size' || item.kind === 'font'" :style="lookOf(item)">Aa</b>
             <small v-else>{{ shortLength(item.resolved) }}</small>

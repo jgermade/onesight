@@ -15,7 +15,7 @@ const emit = defineEmits<{ pick: [reference: string] }>()
       :class="{ dye: kind === 'color' }" @click="emit('pick', item.reference)"
     >
       <i v-if="kind === 'color'" :style="{ background: item.resolved }"></i>
-      <template v-else>{{ shortLength(item.resolved) }}</template>
+      <span v-else aria-hidden="true">{{ shortLength(item.resolved) }}</span>
     </button>
   </div>
 </template>

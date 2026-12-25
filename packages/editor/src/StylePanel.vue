@@ -93,7 +93,8 @@ const isPlain = computed(() => !props.node.attributes.some(({ name }) => name ==
 const isShared = computed(() => affected.value.length > 1 && classesOf(props.node).length > 0)
 
 const problem = ref<string>()
-watch(() => [props.css, target.value], () => { problem.value = undefined })
+// Not when the CSS arrives: it can be the one of an earlier change.
+watch(() => keyOf(target.value), () => { problem.value = undefined })
 
 const valueOf = ({ property }: StyleField): string => rule.value?.declarations.get(property) ?? ''
 
