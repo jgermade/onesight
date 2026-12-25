@@ -57,6 +57,10 @@ cargo fmt --check
 cargo test
 ```
 
+`setup.sh` installs a release, as a program or in Docker, and `tests/setup.test.ts` runs it with false commands. The workflow
+`Release` makes one: it is started by hand on `main`, raises the version of `rust/Cargo.toml`, and publishes the programs, the
+image and `setup.sh`. `docker build .` makes the image from the code.
+
 Without `npm run build` the program compiles anyway, and says what it lacks when it is needed.
 `rust/export/tests/expected` has the code that the exporters must write. After a change on purpose,
 `UPDATE=1 cargo test -p onesight-export` writes it again: read the difference before the commit.
@@ -255,7 +259,8 @@ Ask before: adding a dependency, adding syntax to the format, or adding a packag
 3. The parser never applies HTML nesting rules (`<slot>` inside `<table>` stays there).
 4. Exported code is never edited by hand; export is one-way.
 5. The format has no free JavaScript: property paths and negation only.
-6. The HTTP server listens on `127.0.0.1` only, and rejects any other `Host` or `Origin`.
+6. The HTTP server listens on `127.0.0.1` only, and rejects any other `Host` or `Origin`. In the image of Docker it
+   listens on every address of the container, because Docker publishes the port, and rejects the same.
 
 ## Git
 

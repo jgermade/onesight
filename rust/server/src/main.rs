@@ -23,7 +23,8 @@ const USAGE: &str = "Usage:
   onesight <directory> --home [--port <port>]
       The projects under a directory, with their brands and apps: creates them, and opens each one in the editor.
   onesight <components directory> --export
-      Exports to those directories once, for a build. Fails if the project has errors.";
+      Exports to those directories once, for a build. Fails if the project has errors.
+  onesight --version";
 
 #[derive(Default)]
 struct Arguments {
@@ -67,6 +68,17 @@ fn read_arguments(arguments: ArgsOs) -> Result<Arguments, String> {
 }
 
 fn main() -> ExitCode {
+    match std::env::args().nth(1).as_deref() {
+        Some("--version") => {
+            println!("onesight {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Some("--help") => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
     let arguments = match read_arguments(std::env::args_os()) {
         Ok(arguments) => arguments,
         Err(message) => {

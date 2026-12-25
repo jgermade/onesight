@@ -1,0 +1,9 @@
+*
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!packages
+!rust
+**/node_modules
+**/dist
+**/target
