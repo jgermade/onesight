@@ -112,6 +112,14 @@ their name says. They are the custom properties of `:root` in `tokens.css` and i
 styles, and change where they are written; new ones go to `tokens.css`, or to the site's file if
 only the site has values. One in use cannot be removed. The menus and the fields offer them.
 
+Projects can share a brand: a directory with `brand.json` (`{ "name": "Acme" }`) and the same files
+as a components directory, plus `images/`. A project names it in `onesight.json` (`"brand":
+"../../brands/acme"`), or creates one or chooses one of the repository in the "Design" panel. The
+project goes over its brand: a value or a component with the same name wins, only there. What is of
+the brand is written in the brand, so it changes in all of its projects. Sharing a component takes
+with it the values and components that it needs. The exported code of each project has everything,
+and an image of the brand is copied to the site when it is used.
+
 A light bar next to the selected element (`W` opens it) has one button for each thing:
 background, color, type, border, corners, shadow, opacity and, if it has children, how they are
 placed: rows, columns, a grid and their alignment.

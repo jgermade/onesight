@@ -12,7 +12,7 @@ import { z } from 'zod'
 import { checkAccessibility, takeScreenshots } from './browser.js'
 import { loadContent } from './content.js'
 import { EXPORTERS } from './exports.js'
-import { loadProject, saveFiles } from './files.js'
+import { loadLayers, loadProject, saveFiles } from './files.js'
 import { describeFindings } from './findings.js'
 import { INSTRUCTIONS } from './instructions.js'
 import type { Shot } from './page.js'
@@ -51,7 +51,7 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
     description: 'List the components with their props, slots and events, plus the shared types, the design tokens and what the site gives.',
     annotations: { readOnlyHint: true, openWorldHint: false },
   }, () => run(async () => {
-    const project = await loadProject(directory)
+    const { project, own, brand } = await loadLayers(directory)
     const { signatures, diagnostics } = validateProject(project)
     const site = await loadSite(directory)
     const components = Object.keys(project.components).map((name) => {
@@ -67,6 +67,7 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
     })
     return text([
       section('components', components.join('\n') || 'none yet'),
+      ...(brand ? [section('brand', `${brand.name}. A change in these components, or in its values, is for all of its projects: ${Object.keys(brand.components).filter((name) => !Object.hasOwn(own.components, name)).join(', ') || 'no components yet'}`)] : []),
       section('types.ts', project.types),
       section('tokens.css', project.tokens),
       ...describeSite(site),
@@ -158,6 +159,7 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
         name: z.string().describe('Such as "--color-accent".'),
         before: z.string().nullable().describe('The value it has now, or null for a new one.'),
         value: z.string().nullable().describe('CSS, or null to remove it.'),
+        here: z.boolean().optional().describe('Only for this project, if the value is of a brand that other projects share.'),
       })).min(1).max(100),
     },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },

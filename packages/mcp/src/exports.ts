@@ -8,7 +8,7 @@ import { exportJq79 } from '@onesight/export-jq79'
 import { exportReact } from '@onesight/export-react'
 import { exportSvelte } from '@onesight/export-svelte'
 import { exportVue } from '@onesight/export-vue'
-import { loadProject, saveFiles } from './files.js'
+import { loadLayers, saveFiles } from './files.js'
 import type { ExportTarget } from './settings.js'
 import { SETTINGS, loadSettings, within } from './settings.js'
 
@@ -32,14 +32,15 @@ export async function exportToSite(directory: string): Promise<Exported> {
   const { settings, root, problems: found } = await loadSettings(directory)
   const outputs = Object.entries(settings.export ?? {}) as [ExportTarget, string][]
   if (outputs.length === 0) return { changed: [], warnings: [], problems: [], errors: found }
-  const result = compileProject(await loadProject(directory))
+  const { project, brand } = await loadLayers(directory)
+  const result = compileProject(project)
   if (!result.ok) return { changed: [], warnings: [], problems: [], errors: result.diagnostics.map(({ file, message }) => `${file}: ${message}`) }
   const changed: string[] = []
   const warnings: string[] = []
   const problems: string[] = []
   for (const [target, path] of outputs) {
     const output = resolve(directory, path)
-    const problem = await problemWith(output, directory, root)
+    const problem = await problemWith(output, directory, root) ?? (brand && await problemWith(output, brand.directory, root))
     if (problem !== undefined) {
       problems.push(`${SETTINGS}: "${path}" ${problem}.`)
       continue

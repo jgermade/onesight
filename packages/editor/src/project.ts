@@ -18,7 +18,22 @@ interface State {
   readonly redo: string | null
   readonly site: Site
   readonly values: readonly DesignValue[]
+  readonly brand: Brand | null
 }
+
+/** What the project shares with others. */
+export interface Brand {
+  readonly name: string
+  readonly directory: string
+  /** The ones that the project does not replace. */
+  readonly components: readonly string[]
+  readonly images: readonly string[]
+}
+export type BrandAction =
+  | { readonly action: 'create'; readonly name: string }
+  | { readonly action: 'use'; readonly path: string }
+  | { readonly action: 'share'; readonly component?: string; readonly values?: readonly string[] }
+  | { readonly action: 'copy'; readonly component: string }
 
 /** A color, a space or a font of the design system. */
 export interface DesignValue {
@@ -26,6 +41,9 @@ export interface DesignValue {
   readonly value: string
   /** How many times it is used. */
   readonly uses: number
+  readonly place: 'project' | 'brand' | 'site'
+  /** What it would be without the one of the project. */
+  readonly brandValue?: string
 }
 
 export interface ValueChange {
@@ -33,6 +51,8 @@ export interface ValueChange {
   readonly before: string | null
   /** `null` takes it away. */
   readonly value: string | null
+  /** Gives a value of the brand another one only in this project. */
+  readonly here?: boolean
 }
 
 /** What this window shows, for the `get_selection` tool. */
@@ -154,10 +174,10 @@ export function useProject() {
   }
 
   /** Saves a file next to another image of the site, and gives its address. */
-  async function addImage(file: Blob, name: string, near: string | undefined): Promise<string | undefined> {
+  async function addImage(file: Blob, name: string, near: string | undefined, isForBrand = false): Promise<string | undefined> {
     problem.value = undefined
     try {
-      const response = await fetch(`/api/images?${new URLSearchParams({ name, ...(near && { near }) })}`, {
+      const response = await fetch(`/api/images?${new URLSearchParams({ name, ...(near && { near }), ...(isForBrand && { brand: '' }) })}`, {
         method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
       })
       const answer = (await response.json()) as { url: string } | { error: string }
@@ -176,6 +196,10 @@ export function useProject() {
 
   function setValues(changes: readonly ValueChange[]): Promise<string | undefined> {
     return send('/api/values', () => ({ changes }))
+  }
+
+  function setBrand(action: BrandAction): Promise<string | undefined> {
+    return send('/api/brand', () => action)
   }
 
   function currentText({ language, file, key }: TextChange): unknown {
@@ -236,10 +260,11 @@ export function useProject() {
     hasImages: computed(() => state.value?.site.hasImages ?? false),
     siteProblems: computed(() => state.value?.site.problems ?? []),
     designValues: computed(() => state.value?.values ?? []),
+    brand: computed(() => state.value?.brand ?? undefined),
     revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, addImage, setView,
+    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setBrand, addImage, setView, load,
     /** Both give the component that changed. */
     undo: () => send('/api/undo', () => ({})),
     redo: () => send('/api/redo', () => ({})),

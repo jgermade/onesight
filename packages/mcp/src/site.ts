@@ -1,9 +1,11 @@
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { bundleCss } from '@onesight/core'
 import { loadContent } from './content.js'
+import type { Brand } from './files.js'
+import { loadBrand } from './files.js'
 import { loadSettings, within } from './settings.js'
 
 /** The site that the components are for, so that they are shown as they will look there. */
@@ -21,6 +23,8 @@ export interface Site {
   readonly files: ReadonlyMap<string, string>
   /** Directories with styles and texts that the user may edit. */
   readonly watched: readonly string[]
+  /** What the project shares with others. */
+  readonly brand: Brand | undefined
   /** Nothing outside this directory is read. */
   readonly root: string
 }
@@ -40,14 +44,21 @@ const TYPES: Readonly<Record<string, string>> = {
 }
 
 const FILES = '/@files/'
+/** Before the address of an image of the brand, from its directory. */
+export const BRAND_FILES = '/@brand'
 
 /** Reads `onesight.json` and what it names. What is wrong in it goes to `problems`. */
 export async function loadSite(directory: string): Promise<Site> {
   const { settings, problems: found, root, locate: find } = await loadSettings(directory)
   const content = await loadContent(directory)
-  const problems = [...found, ...content.problems]
+  const { brand, problems: brandProblems } = await loadBrand(directory)
+  const problems = [...found, ...content.problems, ...brandProblems]
   const files = new Map<string, string>()
   const watched = new Set(content.watched)
+  if (brand) {
+    watched.add(brand.directory)
+    for (const entry of await readdir(brand.directory, { withFileTypes: true })) if (entry.isDirectory()) watched.add(join(brand.directory, entry.name))
+  }
   const { public: publicPath, styles = [], margin = null } = settings
   const locate = async (path: string): Promise<string | undefined> => {
     const result = await find(path)
@@ -88,7 +99,7 @@ export async function loadSite(directory: string): Promise<Site> {
     }))
   }
   return {
-    styles: texts.join('\n'), margin, problems, files, sources, watched: [...watched].filter((path) => !relative(root, path).startsWith('..')), root,
+    styles: texts.join('\n'), margin, problems, files, sources, watched: [...watched].filter((path) => !relative(root, path).startsWith('..')), brand, root,
     publicDirectory: publicPath === undefined ? undefined : await locate(publicPath),
   }
 }
@@ -104,8 +115,10 @@ export async function readSiteFile(site: Site, pathname: string): Promise<{ cont
   let path = site.files.get(pathname)
   if (path === undefined) {
     const name = decode(pathname)
-    if (!site.publicDirectory || /(?:^|[/\\])\.|\0/.test(name)) return undefined
-    path = join(site.publicDirectory, name)
+    if (/(?:^|[/\\])\.|\0/.test(name)) return undefined
+    const base = name.startsWith(`${BRAND_FILES}/`) ? site.brand?.directory : site.publicDirectory
+    if (base === undefined) return undefined
+    path = join(base, base === site.brand?.directory ? name.slice(BRAND_FILES.length) : name)
   }
   const found = await within(site.root, path)
   if (found === undefined || extname(found).toLowerCase() !== extname(pathname).toLowerCase()) return undefined

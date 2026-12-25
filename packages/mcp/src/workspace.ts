@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { isAbsolute, relative } from 'node:path'
+import { existsSync } from 'node:fs'
+import { readFile, readdir, realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ComponentSource, DataPath, DesignValue, ListChange, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import {
   ContentError, FormatError, OperationError, applyOperations, changedList, countUses, designValues, introducedProblems, projectFiles, readContent,
@@ -8,7 +9,9 @@ import {
 } from '@onesight/core'
 import type { Scalar } from './content.js'
 import { TextError, loadContent, replaceItem, replaceValue, withValue } from './content.js'
-import { loadProject, writeFiles } from './files.js'
+import type { Layers } from './files.js'
+import { BRAND, loadLayers, loadProject, readBrandName, splitLayers, writeFiles } from './files.js'
+import { SETTINGS, loadSettings } from './settings.js'
 
 type Queue = <T>(task: () => Promise<T>) => Promise<T>
 
@@ -65,7 +68,8 @@ export type Change =
 export async function applyChange(
   directory: string, component: string, revision: string | undefined, operations: readonly Operation[],
 ): Promise<Change> {
-  const project = await loadProject(directory)
+  const layers = await loadLayers(directory)
+  const { project } = layers
   const source = Object.hasOwn(project.components, component) ? project.components[component]! : undefined
   if (source && revision !== revisionOf(source)) {
     const message = revision === undefined ? 'The revision is missing.' : `"${component}" has changed since that revision.`
@@ -89,12 +93,30 @@ export async function applyChange(
   const after = projectFiles(result.project)
   const files = [...new Set(result.edits.map(({ file }) => file))]
   if (files.length > 0) {
-    await writeFiles(directory, new Map(files.map((file) => [file, after.get(file) ?? null])))
-    remember(directory, {
-      component, files: new Map(files.map((file) => [file, { before: before.get(file) ?? null, after: after.get(file) ?? null }])),
-    })
+    const steps = new Map<string, { before: string | null; after: string | null }>()
+    for (const file of files) {
+      if (file === TYPES) {
+        const types = splitLayers(result.project.types, layers.brand?.types ?? '', layers.own.types)
+        if (!types) return { ok: false, reason: 'invalid', project, message: 'Change the types of the brand and the ones of the project apart.' }
+        if (types.over !== layers.own.types) steps.set(TYPES, { before: layers.own.types, after: types.over })
+        if (layers.brand && types.under !== layers.brand.types) steps.set(join(layers.brand.directory, TYPES), { before: layers.brand.types, after: types.under })
+      } else steps.set(placeOf(file, layers), { before: before.get(file) ?? null, after: after.get(file) ?? null })
+    }
+    await saveStep(directory, component, steps)
   }
   return { ok: true, project: result.project, files }
+}
+
+/** Where a file of a component is: in the project or in its brand. */
+function placeOf(file: string, { own, brand }: Layers): string {
+  const name = file.split('/')[0]!
+  return brand && Object.hasOwn(brand.components, name) && !Object.hasOwn(own.components, name) ? join(brand.directory, file) : file
+}
+
+/** Writes files, and remembers how they were. */
+async function saveStep(directory: string, component: string, files: Step['files']): Promise<void> {
+  await writeFiles(directory, new Map([...files].map(([file, { after }]) => [file, after])))
+  remember(directory, { component, files })
 }
 
 function remember(directory: string, step: Step): void {
@@ -211,27 +233,37 @@ export interface ValueChange {
   readonly before: string | null
   /** `null` takes it away. */
   readonly value: string | null
+  /** Gives a value of the brand another one only in this project. */
+  readonly here?: boolean | undefined
 }
 
 const TOKENS = 'tokens.css'
+const TYPES = 'types.ts'
 /** In the history, where a component has its name. */
 export const VALUES = 'the design values'
 
 /** A value of the design system, with the file that gives it. */
 export interface KnownValue extends DesignValue {
   readonly file: string
+  readonly place: 'project' | 'brand' | 'site'
+  /** What it would be without the one of the project. */
+  readonly brandValue: string | undefined
   /** How many times the components and the styles of the site use it. */
   readonly uses: number
 }
 
-/** The values of the design system. Over the ones of the site, the ones of `tokens.css` win. */
-export function knownValues(project: ProjectSource, sources: ReadonlyMap<string, string>): KnownValue[] {
-  const found = new Map<string, { value: string; file: string }>()
-  for (const [file, css] of [...sources, [TOKENS, project.tokens] as const]) {
-    for (const { name, value } of valuesIn(css)) found.set(name, { value, file })
+/** The values of the design system: the ones of the site, over them the ones of the brand, and then the ones of the project. */
+export function knownValues({ project, own, brand }: Layers, sources: ReadonlyMap<string, string>): KnownValue[] {
+  const found = new Map<string, { value: string; file: string; place: KnownValue['place'] }>()
+  const brandValues = new Map(valuesIn(brand?.tokens ?? '').map(({ name, value }) => [name, value]))
+  const add = (file: string, css: string, place: KnownValue['place']): void => {
+    for (const { name, value } of valuesIn(css)) found.set(name, { value, file, place })
   }
+  sources.forEach((css, file) => add(file, css, 'site'))
+  if (brand) add(join(brand.directory, TOKENS), brand.tokens, 'brand')
+  add(TOKENS, own.tokens, 'project')
   const styles = [project.tokens, ...sources.values(), ...Object.values(project.components).map(({ css }) => css)].join('\n')
-  return [...found].map(([name, { value, file }]) => ({ name, value, file, uses: countUses(styles, name) }))
+  return [...found].map(([name, { value, file, place }]) => ({ name, value, file, place, brandValue: brandValues.get(name), uses: countUses(styles, name) }))
 }
 
 /** What is wrong in a file is told with the rest of its problems. */
@@ -251,19 +283,25 @@ function valuesIn(css: string): DesignValue[] {
 export async function applyValues(
   directory: string, sources: ReadonlyMap<string, string>, changes: readonly ValueChange[],
 ): Promise<Change> {
-  const project = await loadProject(directory)
+  const layers = await loadLayers(directory)
+  const { project, own, brand } = layers
   const refuse = (reason: 'conflict' | 'missing' | 'invalid', message: string): Change => ({ ok: false, reason, project, message })
-  const texts = new Map([[TOKENS, project.tokens], ...sources])
-  const known = new Map(knownValues(project, sources).map((value) => [value.name, value]))
-  const home = valuesIn(project.tokens).length > 0 ? TOKENS
+  const texts = new Map([[TOKENS, own.tokens], ...(brand ? [[join(brand.directory, TOKENS), brand.tokens] as const] : []), ...sources])
+  const originals = new Map(texts)
+  const known = new Map(knownValues(layers, sources).map((value) => [value.name, value]))
+  const home = valuesIn(own.tokens).length > 0 ? TOKENS
     : [...sources].map(([file, css]) => ({ file, count: valuesIn(css).length })).sort((a, b) => b.count - a.count).find(({ count }) => count > 0)?.file ?? TOKENS
-  for (const { name, before, value } of changes) {
+  for (const { name, before, value, here } of changes) {
     const current = known.get(name)
     if ((current?.value ?? null) !== before) {
       return refuse('conflict', before === null ? `There is already a value with the name "${name}".` : `"${name}" changed at the same time, so your change was not saved.`)
     }
-    if (value === null && current && current.uses > 0) return refuse('invalid', `"${name}" is used ${current.uses} times. Change those first.`)
-    const file = current?.file ?? home
+    if (value === null && current) {
+      if (current.place === 'brand') return refuse('invalid', `"${name}" is of the brand, and other projects can use it.`)
+      // Without it, the one of the brand is back.
+      if (current.uses > 0 && current.brandValue === undefined) return refuse('invalid', `"${name}" is used ${current.uses} times. Change those first.`)
+    }
+    const file = here ? TOKENS : current?.file ?? home
     try {
       texts.set(file, setDesignValue(texts.get(file)!, name, value))
     } catch (error) {
@@ -271,15 +309,20 @@ export async function applyValues(
       throw error
     }
   }
-  const written = new Map([...texts].flatMap(([file, after]) => {
-    const before = file === TOKENS ? project.tokens : sources.get(file)!
-    return before === after ? [] : [[file, { before, after }] as const]
+  return saveTexts(directory, project, VALUES, originals, texts)
+}
+
+/** Saves the texts that changed, in one step. */
+async function saveTexts(
+  directory: string, project: ProjectSource, name: string, before: ReadonlyMap<string, string | null>, after: ReadonlyMap<string, string | null>,
+): Promise<Change> {
+  const written = new Map([...after].flatMap(([file, text]) => {
+    const old = before.get(file) ?? null
+    return old === text ? [] : [[file, { before: old, after: text }] as const]
   }))
-  const changed = { ...project, tokens: texts.get(TOKENS)! }
   if (written.size === 0) return { ok: true, project, files: [] }
-  await writeFiles(directory, new Map([...written].map(([file, { after }]) => [file, after])))
-  remember(directory, { component: VALUES, files: written })
-  return { ok: true, project: changed, files: [...written.keys()].map((file) => (isAbsolute(file) ? relative(directory, file) : file)) }
+  await saveStep(directory, name, written)
+  return { ok: true, project: await loadProject(directory), files: [...written.keys()].map((file) => (isAbsolute(file) ? relative(directory, file) : file)) }
 }
 
 export type StepResult = { readonly ok: true; readonly component: string } | { readonly ok: false; readonly message: string }
@@ -290,12 +333,9 @@ export async function takeStep(directory: string, direction: 'undo' | 'redo'): P
   const step = history[direction].at(-1)
   if (!step) return { ok: false, message: `There is nothing to ${direction}.` }
   const [from, to] = direction === 'undo' ? (['after', 'before'] as const) : (['before', 'after'] as const)
-  const current = projectFiles(await loadProject(directory))
-  // The texts of the site are not files of the project.
-  const textNow = async (file: string): Promise<string | null> =>
-    current.get(file) ?? (isAbsolute(file) ? await readFile(file, 'utf8').catch(() => null) : null)
+  const textNow = (file: string): Promise<string | null> => readFile(resolve(directory, file), 'utf8').catch(() => null)
   const now = new Map(await Promise.all([...step.files.keys()].map(async (file) => [file, await textNow(file)] as const)))
-  const changed = [...step.files].find(([file, texts]) => now.get(file) !== texts[from])
+  const changed = [...step.files].find(([file, texts]) => (now.get(file) ?? '') !== (texts[from] ?? ''))
   if (changed) {
     // The steps under it start from files that no longer exist either.
     history[direction] = []
@@ -316,13 +356,144 @@ export interface ProjectState {
   readonly redo: string | null
 }
 
-export async function readState(directory: string): Promise<ProjectState> {
-  const project = await loadProject(directory)
+export async function readState(directory: string): Promise<{ state: ProjectState; layers: Layers }> {
+  const layers = await loadLayers(directory)
+  const { project } = layers
   const { undo, redo } = historyOf(directory)
-  return {
+  const state = {
     project,
     revisions: Object.fromEntries(Object.entries(project.components).map(([name, source]) => [name, revisionOf(source)])),
     undo: undo.at(-1)?.component ?? null,
     redo: redo.at(-1)?.component ?? null,
   }
+  return { state, layers }
+}
+
+const PARTS = ['.html', '.css', '.fixtures.json'] as const
+const partsOf = (name: string, { html, css, fixtures }: ComponentSource): [string, string][] =>
+  PARTS.map((part, index): [string, string] => [`${name}/${name}${part}`, [html, css, fixtures][index]!]).filter(([, text]) => text !== '')
+const NO_BRAND = 'This project has no brand yet.'
+
+/**
+ * Moves to the brand a component or some values of the project, with the other values and
+ * components that they need. Call it inside the queue of the directory.
+ */
+export async function shareWithBrand(
+  directory: string, sources: ReadonlyMap<string, string>, wanted: { readonly component?: string | undefined; readonly values?: readonly string[] | undefined },
+): Promise<Change> {
+  const layers = await loadLayers(directory)
+  const { project, own, brand } = layers
+  const refuse = (reason: 'missing' | 'invalid', message: string): Change => ({ ok: false, reason, project, message })
+  if (!brand) return refuse('missing', NO_BRAND)
+  const names = new Set(wanted.component === undefined ? [] : [wanted.component])
+  for (const name of names) {
+    const source = Object.hasOwn(own.components, name) ? own.components[name] : undefined
+    if (!source) return refuse('missing', `"${name}" is not a component of this project.`)
+    // A set also gives what is added to it meanwhile.
+    for (const other of Object.keys(own.components)) if (new RegExp(`<${other}[\\s/>]`).test(source.html)) names.add(other)
+  }
+  const known = new Map(knownValues(layers, sources).map((value) => [value.name, value]))
+  const used = new Set([...wanted.values ?? [], ...[...names].flatMap((name) => variablesIn(own.components[name]!.css))])
+  let tokens = { own: own.tokens, brand: brand.tokens }
+  for (const name of used) {
+    const value = known.get(name)
+    if (!value) {
+      if (wanted.values?.includes(name)) return refuse('missing', `There is no value "${name}".`)
+      continue
+    }
+    if (value.place === 'site') return refuse('invalid', `"${name}" is in the styles of the site (${relative(directory, value.file)}), which other projects do not have. Create it in the design values first.`)
+    if (value.place === 'brand') continue
+    variablesIn(value.value).forEach((other) => used.add(other))
+    tokens = { own: setDesignValue(tokens.own, name, null), brand: setDesignValue(tokens.brand, name, value.value) }
+  }
+  const shared = Object.fromEntries([...names].map((name) => [name, own.components[name]!]))
+  const brandNow = { types: brand.types, tokens: brand.tokens, components: brand.components }
+  const introduced = introducedProblems(brandNow, { ...brandNow, tokens: tokens.brand, components: { ...brand.components, ...shared } })
+  if (introduced.length > 0) return { ok: false, reason: 'invalid', project, message: 'It needs something that the brand does not have.', introduced }
+  const inBrand = (file: string): string => join(brand.directory, file)
+  const before = new Map<string, string | null>([[TOKENS, own.tokens], [inBrand(TOKENS), brand.tokens]])
+  const after = new Map<string, string | null>([[TOKENS, tokens.own], [inBrand(TOKENS), tokens.brand]])
+  for (const [name, source] of Object.entries(shared)) {
+    const old = Object.hasOwn(brand.components, name) ? partsOf(name, brand.components[name]!) : []
+    for (const [file, text] of old) {
+      before.set(inBrand(file), text)
+      after.set(inBrand(file), null)
+    }
+    for (const [file, text] of partsOf(name, source)) {
+      before.set(file, text)
+      after.set(file, null)
+      after.set(inBrand(file), text)
+    }
+  }
+  return saveTexts(directory, project, wanted.component ?? VALUES, before, after)
+}
+const variablesIn = (css: string): string[] => [...css.matchAll(/var\(\s*(--[\w-]+)/g)].map(([, name]) => name!)
+
+/** Gives the project a copy of its own of a component of the brand. Call it inside the queue of the directory. */
+export async function copyFromBrand(directory: string, component: string): Promise<Change> {
+  const { project, own, brand } = await loadLayers(directory)
+  if (!brand) return { ok: false, reason: 'missing', project, message: NO_BRAND }
+  if (Object.hasOwn(own.components, component) || !Object.hasOwn(brand.components, component)) {
+    return { ok: false, reason: 'missing', project, message: `"${component}" is not a component of the brand.` }
+  }
+  return saveTexts(directory, project, component, new Map(), new Map(partsOf(component, brand.components[component]!)))
+}
+
+export interface FoundBrand {
+  readonly name: string
+  /** From the project. */
+  readonly path: string
+}
+const SKIPPED = new Set(['node_modules', 'dist', 'build'])
+
+/** The brands in the repository of a project. */
+export async function findBrands(directory: string): Promise<FoundBrand[]> {
+  const { root } = await loadSettings(directory)
+  const start = await realpath(directory)
+  const found: FoundBrand[] = []
+  const look = async (current: string, depth: number): Promise<void> => {
+    const entries = await readdir(current, { withFileTypes: true }).catch(() => [])
+    if (current !== start && entries.some(({ name }) => name === BRAND)) {
+      const name = await readBrandName(current)
+      if (name !== undefined) found.push({ name, path: relative(start, current).split(sep).join('/') })
+      return
+    }
+    if (depth === 0) return
+    await Promise.all(entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.') && !SKIPPED.has(entry.name))
+      .map(({ name }) => look(join(current, name), depth - 1)))
+  }
+  await look(root, 4)
+  return found.sort((a, b) => a.path.localeCompare(b.path))
+}
+
+/** Uses a brand of the repository. Call it inside the queue of the directory. */
+export async function chooseBrand(directory: string, path: string): Promise<Change> {
+  const project = await loadProject(directory)
+  if (!(await findBrands(directory)).some((brand) => brand.path === path)) return { ok: false, reason: 'missing', project, message: `There is no brand in "${path}".` }
+  return nameBrand(directory, project, path, new Map())
+}
+
+/** Creates an empty brand in the repository, and uses it. Call it inside the queue of the directory. */
+export async function createBrand(directory: string, name: string): Promise<Change> {
+  const project = await loadProject(directory)
+  const refuse = (message: string): Change => ({ ok: false, reason: 'invalid', project, message })
+  const folder = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
+  if (folder === '') return refuse('Give the brand a name.')
+  const { root } = await loadSettings(directory)
+  const target = join(root, 'brands', folder)
+  if (existsSync(target)) return refuse(`There is already something in "${relative(root, target)}".`)
+  const path = relative(await realpath(directory), target).split(sep).join('/')
+  return nameBrand(directory, project, path, new Map([[join(target, BRAND), `${JSON.stringify({ name: name.trim() }, null, 2)}\n`]]))
+}
+
+async function nameBrand(directory: string, project: ProjectSource, path: string, files: ReadonlyMap<string, string>): Promise<Change> {
+  const text = await readFile(join(directory, SETTINGS), 'utf8').catch(() => null)
+  const { settings, problems } = await loadSettings(directory)
+  const refuse = (message: string): Change => ({ ok: false, reason: 'invalid', project, message })
+  if (problems.length > 0) return refuse(problems[0]!)
+  if (settings.brand !== undefined) return refuse(`This project already has a brand, "${settings.brand}".`)
+  const entry = `"brand": ${JSON.stringify(path)}`
+  // The rest of the file stays as it is written.
+  const changed = text === null || Object.keys(settings).length === 0 ? `{\n  ${entry}\n}\n` : text.replace(/^(\s*\{)(\s*)/, (_, brace: string, space: string) => `${brace}${space}${entry},${space || ' '}`)
+  return saveTexts(directory, project, 'the brand', new Map([[SETTINGS, text]]), new Map([[SETTINGS, changed], ...files]))
 }

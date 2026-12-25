@@ -2,12 +2,15 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { ValueGroup, ValueKind } from './design'
 import { isValueName, kindOf, pixelsIn, resolveValue, shortLength, VALUE_GROUPS } from './design'
-import type { DesignValue, ValueChange } from './project'
+import type { Brand, DesignValue, ValueChange } from './project'
+import AppIcon from './AppIcon.vue'
 import TypedInput from './TypedInput.vue'
 
-const props = defineProps<{ values: readonly DesignValue[] }>()
+const props = defineProps<{ values: readonly DesignValue[]; brand: Brand | undefined }>()
 const emit = defineEmits<{
   save: [changes: ValueChange[]]
+  /** Gives a value to the brand. */
+  share: [name: string]
   /** A value that is not saved yet, or `undefined` to go back. */
   preview: [value: { name: string; value: string } | undefined]
 }>()
@@ -19,15 +22,21 @@ const shown = computed(() => props.values.map((item) => {
   return { ...item, resolved, kind: kindOf(item.name, resolved) }
 }))
 type Shown = (typeof shown)['value'][number]
-const groups = computed(() => VALUE_GROUPS.map((group) => ({ ...group, items: shown.value.filter(({ kind }) => kind === group.kind) }))
+/** Lengths go from the smallest, wherever they are written. */
+const sorted = (kind: ValueKind, items: Shown[]): Shown[] =>
+  (['space', 'radius', 'size', 'width'].includes(kind) ? items.sort((a, b) => pixelsIn(a.resolved) - pixelsIn(b.resolved)) : items)
+const groups = computed(() => VALUE_GROUPS.map((group) => ({ ...group, items: sorted(group.kind, shown.value.filter(({ kind }) => kind === group.kind)) }))
   .filter(({ kind, items }) => items.length > 0 || !['width', 'other'].includes(kind)))
 
 const chosenName = ref<string>()
+/** Whether a value of the brand is changed only in this project. */
+const isOnlyHere = ref(false)
 const chosen = computed(() => shown.value.find(({ name }) => name === chosenName.value))
 const wrong = ref<string>()
 watch([chosenName, () => props.values], () => { wrong.value = undefined })
 function choose(name: string): void {
   chosenName.value = chosenName.value === name ? undefined : name
+  isOnlyHere.value = false
   adding.value = undefined
   emit('preview', undefined)
   // Its fields are under the others of its kind, which can be many.
@@ -48,7 +57,7 @@ function save(item: Shown, value: string): void {
     wrong.value = `"${value}" does not work as ${ARTICLES[item.kind]}.`
     return emit('preview', undefined)
   }
-  emit('save', [{ name: item.name, before: item.value, value }])
+  emit('save', [{ name: item.name, before: item.value, value, ...(isOnlyHere.value && item.place === 'brand' && { here: true }) }])
 }
 const ARTICLES: Record<ValueKind, string> = {
   color: 'a color', space: 'a space', radius: 'a corner', size: 'a text size', font: 'a font', shadow: 'a shadow', width: 'a width', other: 'a value',
@@ -117,12 +126,13 @@ function lookOf({ kind, resolved }: Shown): Record<string, string> {
   if (kind === 'size') return { 'font-size': `${Math.min(34, pixelsIn(resolved))}px` }
   return kind === 'font' ? { 'font-family': resolved } : {}
 }
-const labelOf = (name: string): string => name.slice(2)
+const labelOf = (name: string, prefix: string): string => (name.startsWith(prefix) && name !== prefix ? name.slice(prefix.length) : name.slice(2))
 </script>
 
 <template>
   <div class="design">
     <header><h2>Design values</h2></header>
+    <slot></slot>
     <p class="note">Every component that uses one changes with it. The menus offer them.</p>
     <section v-for="group in groups" :key="group.kind" class="group" :aria-label="group.title">
       <div class="title">
@@ -139,7 +149,7 @@ const labelOf = (name: string): string => name.slice(2)
             <b v-else-if="item.kind === 'size' || item.kind === 'font'" :style="lookOf(item)">Aa</b>
             <small v-else>{{ shortLength(item.resolved) }}</small>
           </span>
-          <span class="name">{{ labelOf(item.name) }}</span>
+          <span class="name"><AppIcon v-if="item.place === 'brand'" name="brand" />{{ labelOf(item.name, group.prefix) }}</span>
         </button>
       </div>
       <button v-else-if="group.scale && adding !== group.kind" type="button" class="action" @click="addScale(group)">Start with a usual set</button>
@@ -175,8 +185,11 @@ const labelOf = (name: string): string => name.slice(2)
         <p v-if="wrong" class="problem" role="alert">{{ wrong }}</p>
         <div class="uses">
           <span class="hint">{{ chosen.uses === 0 ? 'Not used yet.' : `Used ${chosen.uses} ${chosen.uses === 1 ? 'time' : 'times'}.` }}</span>
-          <button v-if="chosen.uses === 0" type="button" class="action" @click="remove(chosen)">Remove</button>
+          <button v-if="chosen.place === 'project' && chosen.brandValue !== undefined" type="button" class="action" @click="remove(chosen)">Back to the brand</button>
+          <button v-else-if="chosen.uses === 0 && chosen.place !== 'brand'" type="button" class="action" @click="remove(chosen)">Remove</button>
         </div>
+        <label v-if="chosen.place === 'brand'" class="check"><input v-model="isOnlyHere" type="checkbox">Change it only in this project</label>
+        <button v-else-if="brand && chosen.place === 'project'" type="button" class="action" @click="emit('share', chosen.name)">Share it with the brand</button>
       </div>
     </section>
   </div>

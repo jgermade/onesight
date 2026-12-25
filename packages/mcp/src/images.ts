@@ -1,7 +1,9 @@
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { extname, join, sep } from 'node:path'
 import { within } from './settings.js'
 import type { Site } from './site.js'
+import { BRAND_FILES } from './site.js'
 
 export interface SiteImage {
   /** Its address in the site. */
@@ -22,12 +24,23 @@ const KINDS: Readonly<Record<string, (content: Buffer) => boolean>> = {
 const MAX_IMAGES = 2000
 
 /** The images in the public directory of the site. */
-export async function listImages({ publicDirectory: base }: Site): Promise<SiteImage[]> {
+export async function listImages({ publicDirectory: base }: Pick<Site, 'publicDirectory'>): Promise<SiteImage[]> {
   if (base === undefined) return []
   const files = await readdir(base, { recursive: true, withFileTypes: true })
   const found = files.filter((file) => file.isFile() && KINDS[extname(file.name).toLowerCase()])
     .map((file) => join(file.parentPath, file.name)).filter((path) => !/[/\\]\./.test(path.slice(base.length))).sort().slice(0, MAX_IMAGES)
   return Promise.all(found.map(async (path) => ({ url: addressOf(base, path), bytes: (await stat(path)).size })))
+}
+
+/** The images of the brand, which are in its `images` directory. */
+export async function listBrandImages({ brand }: Site): Promise<SiteImage[]> {
+  if (!brand || !existsSync(join(brand.directory, 'images'))) return []
+  return (await listImages({ publicDirectory: join(brand.directory, 'images') })).map(({ url, bytes }) => ({ url: `${BRAND_FILES}/images${url}`, bytes }))
+}
+
+export async function saveBrandImage({ brand }: Site, name: string, content: Buffer): Promise<string> {
+  if (!brand) throw new ImageError('This project has no brand yet.')
+  return BRAND_FILES + await saveImage({ publicDirectory: brand.directory }, name, undefined, content)
 }
 
 export class ImageError extends Error {}
@@ -36,7 +49,7 @@ export class ImageError extends Error {}
  * Saves an image in the public directory, in the folder of another one or in `images`. It never
  * replaces a file: a different one with the same name gets another name.
  */
-export async function saveImage(site: Site, name: string, near: string | undefined, content: Buffer): Promise<string> {
+export async function saveImage(site: Pick<Site, 'publicDirectory'>, name: string, near: string | undefined, content: Buffer): Promise<string> {
   const base = site.publicDirectory
   if (base === undefined) throw new ImageError('Set "public" in onesight.json to add images.')
   const given = extname(name)

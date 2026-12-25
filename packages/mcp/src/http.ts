@@ -2,13 +2,13 @@ import { readFile, readdir } from 'node:fs/promises'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { createServer as createHttpServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { extname, join, sep } from 'node:path'
+import { extname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { z } from 'zod'
 import { exportToSite } from './exports.js'
-import { ImageError, listImages, saveImage } from './images.js'
+import { ImageError, listBrandImages, listImages, saveBrandImage, saveImage } from './images.js'
 import { operationSchema } from './schema.js'
 import { Selections, selectionSchema } from './selection.js'
 import type { ServerOptions } from './server.js'
@@ -17,7 +17,9 @@ import type { Site, SiteView } from './site.js'
 import { loadSite, readSiteFile, viewOf } from './site.js'
 import { watchComponents } from './watch.js'
 import type { Change } from './workspace.js'
-import { applyChange, applyItem, applyTexts, applyValues, knownValues, queueOf, readState, takeStep, VALUES } from './workspace.js'
+import {
+  applyChange, applyItem, applyTexts, applyValues, chooseBrand, copyFromBrand, createBrand, findBrands, knownValues, queueOf, readState, shareWithBrand, takeStep, VALUES,
+} from './workspace.js'
 
 export interface HttpOptions extends ServerOptions {
   /** 0 takes any free port. */
@@ -55,9 +57,15 @@ const textSchema = z.object({
 const textsSchema = z.object({ component: z.string(), changes: z.array(textSchema).min(1).max(200) })
 
 const valuesSchema = z.object({
-  changes: z.array(z.object({ name: z.string(), before: z.string().nullable(), value: z.string().max(2000).nullable() })).min(1).max(100),
+  changes: z.array(z.object({ name: z.string(), before: z.string().nullable(), value: z.string().max(2000).nullable(), here: z.boolean().optional() })).min(1).max(100),
 })
 
+const brandSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('create'), name: z.string().max(80) }),
+  z.object({ action: z.literal('use'), path: z.string() }),
+  z.object({ action: z.literal('share'), component: z.string().optional(), values: z.array(z.string()).max(200).optional() }),
+  z.object({ action: z.literal('copy'), component: z.string() }),
+])
 const index = z.number().int().min(0)
 const itemSchema = z.object({
   component: z.string(), file: z.string(), key: z.array(z.string()), count: index,
@@ -94,9 +102,14 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   }
   /** What the editor needs, with the files and the site as they are now. */
   const readAll = async () => {
-    const [state, loaded] = [await readState(directory), await readSite()]
-    const values = knownValues(state.project, loaded.sources).map(({ name, value, uses }) => ({ name, value, uses }))
-    return { ...state, values, site: withProblems(viewOf(loaded), exportProblems) }
+    const [{ state, layers }, loaded] = [await readState(directory), await readSite()]
+    const values = knownValues(layers, loaded.sources).map(({ file: _, ...value }) => value)
+    const brand = layers.brand && {
+      name: layers.brand.name, directory: relative(loaded.root, layers.brand.directory).split(sep).join('/'),
+      components: Object.keys(layers.brand.components).filter((name) => !Object.hasOwn(layers.own.components, name)),
+      images: (await listBrandImages(loaded)).map(({ url }) => url),
+    }
+    return { ...state, values, brand: brand ?? null, site: withProblems(viewOf(loaded), exportProblems) }
   }
 
   const server = createHttpServer((request, response) => {
@@ -139,7 +152,8 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     if (pathname === '/api/project') {
       return sendJson(response, 200, await queueOf(directory)(readAll))
     }
-    if (pathname === '/api/images') return sendJson(response, 200, await listImages(await readSite()))
+    if (pathname === '/api/images') return sendJson(response, 200, [...await listBrandImages(await readSite()), ...await listImages(await readSite())])
+    if (pathname === '/api/brands') return sendJson(response, 200, await findBrands(directory))
     if (pathname === '/api/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       response.write(':\n\n')
@@ -161,7 +175,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (pathname === '/api/images') return handleImage(request, response)
     const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
-    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/values', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
+    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/values', '/api/brand', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
     if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
     const body = (await readBody(request, MAX_BODY))?.toString('utf8')
     if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
@@ -209,6 +223,19 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
         return change
       })
     }
+    if (pathname === '/api/brand') {
+      const brand = brandSchema.safeParse(parseJson(body))
+      if (!brand.success) return sendJson(response, 400, { error: z.prettifyError(brand.error) })
+      const { data } = brand
+      return answer('component' in data ? data.component ?? VALUES : 'the brand', async () => {
+        const change = data.action === 'create' ? await createBrand(directory, data.name)
+          : data.action === 'use' ? await chooseBrand(directory, data.path)
+            : data.action === 'copy' ? await copyFromBrand(directory, data.component)
+              : await shareWithBrand(directory, (await loadSite(directory)).sources, data)
+        site = undefined
+        return change
+      })
+    }
     const parsed = changeSchema.safeParse(parseJson(body))
     if (!parsed.success) return sendJson(response, 400, { error: z.prettifyError(parsed.error) })
     const { component, revision, ops } = parsed.data
@@ -223,7 +250,9 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     const content = await readBody(request, MAX_IMAGE)
     if (content === undefined) return sendJson(response, 413, { error: `An image cannot have more than ${MAX_IMAGE / 1_000_000} MB.` })
     try {
-      const url = await saveImage(await readSite(), searchParams.get('name') ?? '', searchParams.get('near') ?? undefined, content)
+      const name = searchParams.get('name') ?? ''
+      const url = searchParams.has('brand') ? await saveBrandImage(await readSite(), name, content)
+        : await saveImage(await readSite(), name, searchParams.get('near') ?? undefined, content)
       sendJson(response, 200, { url })
     } catch (error) {
       if (!(error instanceof ImageError)) throw error

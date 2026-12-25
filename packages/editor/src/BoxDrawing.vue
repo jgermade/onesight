@@ -62,9 +62,13 @@ function pick(reference: string): void {
   if (focused.value) set(focused.value.kind, focused.value.part, reference)
 }
 
+/** The last step of the arrows. A key that is held goes faster than the steps are saved. */
+let stepped: { property: string; to: number; at: number } | undefined
+
 function onKeydown(event: KeyboardEvent, kind: Space, part: number): void {
   const input = event.currentTarget as HTMLInputElement
   const step = { ArrowUp: 1, ArrowDown: -1 }[event.key]
+  if (step === undefined) stepped = undefined
   if (event.key === 'Enter') {
     held.value = { shift: event.shiftKey, ctrl: event.ctrlKey || event.metaKey }
     // Without a change there would be no event, and the other sides can still need it.
@@ -74,9 +78,11 @@ function onKeydown(event: KeyboardEvent, kind: Space, part: number): void {
     }
   } else if (step !== undefined) {
     event.preventDefault()
-    const now = pixelsOf(input.value || input.placeholder, sizes()) ?? Number(shown(FAMILIES[kind].parts[part]!))
+    const property = FAMILIES[kind].parts[part]!
+    const now = stepped?.property === property && event.timeStamp - stepped.at < 1000 ? stepped.to : pixelsOf(input.value || input.placeholder, sizes()) ?? Number(shown(property))
     const next = now + step * (event.shiftKey ? 10 : 1)
     if (kind === 'padding' && next < 0) return
+    stepped = { property, to: next, at: event.timeStamp }
     set(kind, part, String(next))
   }
 }

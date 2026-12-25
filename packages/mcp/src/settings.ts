@@ -12,6 +12,8 @@ const settingsSchema = z.strictObject({
   $schema: z.string().optional(),
   public: z.string().optional(),
   styles: z.array(z.string()).optional(),
+  /** The brand whose values, components and images it shares. */
+  brand: z.string().optional(),
   /** Where the code of each target goes after every change. */
   export: z.partialRecord(z.enum(EXPORT_TARGETS), z.string()).optional(),
   margin: z.number().int().min(0).max(200).optional(),

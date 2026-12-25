@@ -10,6 +10,7 @@ export interface SiteImage {
 export interface ImageGroup extends SiteImage {
   readonly name: string
   readonly sizes: readonly SiteImage[]
+  readonly isOfBrand: boolean
 }
 
 /** What an `<img>` needs to show an image. */
@@ -44,7 +45,7 @@ export function groupImages(images: readonly SiteImage[]): ImageGroup[] {
   return [...groups].map(([key, found]) => {
     const sizes = found.sort((a, b) => a.order - b.order).map(({ image }) => image)
     const largest = sizes.at(-1)!
-    return { ...largest, sizes, name: decode((sizes.length > 1 ? key.replace('*', '') : largest.url).slice(1)) }
+    return { ...largest, sizes, isOfBrand: largest.url.startsWith('/@brand/'), name: decode((sizes.length > 1 ? key.replace('*', '') : largest.url).slice(1)) }
   })
 }
 

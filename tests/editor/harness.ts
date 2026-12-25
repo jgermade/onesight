@@ -38,6 +38,8 @@ beforeEach(async () => {
   await cp(join(root, 'examples'), directory, { recursive: true })
   server = await startHttp(directory, { port: 0, editorDirectory })
   page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
+  // Before the one of the test, to know what was missing.
+  page.setDefaultTimeout(10_000)
   errors = []
   allowed = /^$/
   page.on('pageerror', (error) => errors.push(error.message))

@@ -231,6 +231,9 @@ describe('editing', () => {
     await expect.poll(css).toContain('margin-top: 10px;')
     await field('Margin top').press('ArrowDown')
     await expect.poll(css).toContain('margin-top: 9px;')
+    // Faster than they are saved.
+    for (let count = 0; count < 5; count++) await field('Margin top').press('ArrowUp', { noWaitAfter: true })
+    await expect.poll(css).toContain('margin-top: 14px;')
     await fill('Margin left', 'auto')
     await expect.poll(css).toContain('margin-left: auto;')
     await fill('Margin top', 'nope')
@@ -301,7 +304,7 @@ describe('structure', () => {
     await open('user-list')
     await page.getByRole('button', { name: 'New', exact: true }).click()
     await page.getByRole('form', { name: 'New component' }).getByLabel('Name').fill('price-card')
-    await page.getByRole('button', { name: 'Create' }).click()
+    await page.getByRole('button', { name: 'Create', exact: true }).click()
     await preview('.card').waitFor()
 
     await drag(await center(palette('Heading')), await point('.card', 0.5, 0.5))

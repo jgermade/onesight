@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
+import AppIcon from './AppIcon.vue'
 import type { Choice, ImageGroup, SiteImage } from './images'
 import { choiceOf, groupImages, sizeOf } from './images'
 
@@ -31,9 +32,14 @@ onMounted(async () => {
   }
 })
 
-async function choose({ sizes }: ImageGroup): Promise<void> {
+async function choose({ sizes, url, isOfBrand }: ImageGroup): Promise<void> {
   problem.value = undefined
   try {
+    if (isOfBrand) {
+      // The site needs a file of its own. The same one is not saved twice.
+      const file = await (await fetch(url)).blob()
+      return emit('file', new File([file], decodeURIComponent(url.split('/').at(-1)!), { type: file.type }))
+    }
     emit('choose', choiceOf(await Promise.all(sizes.map(({ url }) => sizeOf(url)))))
   } catch {
     problem.value = 'The browser cannot show that image.'
@@ -77,7 +83,7 @@ const weight = (bytes: number): string => (bytes < 1_000_000 ? `${Math.max(1, Ma
         <li v-for="group in groups" :key="group.url">
           <button type="button" :aria-pressed="isCurrent(group)" :aria-label="group.name" :title="group.name" :disabled="isBusy" @click="choose(group)">
             <span class="thumb"><img :src="group.url" alt="" loading="lazy" @load="onLoad($event, group.url)"></span>
-            <span class="name">{{ group.name.split('/').at(-1) }}</span>
+            <span class="name"><AppIcon v-if="group.isOfBrand" name="brand" />{{ group.name.split('/').at(-1) }}</span>
             <small>{{ dimensions[group.url] }} · {{ weight(group.bytes) }}{{ group.sizes.length > 1 ? ` · ${group.sizes.length} sizes` : '' }}</small>
           </button>
         </li>

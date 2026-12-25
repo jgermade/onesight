@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { loadProject, loadSite } from '../src/index.js'
+import { loadLayers } from '../src/files.js'
+import { loadSite } from '../src/index.js'
 import type { ValueChange } from '../src/workspace.js'
 import { applyValues, knownValues, takeStep } from '../src/workspace.js'
 
@@ -34,7 +35,7 @@ it('changes the ones of the site where they are', async () => {
   await write('src/global.css', '@import "./values.css";\nbody { margin: 0 }\n')
   await write('src/values.css', ':root {\n  --ink: #111;\n}\n')
   const site = await loadSite(join(root, 'design'))
-  expect(knownValues(await loadProject(join(root, 'design')), site.sources)).toEqual([{ name: '--ink', value: '#111', file: join(root, 'src/values.css'), uses: 1 }])
+  expect(knownValues(await loadLayers(join(root, 'design')), site.sources)).toEqual([{ name: '--ink', value: '#111', file: join(root, 'src/values.css'), place: 'site', brandValue: undefined, uses: 1 }])
   expect(await change({ name: '--ink', before: '#111', value: 'navy' }, { name: '--paper', before: null, value: 'white' })).toMatchObject({ ok: true })
   expect(await read('src/values.css')).toBe(':root {\n  --ink: navy;\n  --paper: white;\n}\n')
   expect(await read('src/global.css')).toBe('@import "./values.css";\nbody { margin: 0 }\n')

@@ -17,6 +17,7 @@ import ComponentThumb from './ComponentThumb.vue'
 import type { Thumbs } from './thumbs'
 import { THUMBS } from './thumbs'
 import { iconOfRow } from './icons'
+import BrandPanel from './BrandPanel.vue'
 import DesignPanel from './DesignPanel.vue'
 import NodeTools from './NodeTools.vue'
 import NodeTree from './NodeTree.vue'
@@ -37,7 +38,7 @@ import { classesOf, contains, follow, idOf, nodeOf, rowsOf } from './tree'
 import type { ShownValue } from './values'
 import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
 
-const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, designValues, addImage, hasImages, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, designValues, brand, setBrand, load, addImage, hasImages, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', icon: 'phone', value: 375 },
@@ -341,12 +342,17 @@ function drop(): void {
 }
 
 /** Without a mouse: inside the selection, or after it if it is text or cannot hold anything. */
-function insert(item: PaletteItem): void {
+async function insert(item: PaletteItem): Promise<void> {
   const path = selectedRow.value?.path ?? [0]
   const isInside = path.length < 2 || (holds(path) && !isTextElement(html.value, path))
   const target = targetOf(html.value, { kind: isInside ? 'inside' : 'after', path }, item)
-  if (target) void put(item, target)
-  else problem.value = `${item.label} cannot go there. Select another element.`
+  if (!target) {
+    problem.value = `${item.label} cannot go there. Select another element.`
+    return
+  }
+  await put(item, target)
+  // Which one is the next thing to say.
+  if (item.tag === 'img') await nextTick(pickImage)
 }
 
 const canRemove = computed(() => (selectedRow.value?.path.length ?? 0) > 1)
@@ -511,6 +517,12 @@ async function saveImage(file: File, near: string | undefined): Promise<Choice |
     isAdding.value = false
   }
 }
+async function addLogo(file: File): Promise<void> {
+  isAdding.value = true
+  // The state has the list of its images.
+  if (await addImage(file, file.name, undefined, true) !== undefined) await load()
+  isAdding.value = false
+}
 async function replaceImage(file: File): Promise<void> {
   const [id, name] = [selected.value, component.value]
   const { current, use } = picking.value ?? { current: currentImage.value, use: setImage }
@@ -635,7 +647,7 @@ watch([component, html], ([name, after], [previous, before]) => {
             <li v-for="name in group.names" :key="name" class="card">
               <ComponentThumb :name="name" />
               <button type="button" class="component" :aria-current="name === component" @click="open(name)">
-                <span class="name">{{ name }}</span><span v-if="failing.has(name)" class="failing">has errors</span>
+                <span class="name"><AppIcon v-if="brand?.components.includes(name)" name="brand" />{{ name }}</span><span v-if="failing.has(name)" class="failing">has errors</span>
               </button>
             </li>
           </ul>
@@ -813,7 +825,9 @@ watch([component, html], ([name, after], [previous, before]) => {
         </section>
         <p v-else-if="selectedRow.kind === 'element'" class="note">This example does not show it. Choose another one to edit its styles.</p>
       </template>
-      <DesignPanel v-else-if="source" :values="designValues" @save="saveValues" @preview="previewValue = $event" />
+      <DesignPanel v-else-if="source" :values="designValues" :brand="brand" @save="saveValues" @preview="previewValue = $event" @share="setBrand({ action: 'share', values: [$event] })">
+        <BrandPanel :brand="brand" :component="component" :is-busy="isAdding" @act="setBrand" @logo="addLogo" />
+      </DesignPanel>
     </aside>
     <ImagePicker v-if="picking" :current="picking.current" :is-busy="isAdding" @choose="useImage" @file="replaceImage" @close="closeImages" />
   </div>
