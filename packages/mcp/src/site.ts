@@ -24,7 +24,10 @@ export interface Site {
 }
 
 /** What the browser needs to show a component. */
-export type SiteView = Pick<Site, 'styles' | 'margin' | 'problems'>
+export interface SiteView extends Pick<Site, 'styles' | 'margin' | 'problems'> {
+  /** Whether there is a place for its images. */
+  readonly hasImages: boolean
+}
 
 /** Files that a design can show. No HTML and no scripts: the editor would run them. */
 const TYPES: Readonly<Record<string, string>> = {
@@ -80,8 +83,8 @@ export async function loadSite(directory: string): Promise<Site> {
   }
 }
 
-export function viewOf({ styles, margin, problems }: Site): SiteView {
-  return { styles, margin, problems }
+export function viewOf({ styles, margin, problems, publicDirectory }: Site): SiteView {
+  return { styles, margin, problems, hasImages: publicDirectory !== undefined }
 }
 
 /** The file of the site at an address, as the site would serve it. */

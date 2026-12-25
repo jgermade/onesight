@@ -259,7 +259,7 @@ describe('the texts of the site', () => {
     await expect.poll(() => preview('h2').textContent()).toBe('Suyo')
     const answer = await page.evaluate(async () => (await fetch('/api/text', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ component: 'user-list', language: 'es', file: 'team.yml', key: ['title'], before: 'Equipo', value: 'x' }),
+      body: JSON.stringify({ component: 'user-list', changes: [{ language: 'es', file: 'team.yml', key: ['title'], before: 'Equipo', value: 'x' }] }),
     })).status)
     expect(answer).toBe(409)
     expect(await file('texts/es/team.yml')).toContain('title: Suyo')
@@ -290,6 +290,121 @@ describe('the texts of the site', () => {
       default: { props: { title: { $content: 'team.yml#title' }, users: [{ ...users[0], name: 'Leo' }] } },
     })
     expect(await file('texts/es/team.yml')).toBe(ES)
+  })
+})
+
+describe('images', () => {
+  const svg = (width: number, height: number): string => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><rect width="100%" height="100%" fill="teal"/></svg>`
+  const path = 'photo-card/photo-card.html'
+  const dialog = () => page.getByRole('dialog', { name: 'Choose an image' })
+  const card = (image: string, props = ''): Promise<void> => writeFile(join(directory, path), `<template component="photo-card"${props}>\n  <div>\n    ${image}\n    <p>Text</p>\n  </div>\n</template>\n`)
+
+  beforeEach(async () => {
+    await writeFile(join(directory, 'onesight.json'), JSON.stringify({
+      public: 'public', content: { path: 'texts/{language}', languages: ['es', 'en', 'de'] },
+    }))
+    await mkdir(join(directory, 'public/photos'), { recursive: true })
+    await mkdir(join(directory, 'photo-card'))
+    await writeFile(join(directory, 'photo-card/photo-card.fixtures.json'), '{ "default": { "props": {} } }')
+    for (const [name, width, height] of [['old', 200, 100], ['new-sm', 80, 60], ['new-lg', 160, 120]] as const) {
+      await writeFile(join(directory, `public/photos/${name}.svg`), svg(width, height))
+    }
+    for (const [language, name] of [['es', 'old'], ['en', 'old'], ['de', 'new-sm']] as const) {
+      await mkdir(join(directory, 'texts', language), { recursive: true })
+      await writeFile(join(directory, 'texts', language, 'card.yml'), `src: /photos/${name}.svg # photo\nwidth: 200\n`)
+    }
+    await card('<img src="/photos/old.svg" width="200" height="100" alt="">')
+  })
+
+  /** Drops a file from outside over a place of the canvas. */
+  const drop = async (at: { x: number; y: number }, name: string, make: 'svg' | 'photo'): Promise<void> => page.evaluate(async ([x, y, fileName, kind, text]) => {
+    let content: Blob = new Blob([text], { type: 'image/svg+xml' })
+    if (kind === 'photo') {
+      const canvas = document.createElement('canvas')
+      canvas.width = 2000
+      canvas.height = 1000
+      const context = canvas.getContext('2d')!
+      // A little noise, like a photo.
+      const pixels = context.createImageData(2000, 1000)
+      for (let index = 0; index < pixels.data.length; index++) {
+        pixels.data[index] = index % 4 === 3 ? 255 : (index / 40_000) + Math.random() * 30
+      }
+      context.putImageData(pixels, 0, 0)
+      content = await new Promise<Blob>((resolve) => { canvas.toBlob((blob) => resolve(blob!), 'image/png') })
+    }
+    const dataTransfer = new DataTransfer()
+    dataTransfer.items.add(new File([content], fileName, { type: content.type }))
+    for (const type of ['dragenter', 'dragover', 'drop']) {
+      document.elementFromPoint(x, y)!.dispatchEvent(new DragEvent(type, { dataTransfer, clientX: x, clientY: y, bubbles: true, cancelable: true }))
+      // The surface that takes the drop appears with the first one.
+      await new Promise((resolve) => setTimeout(resolve, 60))
+    }
+  }, [at.x, at.y, name, make, svg(40, 30)] as const)
+
+  it('are chosen by their looks, with their sizes', async () => {
+    await open('photo-card')
+    const box = (await preview('img').boundingBox())!
+    await page.mouse.dblclick(box.x + 20, box.y + 50)
+    await dialog().waitFor()
+    expect(await dialog().getByRole('listitem').count()).toBe(2)
+    expect(await dialog().getByRole('button', { name: 'photos/old.svg' }).getAttribute('aria-pressed')).toBe('true')
+    await dialog().getByLabel('Find an image').fill('new')
+    await expect.poll(() => dialog().getByRole('listitem').count()).toBe(1)
+    await dialog().getByRole('button', { name: 'photos/new.svg' }).click()
+    await expect.poll(() => file(path)).toContain('<img src="/photos/new-lg.svg" width="160" height="120" alt="" srcset="/photos/new-sm.svg 80w, /photos/new-lg.svg 160w">')
+    expect(await dialog().count()).toBe(0)
+    await page.getByRole('button', { name: 'Undo' }).click()
+    await expect.poll(() => file(path)).toContain('<img src="/photos/old.svg" width="200" height="100" alt="">')
+  })
+
+  it('change in the texts, in the languages with the same one', async () => {
+    await writeFile(join(directory, 'photo-card/photo-card.fixtures.json'), JSON.stringify({
+      default: { props: { src: { $content: 'card.yml#src' }, width: { $content: 'card.yml#width' }, height: 100 } },
+    }))
+    await card('<img src="{src}" width="{width}" height="{height}" alt="">', ' props="src: string; width: number; height: number"')
+    const html = await file(path)
+    await open('photo-card')
+    await pick('img')
+    await page.getByRole('button', { name: 'Change image' }).click()
+    await dialog().getByRole('button', { name: 'photos/new.svg' }).click()
+    await expect.poll(() => file('texts/es/card.yml')).toBe('src: /photos/new-lg.svg # photo\nwidth: 160\n')
+    await expect.poll(() => file('texts/en/card.yml')).toBe('src: /photos/new-lg.svg # photo\nwidth: 160\n')
+    expect(await file('texts/de/card.yml')).toBe('src: /photos/new-sm.svg # photo\nwidth: 200\n')
+    expect(JSON.parse(await file('photo-card/photo-card.fixtures.json')).default.props.height).toBe(120)
+    expect(await file(path)).toBe(html)
+  })
+
+  it('come from a file that is dropped on another one', async () => {
+    await open('photo-card')
+    const box = (await preview('img').boundingBox())!
+    await drop({ x: box.x + 30, y: box.y + 30 }, 'Mi Foto.svg', 'svg')
+    // Next to the one it replaces, which stays.
+    await expect.poll(() => file(path)).toContain('<img src="/photos/mi-foto.svg" width="40" height="30" alt="">')
+    expect(await file('public/photos/mi-foto.svg')).toBe(svg(40, 30))
+    expect(await file('public/photos/old.svg')).toBe(svg(200, 100))
+  })
+
+  it('come from a photo that is dropped between elements, made smaller', async () => {
+    await open('photo-card')
+    const box = (await preview('p').boundingBox())!
+    await drop({ x: box.x + 30, y: box.y + box.height - 2 }, 'Big.png', 'photo')
+    await expect.poll(() => file(path)).toContain(
+      '<img src="/images/big-lg.webp" srcset="/images/big-sm.webp 800w, /images/big-lg.webp 1600w" width="1600" height="800" alt="" loading="lazy">')
+    expect(await file(path)).toMatch(/<p>Text<\/p>\n\s+<img src="\/images/)
+    await expect.poll(() => page.locator('.drop-line').count()).toBe(0)
+  })
+
+  it('can be added from the dialog, and only images', async () => {
+    allowed = /422/
+    await open('photo-card')
+    await pick('img')
+    await page.getByRole('button', { name: 'Change image' }).click()
+    await dialog().locator('[type=file]').setInputFiles({ name: 'a.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<html></html>') })
+    await expect.poll(() => page.getByRole('alert').textContent()).toContain('"a.svg" is not an image')
+    expect(await file(path)).toContain('/photos/old.svg')
+    await page.getByRole('button', { name: 'Change image' }).click()
+    await dialog().locator('[type=file]').setInputFiles({ name: 'b.svg', mimeType: 'image/svg+xml', buffer: Buffer.from(svg(20, 10)) })
+    await expect.poll(() => file(path)).toContain('<img src="/photos/b.svg" width="20" height="10" alt="">')
   })
 })
 
@@ -1260,6 +1375,16 @@ describe('server', () => {
     expect(await post(json, ' '.repeat(1_100_000))).toBe(413)
     expect(await post(json, JSON.stringify({ component: 'user-list', revision: 'old', ops: [{ op: 'remove', node: [0] }] }))).toBe(409)
     expect(await post(json, JSON.stringify({ component: '../../x-y', ops: [{ op: 'create', html: '<p></p>' }] }))).toBe(422)
+  })
+
+  it('takes images only as files of its own pages', async () => {
+    const post = (headers: Record<string, string>): Promise<number> =>
+      fetch(`${server.url}api/images?name=a.svg`, { method: 'POST', headers, body: '<svg/>' }).then(({ status }) => status)
+    const binary = { 'Content-Type': 'application/octet-stream' }
+    expect(await post({ 'Content-Type': 'text/plain' })).toBe(415)
+    expect(await post({ ...binary, Origin: 'https://example.com' })).toBe(403)
+    // There is no public directory.
+    expect(await post(binary)).toBe(422)
   })
 
   it('serves the public files of the site, and no pages', async () => {

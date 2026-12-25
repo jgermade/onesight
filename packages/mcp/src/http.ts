@@ -8,6 +8,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { z } from 'zod'
 import { exportToSite } from './exports.js'
+import { ImageError, listImages, saveImage } from './images.js'
 import { operationSchema } from './schema.js'
 import { Selections, selectionSchema } from './selection.js'
 import type { ServerOptions } from './server.js'
@@ -16,7 +17,7 @@ import type { Site, SiteView } from './site.js'
 import { loadSite, readSiteFile, viewOf } from './site.js'
 import { watchComponents } from './watch.js'
 import type { Change } from './workspace.js'
-import { applyChange, applyItem, applyText, queueOf, readState, takeStep } from './workspace.js'
+import { applyChange, applyItem, applyTexts, queueOf, readState, takeStep } from './workspace.js'
 
 export interface HttpOptions extends ServerOptions {
   /** 0 takes any free port. */
@@ -43,13 +44,15 @@ const CONTENT_SECURITY_POLICY = [
 ].join('; ')
 
 const MAX_BODY = 1_000_000
+const MAX_IMAGE = 30_000_000
 
 const changeSchema = z.object({ component: z.string(), revision: z.string().optional(), ops: z.array(operationSchema).min(1) })
 
 const scalarSchema = z.union([z.string(), z.number(), z.boolean()])
 const textSchema = z.object({
-  component: z.string(), language: z.string(), file: z.string(), key: z.array(z.string()), before: scalarSchema, value: scalarSchema,
+  language: z.string(), file: z.string(), key: z.array(z.string()), before: scalarSchema, value: scalarSchema,
 })
+const textsSchema = z.object({ component: z.string(), changes: z.array(textSchema).min(1).max(200) })
 
 const index = z.number().int().min(0)
 const itemSchema = z.object({
@@ -128,6 +131,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     if (pathname === '/api/project') {
       return sendJson(response, 200, await queueOf(directory)(readAll))
     }
+    if (pathname === '/api/images') return sendJson(response, 200, await listImages(await readSite()))
     if (pathname === '/api/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       response.write(':\n\n')
@@ -147,10 +151,11 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
 
   /** Answers with the new state, or with `{ error }` when nothing was saved. */
   async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (pathname === '/api/images') return handleImage(request, response)
     const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
     if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
     if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
-    const body = await readBody(request)
+    const body = (await readBody(request, MAX_BODY))?.toString('utf8')
     if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
 
     if (direction) {
@@ -174,10 +179,10 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       sendJson(response, result.reason === 'conflict' ? 409 : 422, { error: details || result.message })
     })
     if (pathname === '/api/text') {
-      const text = textSchema.safeParse(parseJson(body))
+      const text = textsSchema.safeParse(parseJson(body))
       if (!text.success) return sendJson(response, 400, { error: z.prettifyError(text.error) })
-      const { component, ...change } = text.data
-      return answer(component, () => applyText(directory, component, change))
+      const { component, changes } = text.data
+      return answer(component, () => applyTexts(directory, component, changes))
     }
     if (pathname === '/api/item') {
       const item = itemSchema.safeParse(parseJson(body))
@@ -189,6 +194,22 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     if (!parsed.success) return sendJson(response, 400, { error: z.prettifyError(parsed.error) })
     const { component, revision, ops } = parsed.data
     await answer(component, () => applyChange(directory, component, revision, ops))
+  }
+
+  /** Saves an image, and answers with its address. */
+  async function handleImage(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    // With this type, a browser asks before sending it from another site.
+    if (request.headers['content-type'] !== 'application/octet-stream') return sendJson(response, 415, { error: 'The body must be the file.' })
+    const { searchParams } = new URL(request.url ?? '/', 'http://localhost')
+    const content = await readBody(request, MAX_IMAGE)
+    if (content === undefined) return sendJson(response, 413, { error: `An image cannot have more than ${MAX_IMAGE / 1_000_000} MB.` })
+    try {
+      const url = await saveImage(await readSite(), searchParams.get('name') ?? '', searchParams.get('near') ?? undefined, content)
+      sendJson(response, 200, { url })
+    } catch (error) {
+      if (!(error instanceof ImageError)) throw error
+      sendJson(response, 422, { error: error.message })
+    }
   }
 
   async function handleMcp(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -219,15 +240,15 @@ function sendJson(response: ServerResponse, status: number, value: unknown): voi
 }
 
 /** `undefined` if it is too large. */
-async function readBody(request: IncomingMessage): Promise<string | undefined> {
+async function readBody(request: IncomingMessage, limit: number): Promise<Buffer | undefined> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of request as AsyncIterable<Buffer>) {
     size += chunk.length
     // Read to the end anyway, so that the answer arrives.
-    if (size <= MAX_BODY) chunks.push(chunk)
+    if (size <= limit) chunks.push(chunk)
   }
-  return size > MAX_BODY ? undefined : Buffer.concat(chunks).toString('utf8')
+  return size > limit ? undefined : Buffer.concat(chunks)
 }
 
 function parseJson(text: string): unknown {

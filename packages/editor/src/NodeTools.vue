@@ -7,13 +7,16 @@ defineProps<{
   canMoveForward: boolean
   /** The component to go into, if the node is one. */
   component: string | undefined
+  /** Whether it is an image that can be another one. */
+  isImage: boolean
 }>()
-const emit = defineEmits<{ enter: []; duplicate: []; move: [direction: -1 | 1]; remove: [] }>()
+const emit = defineEmits<{ enter: []; image: []; duplicate: []; move: [direction: -1 | 1]; remove: [] }>()
 </script>
 
 <template>
   <span class="node-tools" role="group" :aria-label="`Selected ${what}`">
     <button v-if="component" type="button" class="enter" :title="`Go into ${component} (double click)`" @click="emit('enter')">{{ component }} ›</button>
+    <button v-if="isImage" type="button" class="enter" title="Change the image (double click)" @click="emit('image')">Change image</button>
     <button type="button" :aria-label="`Duplicate ${what}`" :title="`Duplicate ${what} (Ctrl+D)`" @click="emit('duplicate')">
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3" /></svg>
     </button>

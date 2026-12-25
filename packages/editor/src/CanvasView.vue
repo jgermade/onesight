@@ -40,7 +40,7 @@ const props = defineProps<{
   textAt: (place: DataPath) => string | undefined
   saveText: (place: DataPath, text: string) => Promise<void>
 }>()
-const emit = defineEmits<{ select: [id: string | undefined, items: Items | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; zoom: [zoom: number]; rendered: [rendered: Rendered] }>()
+const emit = defineEmits<{ select: [id: string | undefined, items: Items | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; file: [file: File, over: { id: string; items: Items | undefined } | undefined]; zoom: [zoom: number]; rendered: [rendered: Rendered] }>()
 
 
 const MARGIN = 24
@@ -494,7 +494,33 @@ function show(kind: Place['kind'], path: NodePath, box: Box, isRow: boolean): vo
   emit('place', { kind, path })
 }
 
+const hasFiles = (event: DragEvent): boolean => event.dataTransfer?.types.includes('Files') === true
+/** The image that a file from outside would replace. */
+let replaced: { element: Element; at: NodePath } | undefined
+function onDragleave(event: DragEvent): void {
+  emit('place', undefined)
+  if (!hasFiles(event)) return
+  // Nothing tells the end of a drag that comes from outside.
+  emit('hover', undefined)
+  endDrag()
+}
+function onDrop(event: DragEvent): void {
+  if (!hasFiles(event)) return emit('drop')
+  const file = event.dataTransfer?.files[0]
+  emit('hover', undefined)
+  if (file) emit('file', file, replaced && { id: idOf(replaced.at), items: itemsOf.get(replaced.element) })
+  else endDrag()
+}
+
 function onDragover(event: DragEvent): void {
+  if (hasFiles(event)) {
+    if (!dragged.value) dragged.value = { label: 'Image', tag: 'img' }
+    event.dataTransfer!.dropEffect = 'copy'
+    const under = elementUnder(event)
+    replaced = under?.element.tagName === 'IMG' ? under : undefined
+    emit('hover', replaced && idOf(replaced.at))
+    if (replaced) return emit('place', undefined)
+  }
   chooseEffect(event)
   if (!dragged.value) return
   const { offsetX: x, offsetY: y } = event
@@ -592,8 +618,8 @@ onUnmounted(() => {
           @dragstart="onDragstart"
           @dragend="endDrag"
           @dragover.prevent="onDragover"
-          @dragleave="emit('place', undefined)"
-          @drop.prevent="emit('drop')"
+          @dragleave="onDragleave"
+          @drop.prevent="onDrop"
         ></div>
       </div>
       <div class="marks" aria-hidden="true">

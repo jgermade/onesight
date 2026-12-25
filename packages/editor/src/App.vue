@@ -2,12 +2,16 @@
 import type { DataPath, ListChange, NodePath, Operation } from '@onesight/core'
 import { readFixtures, resolveFixture, serialize, widthLimit } from '@onesight/core'
 import type { Items } from '@onesight/render'
+import { placeIn } from '@onesight/render'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import CanvasView from './CanvasView.vue'
 import ContentPanel from './ContentPanel.vue'
 import HandlesLayer from './HandlesLayer.vue'
 import InsertPanel from './InsertPanel.vue'
 import NameForm from './NameForm.vue'
+import ImagePicker from './ImagePicker.vue'
+import type { Choice } from './images'
+import { changesFor, choiceOf, filesFor, markupOf, sizeOf } from './images'
 import NodeTools from './NodeTools.vue'
 import NodeTree from './NodeTree.vue'
 import QuickMenu from './QuickMenu.vue'
@@ -18,6 +22,7 @@ import type { PaletteItem } from './palette'
 import { componentItems } from './palette'
 import type { Dragged, Place, Target } from './place'
 import { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, place, targetOf } from './place'
+import type { TextChange } from './project'
 import { useProject } from './project'
 import type { Rendered } from './rendered'
 import type { Row } from './tree'
@@ -26,7 +31,7 @@ import { classesOf, contains, follow, idOf, nodeOf, rowsOf } from './tree'
 import type { ShownValue } from './values'
 import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
 
-const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setItem, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, addImage, hasImages, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', value: 375 },
@@ -407,9 +412,96 @@ async function step(direction: 'undo' | 'redo'): Promise<void> {
   if (changed && changed !== component.value && names.value.includes(changed)) open(changed)
 }
 
+const isPicking = ref(false)
+const isAdding = ref(false)
+const isImage = computed(() => {
+  const node = selectedNode.value
+  return hasImages.value && node?.type === 'element' && node.name === 'img'
+})
+/** The address of the selected image, as the canvas has it. */
+const currentImage = computed(() => (isImage.value ? selectedElement.value?.getAttribute('src') ?? undefined : undefined))
+function pickImage(): void {
+  isPicking.value = isImage.value
+}
+function closeImages(): void {
+  isPicking.value = false
+}
+
+/** Shows another image in the selected `<img>`: in the component, or in the data that it takes. */
+async function setImage(choice: Choice): Promise<void> {
+  const [name, row, node] = [component.value, selectedRow.value, selectedNode.value]
+  if (!name || !row || node?.type !== 'element' || !view.value) return
+  isPicking.value = false
+  const items: Items = selectedItems.value ?? rendered.value?.items(row.path) ?? new Map()
+  const { fixtures, current, source: { content } } = view.value
+  const { ops, bound } = changesFor(node, row.path, choice)
+  const fixture = fixtures[current]!
+  let written: ReturnType<typeof withFixtureValue> | undefined
+  const texts: { place: DataPath; shown: ShownValue; value: string | number }[] = []
+  for (const { path, value } of bound) {
+    const place = placeIn(path, items)
+    const shown = valueAt(place, fixture, content, language.value)
+    if (!shown || typeof shown.value !== typeof value) continue
+    if (shown.source.kind === 'fixture') {
+      written = withFixtureValue({ ...fixture, ...written }, place, value)
+      continue
+    }
+    texts.push({ place, shown, value })
+  }
+  // The languages that show the same image follow it.
+  const languages = (content?.languages ?? []).filter((other) =>
+    texts.every(({ place, shown }) => valueAt(place, fixture, content, other)?.value === shown.value))
+  const changes = languages.flatMap((other) => texts.flatMap(({ shown: { source, value: before }, value }): TextChange[] =>
+    (source.kind === 'content' ? [{ language: other, file: source.file, key: source.key, before, value }] : [])))
+  if (written) ops.push({ op: 'setFixture', name: current, fixture: written })
+  if (ops.length > 0 && !(await apply(name, ops))) return
+  if (changes.length > 0) await setTexts(name, changes)
+}
+
+/** Saves a file as an image of the site, and tells what an `<img>` needs to show it. */
+async function saveImage(file: File, near: string | undefined): Promise<Choice | undefined> {
+  isAdding.value = true
+  try {
+    const urls: string[] = []
+    for (const { blob, name } of await filesFor(file)) {
+      const url = await addImage(blob, name, near)
+      if (url === undefined) return undefined
+      urls.push(url)
+    }
+    return choiceOf(await Promise.all(urls.map(sizeOf)))
+  } catch {
+    problem.value = `"${file.name}" cannot be shown as an image.`
+    return undefined
+  } finally {
+    isAdding.value = false
+  }
+}
+async function replaceImage(file: File): Promise<void> {
+  const [id, name] = [selected.value, component.value]
+  const choice = await saveImage(file, currentImage.value)
+  // Its problem is told in the page, under the dialog.
+  if (!choice) isPicking.value = false
+  else if (selected.value === id && component.value === name) await setImage(choice)
+}
+/** A file from outside, on an image or between other elements. */
+async function dropFile(file: File, over: { id: string; items: Items | undefined } | undefined): Promise<void> {
+  const [at, name, before] = [place.value, component.value, html.value]
+  endDrag()
+  if (over) {
+    select(over.id, over.items)
+    await nextTick()
+    return replaceImage(file)
+  }
+  const item = { label: 'Image', tag: 'img' }
+  const target = at && targetOf(before, at, item)
+  const choice = target && (await saveImage(file, undefined))
+  if (choice && component.value === name && html.value === before) await put({ ...item, html: markupOf(choice) }, target)
+}
+
 /** A double click where there is no text to change in place. */
 async function editText(): Promise<void> {
   if (selectedRow.value?.kind === 'instance') return enter(selectedRow.value.name)
+  if (isImage.value) return pickImage()
   await nextTick()
   const field = inspector.value?.querySelector<HTMLTextAreaElement>('.content textarea')
   field?.focus()
@@ -443,14 +535,22 @@ function onShortcut(event: KeyboardEvent): void {
   event.preventDefault()
   void step(direction)
 }
+/** The browser would open a file that is dropped anywhere else. */
+function keepPage(event: DragEvent): void {
+  if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+}
 const onHashchange = (): void => open(nameInUrl())
 onMounted(() => {
   window.addEventListener('keydown', onShortcut)
   window.addEventListener('hashchange', onHashchange)
+  window.addEventListener('dragover', keepPage)
+  window.addEventListener('drop', keepPage)
 })
 onUnmounted(() => {
   window.removeEventListener('keydown', onShortcut)
   window.removeEventListener('hashchange', onHashchange)
+  window.removeEventListener('dragover', keepPage)
+  window.removeEventListener('drop', keepPage)
 })
 
 watch(() => {
@@ -598,6 +698,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         @edit="editText"
         @place="setPlace"
         @drop="drop"
+        @file="dropFile"
         @rendered="setRendered"
       >
         <template #default="{ layout }">
@@ -613,7 +714,7 @@ watch([component, html], ([name, after], [previous, before]) => {
           >
             <NodeTools
               v-if="canRemove" :what="selectedItem ? 'item' : 'element'" :can-move-back="canMove(-1)" :can-move-forward="canMove(1)"
-              :component="isInstance ? selectedNode.name : undefined" @enter="enter(selectedNode.name)" @duplicate="duplicate" @move="moveSelected" @remove="removeSelected"
+              :component="isInstance ? selectedNode.name : undefined" :is-image="isImage" @image="pickImage" @enter="enter(selectedNode.name)" @duplicate="duplicate" @move="moveSelected" @remove="removeSelected"
             />
           </QuickMenu>
         </template>
@@ -665,5 +766,6 @@ watch([component, html], ([name, after], [previous, before]) => {
       </template>
       <p v-else class="note">Select an element to edit it.</p>
     </aside>
+    <ImagePicker v-if="isPicking" :current="currentImage" :is-busy="isAdding" @choose="setImage" @file="replaceImage" @close="closeImages" />
   </div>
 </template>

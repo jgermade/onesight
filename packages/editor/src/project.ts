@@ -7,6 +7,7 @@ export interface Site {
   readonly styles: string
   readonly margin: number | null
   readonly problems: readonly string[]
+  readonly hasImages: boolean
 }
 
 /** Answer of the local server. */
@@ -125,10 +126,31 @@ export function useProject() {
       // one. Over a change of somebody else, it is still refused.
       const isNext = lastText && addressOf(lastText) === addressOf(change) && lastText.before === change.before
       const before = isNext && currentText(change) === lastText!.value ? lastText!.value : change.before
-      return { component, ...change, before }
+      return { component, changes: [{ ...change, before }] }
     })
     if (saved !== undefined) lastText = change
     return saved
+  }
+
+  /** Changes several texts in one step. */
+  function setTexts(component: string, changes: readonly TextChange[]): Promise<string | undefined> {
+    return send('/api/text', () => ({ component, changes }))
+  }
+
+  /** Saves a file next to another image of the site, and gives its address. */
+  async function addImage(file: Blob, name: string, near: string | undefined): Promise<string | undefined> {
+    problem.value = undefined
+    try {
+      const response = await fetch(`/api/images?${new URLSearchParams({ name, ...(near && { near }) })}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+      })
+      const answer = (await response.json()) as { url: string } | { error: string }
+      if ('url' in answer) return answer.url
+      problem.value = answer.error
+    } catch {
+      problem.value = 'The image was not saved: there is no connection.'
+    }
+    return undefined
   }
 
   /** Changes an item of a list of the texts, in every language. */
@@ -191,11 +213,12 @@ export function useProject() {
     source: computed(() => state.value?.project),
     siteStyles: computed(() => state.value?.site.styles ?? ''),
     siteMargin: computed(() => state.value?.site.margin ?? undefined),
+    hasImages: computed(() => state.value?.site.hasImages ?? false),
     siteProblems: computed(() => state.value?.site.problems ?? []),
     revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setItem, setView,
+    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, addImage, setView,
     /** Both give the component that changed. */
     undo: () => send('/api/undo', () => ({})),
     redo: () => send('/api/redo', () => ({})),

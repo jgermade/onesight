@@ -110,44 +110,50 @@ export interface TextChange {
   readonly value: Scalar
 }
 
+/** Changes one value of the texts of the site. See `applyTexts`. */
+export const applyText = (directory: string, component: string, change: TextChange): Promise<Change> => applyTexts(directory, component, [change])
+
 /**
- * Changes one value of the texts of the site. `component` is where it was changed, for the
- * history. Call it inside the queue of the directory.
+ * Changes values of the texts of the site, all or none, in one step. `component` is where they
+ * were changed, for the history. Call it inside the queue of the directory.
  */
-export async function applyText(directory: string, component: string, { language, file, key, before, value }: TextChange): Promise<Change> {
+export async function applyTexts(directory: string, component: string, changes: readonly TextChange[]): Promise<Change> {
   const project = await loadProject(directory)
   const refuse = (reason: 'conflict' | 'missing' | 'invalid', message: string): Change => ({ ok: false, reason, project, message })
-  const { data: content, files } = await loadContent(directory)
-  const source = files[language]?.get(file)
-  let current: unknown
-  try {
-    current = readContent({ file, key }, content, language)
-  } catch (error) {
-    if (error instanceof ContentError) return refuse('missing', error.message)
-    throw error
+  const loaded = await loadContent(directory)
+  let content = loaded.data
+  const written = new Map<string, { before: string; after: string }>()
+  const names = new Set<string>()
+  for (const { language, file, key, before, value } of changes) {
+    const source = loaded.files[language]?.get(file)
+    let current: unknown
+    try {
+      current = readContent({ file, key }, content, language)
+    } catch (error) {
+      if (error instanceof ContentError) return refuse('missing', error.message)
+      throw error
+    }
+    if (!source || !content) return refuse('missing', `There is no content file "${file}".`)
+    if (current !== before) return refuse('conflict', 'The text changed at the same time, so your change was not saved.')
+    if (typeof value !== typeof current) return refuse('invalid', `"${key.join('.')}" is a ${typeof current}.`)
+    if (value === current) continue
+    const values = content.files[language]!
+    content = { ...content, files: { ...content.files, [language]: { ...values, [file]: withValue(values[file], key, value) } } }
+    try {
+      written.set(source.path, { before: source.text, after: replaceValue(written.get(source.path)?.after ?? source.text, key, value) })
+    } catch (error) {
+      if (error instanceof TextError) return refuse('invalid', error.message)
+      throw error
+    }
+    names.add(`${language}/${file}`)
   }
-  if (!source || !content) return refuse('missing', `There is no content file "${file}".`)
-  if (current !== before) return refuse('conflict', 'The text changed at the same time, so your change was not saved.')
-  if (typeof value !== typeof current) return refuse('invalid', `"${key.join('.')}" is a ${typeof current}.`)
-  if (value === current) return { ok: true, project, files: [] }
-
-  const values = content.files[language]!
-  const changed: ProjectSource = {
-    ...project,
-    content: { ...content, files: { ...content.files, [language]: { ...values, [file]: withValue(values[file], key, value) } } },
-  }
+  if (!content || written.size === 0) return { ok: true, project, files: [] }
+  const changed: ProjectSource = { ...project, content }
   const introduced = introducedProblems(project, changed)
   if (introduced.length > 0) return { ok: false, reason: 'invalid', project: changed, message: 'The text leaves errors.', introduced }
-  let text: string
-  try {
-    text = replaceValue(source.text, key, value)
-  } catch (error) {
-    if (error instanceof TextError) return refuse('invalid', error.message)
-    throw error
-  }
-  await writeFiles(directory, new Map([[source.path, text]]))
-  remember(directory, { component, files: new Map([[source.path, { before: source.text, after: text }]]) })
-  return { ok: true, project: changed, files: [`${language}/${file}`] }
+  await writeFiles(directory, new Map([...written].map(([path, { after }]) => [path, after])))
+  remember(directory, { component, files: written })
+  return { ok: true, project: changed, files: [...names] }
 }
 
 export interface ItemChange {

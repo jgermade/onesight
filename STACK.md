@@ -70,6 +70,7 @@ directory. All of it is optional, and nothing in it is exported:
 ```
 
 - `public`: directory that the site serves at `/`. Only images, fonts, video and audio.
+  The editor lists its images, and saves there the ones that the user adds. It never replaces a file.
 - `styles`: global stylesheets, in order. `@import` also finds installed packages. Only
   plain CSS: nothing is compiled.
 - `margin`: pixels around the component. 0 for sections as wide as the page.
@@ -110,6 +111,13 @@ if it has children, how they are placed: rows, columns, a grid and their alignme
 Each icon shows what the element has now. Pointing at an option previews it and a click saves
 it; the colors and shadows offered are the custom properties of the project and the site.
 "Only this one" gives the element a class of its own when its rule is shared.
+
+A double click on an image, or "Change image" in the same bar, shows the images of the site
+(it needs `public` in `onesight.json`). `photo-sm.webp` and `photo-lg.webp` are one image with two
+sizes: choosing it writes `src`, `srcset`, `width` and `height`, in the component or in the data
+that they come from, and there in every language that shows the same image. A file can be added in
+that dialog, or dropped on the canvas: over an image it replaces it, and elsewhere it is inserted. A
+photo of more than 300 KB is saved as WebP, 800 and 1600 pixels wide at most.
 
 The same bar duplicates (Ctrl+D), moves (Alt and an arrow) and deletes (Delete) the element.
 If it was picked in the canvas and is an item of a list, they change the list: in its YAML

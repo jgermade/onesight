@@ -237,6 +237,25 @@ ul { list-style: none; }
 .quick-panel footer small { overflow: hidden; color: #c4cad1; grid-column: 1; text-overflow: ellipsis; white-space: nowrap; }
 .quick-panel footer button { height: 28px; padding: 0 8px; background: #3b424a; grid-area: 1 / 2; }
 
+.images { width: min(860px, calc(100vw - 32px)); max-width: none; height: min(640px, calc(100vh - 32px)); max-height: none; padding: 0; border: 0; border-radius: 12px; background: var(--panel); color: var(--text); box-shadow: 0 12px 48px rgb(0 0 0 / 0.35); }
+.images::backdrop { background: rgb(20 24 28 / 0.45); }
+.images-body { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; }
+.images header { display: flex; gap: 8px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.images header input[type='search'] { flex: 1; min-width: 0; }
+.images .action { display: inline-flex; align-items: center; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
+.images .action:focus-within { outline: 2px solid var(--accent); }
+.images [type='file'] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.images ul { display: grid; flex: 1; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; align-content: start; margin: 0; padding: 16px; overflow: auto; list-style: none; }
+.images li button { display: grid; gap: 4px; width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-align: left; }
+.images li button:hover { border-color: var(--accent); }
+.images li button[aria-pressed='true'] { outline: 2px solid var(--accent); }
+.images .thumb { display: grid; height: 110px; border-radius: 4px; background: repeating-conic-gradient(#d5d9dd 0 25%, #eceff1 0 50%) 0 0 / 14px 14px; place-items: center; overflow: hidden; }
+.images .thumb img { max-width: 100%; max-height: 110px; }
+.images .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.images small, .images .hint { color: var(--muted); }
+.images .hint { margin: 0; padding: 10px 16px; border-top: 1px solid var(--line); }
+.images .problem { margin: 12px 16px 0; }
+
 .keys { margin-left: auto; padding-left: 16px; color: var(--muted); white-space: nowrap; }
 .crumbs { display: flex; min-height: 34px; align-items: center; padding: 0 12px; overflow-x: auto; border-top: 1px solid var(--line); }
 .crumbs .note { padding: 0; }
