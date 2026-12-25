@@ -1,5 +1,4 @@
 import type { CompiledProject, Fixture } from '@onesight/core'
-import type { InjectionKey, Ref } from 'vue'
 
 /** What the miniatures of the components are drawn with. */
 export interface Thumbs {
@@ -7,12 +6,11 @@ export interface Thumbs {
   /** The ones of every component, written once for all the miniatures. */
   readonly styles: string
   readonly siteStyles: string
-  /** Before the addresses that start with `/`, when they are of another server. */
-  readonly files?: string
+  /** Before the addresses of the site, which start with `/`. */
+  readonly files: string
   /** The default example, if the component has one. */
   readonly fixtureOf: (name: string) => Fixture | undefined
 }
-export const THUMBS: InjectionKey<Readonly<Ref<Thumbs | undefined>>> = Symbol('thumbs')
 
 /** The screens that a component is measured in. */
 export const WIDE = 1280

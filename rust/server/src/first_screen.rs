@@ -1,5 +1,5 @@
 //! The first screen, with the projects under a directory, their brands and their apps, and the
-//! editor of each one that is opened from it.
+//! editor of each one, under the same address.
 
 use std::collections::HashMap;
 use std::io;
@@ -10,26 +10,21 @@ use axum::http::Method;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::net::TcpListener;
-use tokio::runtime::Handle;
 
 use crate::entries::{DEPTH, Entry, find_entries};
 use crate::files::load_project;
 use crate::home::{EntryKind, HomeError, create_entry, read_entries, remove_entry, rename_entry, restore_entry};
-use crate::http::{Options, start_http};
+use crate::http::{Editor, Options, limit_of};
 use crate::images::list_brand_images;
-use crate::local::{
-    Answer, MAX_BODY, Problem, Request, Running, Service, listen, not_found, read_json, refused, send_asset, send_error, send_json, send_text, serve, url_of,
-};
-use crate::paths::decode;
+use crate::local::{Answer, MAX_BODY, Problem, Request, Running, Service, not_found, read_json, refused, send_asset, send_json, send_text, serve};
+use crate::paths::{decode, encode_path};
 use crate::site::{Site, load_site};
 
 struct FirstScreen {
     root: PathBuf,
     options: Options,
-    /// The port of the screen, or 0 if any was good.
-    port: u16,
-    handle: Handle,
-    running: Mutex<HashMap<String, Arc<Running>>>,
+    /// The ones that were asked for, by the path of the app or the brand.
+    editors: Mutex<HashMap<String, Arc<Editor>>>,
     /// Read again each time that the screen is.
     sites: Mutex<HashMap<String, Arc<Site>>>,
 }
@@ -38,23 +33,34 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Serves the first screen, to this machine only. `any_port` is whether the editors can be in any port too.
-pub async fn start_home(folder: &Path, listener: TcpListener, any_port: bool, options: Options) -> io::Result<Running> {
+/// Serves the first screen and the editors, to this machine only.
+pub async fn start_home(folder: &Path, listener: TcpListener, options: Options) -> io::Result<Running> {
     let root = folder.canonicalize()?;
     read_entries(&root)?;
-    let url = url_of(&listener)?;
-    let port = if any_port { 0 } else { listener.local_addr()?.port() };
-    let options = Options { output: None, home: Some(url), ..options };
-    let screen = FirstScreen { root, options, port, handle: Handle::current(), running: Mutex::default(), sites: Mutex::default() };
+    let screen = FirstScreen { root, options, editors: Mutex::default(), sites: Mutex::default() };
     serve(listener, Arc::new(screen))
 }
 
-const FILES: &str = "/@files/";
+/// Between the path of an app or a brand and what is asked to its editor.
+const EDITOR: &str = "/-/";
 
-#[derive(Deserialize)]
-struct PathBody {
-    path: String,
+/// Where the editor of an app or a brand is, from the address of the screen.
+fn address_of(path: &str) -> String {
+    if path.is_empty() {
+        return EDITOR[1..].into();
+    }
+    // A directory with the name of the mark is not the mark.
+    let names: Vec<String> = encode_path(path).split('/').map(|name| if name == "-" { "%2D".into() } else { name.into() }).collect();
+    names.join("/") + EDITOR
 }
+
+/// The path of an app or a brand, and what is asked to its editor.
+fn split_address(address: &str) -> Option<(&str, &str)> {
+    let at = address.find(EDITOR)?;
+    Some((address[..at].trim_start_matches('/'), &address[at + EDITOR.len() - 1..]))
+}
+
+const FILES: &str = "/@files/";
 
 #[derive(Deserialize)]
 struct RemoveBody {
@@ -121,6 +127,7 @@ impl FirstScreen {
                 for entry in found.entries {
                     let images = if entry.is_brand { list_brand_images(&*self.site(&entry.path)?)? } else { Vec::new() };
                     let mut shown = serde_json::to_value(&entry).map_err(io::Error::from)?;
+                    shown["url"] = address_of(&entry.path).into();
                     shown["images"] = images.into_iter().map(|image| image.url).collect::<Vec<_>>().into();
                     entries.push(shown);
                 }
@@ -161,9 +168,9 @@ impl FirstScreen {
             "/api/home/remove" => {
                 let RemoveBody { kind, path } = read_json(request)?;
                 let id = remove_entry(&self.root, kind, &path)?;
-                let opened = lock(&self.running).remove(&path);
+                let opened = lock(&self.editors).remove(&path);
                 if let Some(opened) = opened {
-                    self.handle.block_on(opened.close());
+                    opened.close();
                 }
                 send_json(200, &json!({ "id": id }))
             }
@@ -172,51 +179,38 @@ impl FirstScreen {
                 check_name(&name)?;
                 let path = create_entry(&self.root, kind, &name, &project, brand.as_deref())?;
                 // The screen shows a new project or brand, to make apps in it.
-                let url = if kind == EntryKind::App { Some(self.open(&path)?) } else { None };
+                let url = if kind == EntryKind::App { Some(address_of(&path)) } else { None };
                 send_json(200, &json!({ "path": path, "url": url }))
-            }
-            "/api/home/open" => {
-                let PathBody { path } = read_json(request)?;
-                if self.find(&path)?.is_none() {
-                    return send_error(404, "It is not there any more.");
-                }
-                send_json(200, &json!({ "path": path, "url": self.open(&path)? }))
             }
             _ => Ok(not_found()),
         }
     }
 
-    /// The address of the editor of an app or a brand, which is opened once.
-    fn open(&self, path: &str) -> io::Result<String> {
-        let mut running = lock(&self.running);
-        if let Some(opened) = running.get(path) {
-            return Ok(opened.url.clone());
+    /// The editor of an app or a brand of the screen. It opens when something is asked to it.
+    fn editor(&self, path: &str) -> io::Result<Option<Arc<Editor>>> {
+        let mut editors = lock(&self.editors);
+        if let Some(editor) = editors.get(path) {
+            return Ok(Some(Arc::clone(editor)));
         }
-        let opened = self.handle.block_on(async {
-            let listener = self.listen_near().await?;
-            start_http(&self.root.join(path), listener, self.options.clone()).await
-        })?;
-        let url = opened.url.clone();
-        running.insert(path.into(), Arc::new(opened));
-        Ok(url)
-    }
-
-    /// In the ports after the one of the screen, which stay the same for an MCP client, or in any free one.
-    async fn listen_near(&self) -> io::Result<TcpListener> {
-        if self.port > 0 {
-            for port in self.port.saturating_add(1)..=self.port.saturating_add(21) {
-                match listen(port).await {
-                    Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
-                    other => return other,
-                }
-            }
+        if self.find(path)?.is_none() {
+            return Ok(None);
         }
-        listen(0).await
+        let home = "../".repeat(address_of(path).matches('/').count());
+        let editor = Editor::open(self.root.join(path), Options { output: None, home: Some(home), ..self.options.clone() })?;
+        editors.insert(path.into(), Arc::clone(&editor));
+        Ok(Some(editor))
     }
 }
 
 impl Service for FirstScreen {
-    fn answer(self: Arc<Self>, request: Request) -> Answer {
+    fn answer(self: Arc<Self>, mut request: Request) -> Answer {
+        let asked = split_address(request.path()).map(|(path, rest)| (decode(path), String::from(rest)));
+        if let Some((path, rest)) = asked {
+            let Some(path) = path else { return Ok(not_found()) };
+            let Some(editor) = self.editor(&path)? else { return Ok(not_found()) };
+            request.url.set_path(&rest);
+            return editor.answer(request);
+        }
         match request.method {
             Method::POST => self.act(&request),
             Method::GET => self.read(&request),
@@ -224,14 +218,13 @@ impl Service for FirstScreen {
         }
     }
 
-    fn limit(&self, _: &str) -> usize {
-        MAX_BODY
+    fn limit(&self, path: &str) -> usize {
+        split_address(path).map_or(MAX_BODY, |(_, rest)| limit_of(rest))
     }
 
     fn close(&self) {
-        let opened: Vec<Arc<Running>> = lock(&self.running).drain().map(|(_, opened)| opened).collect();
-        for opened in opened {
-            self.handle.spawn(async move { opened.close().await });
+        for (_, editor) in lock(&self.editors).drain() {
+            editor.close();
         }
     }
 }

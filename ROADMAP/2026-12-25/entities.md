@@ -6,18 +6,19 @@ Phase 10. A user has several projects. A project has one or more brands and one 
 |---|---|---|
 | 10a. Projects and apps (done) | A project with several brands and apps, created and shown in the first screen | From an empty directory to an app of a brand of a project, without a terminal, and out of reach of the others |
 | 10b. Users | Accounts, sessions and who can enter each project, when onesight runs in a server | Two people work in different projects of one server, and neither sees the other one |
-| 10c. One address | The first screen and every editor under one port | It runs behind one domain, as Docker and Helm need |
+| 10c. One address (done) | The first screen and every editor under one port | It runs behind one domain, as Docker and Helm need |
 
 ```mermaid
 gantt
     title Entities
     dateFormat YYYY-MM-DD
     Projects and apps :done, a, 2027-06-15, 2d
-    One address       :c, after a, 3d
+    One address       :done, c, after a, 1d
     Users             :b, after c, 6d
 ```
 
-10c goes before 10b: a session is of one address, and today each editor has a port of its own.
+10c goes before 10b: a session is of one address. Between them comes the first part of the distribution, for one person: the program, `setup.sh` and
+Docker, without accounts and only for the machine.
 
 ## Proposal for users
 

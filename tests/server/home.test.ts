@@ -164,14 +164,39 @@ describe('its server', () => {
   const post = (path: string, body: unknown, headers = {}): Promise<Response> =>
     fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
 
-  it('opens each app in a server of its own, once', async () => {
+  const home = async (): Promise<{ entries: { path: string; url: string }[] }> => (await fetch(`${server.url}api/home`)).json() as never
+
+  it('has the editor of each app under its path, without opening it before', async () => {
     expect(await (await fetch(server.url)).text()).toBe('the screen')
-    const first = (await (await post('api/home/open', { path: 'web' })).json()) as { url: string }
-    expect(await (await post('api/home/open', { path: 'web' })).json()).toEqual(first)
-    expect(first.url).not.toBe(server.url)
-    expect(await (await fetch(first.url)).text()).toBe('the editor')
-    const state = (await (await fetch(`${first.url}api/project`)).json()) as { self: unknown }
-    expect(state.self).toEqual({ name: 'web', isBrand: false, home: server.url })
+    expect((await home()).entries).toMatchObject([{ path: 'web', url: 'web/-/' }])
+    expect(await (await fetch(`${server.url}web/-/`)).text()).toBe('the editor')
+    const state = (await (await fetch(`${server.url}web/-/api/project`)).json()) as { self: unknown }
+    expect(state.self).toEqual({ name: 'web', isBrand: false, home: '../../' })
+    expect((await fetch(`${server.url}web/-/a.svg`)).status).toBe(200)
+    // The MCP server of each app is next to its editor.
+    const answer = await post('web/-/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    expect(((await answer.json()) as { result: { tools: unknown[] } }).result.tools.length).toBeGreaterThan(5)
+  })
+
+  it('tells the paths from what is asked to an editor', async () => {
+    await put('all/onesight.json', '{ "name": "Root" }')
+    await put('all/api/project/onesight.json', '{ "name": "Api" }')
+    await put('all/-/Señal/onesight.json', '{ "name": "Mark" }')
+    const found = (await home()).entries
+    const named = await Promise.all(found.map(async ({ path, url }) => {
+      const { self } = (await (await fetch(`${server.url}${url}api/project`)).json()) as { self: { name: string; home: string } }
+      expect(new URL(self.home, server.url + url).href).toBe(server.url)
+      return [path, url, self.name]
+    }))
+    expect(named).toEqual(expect.arrayContaining([['', '-/', 'Root'], ['api/project', 'api/project/-/', 'Api'], ['-/Señal', '%2D/Se%C3%B1al/-/', 'Mark'], ['web', 'web/-/', 'web']]))
+  })
+
+  it('closes the editor of what is deleted', async () => {
+    const stream = await fetch(`${server.url}web/-/api/events?client=a`)
+    expect((await post('api/home/remove', { kind: 'app', path: 'web' })).status).toBe(200)
+    // It ends.
+    expect(await stream.text()).toContain(':')
+    expect((await fetch(`${server.url}web/-/api/project`)).status).toBe(404)
   })
 
   it('lets the apps of a directory without a repository reach their brand', async () => {
@@ -187,8 +212,11 @@ describe('its server', () => {
       expect((await fetch(`${server.url}@files/${path}`)).status, path).toBe(404)
     }
     expect((await fetch(`${server.url}api/home/design?path=secret`)).status).toBe(404)
-    expect((await post('api/home/open', { path: 'secret' })).status).toBe(404)
-    expect((await post('api/home/open', { path: 'web' }, { Origin: 'http://example.com' })).status).toBe(403)
+    for (const path of ['secret', 'editor', 'web%2F..%2Fsecret', '..%2Fall%2Fweb', 'web%00', '%zz', '']) {
+      expect((await fetch(`${server.url}${path}/-/`)).status, path).toBe(404)
+    }
+    expect((await fetch(`${server.url}web/-/%2e%2e%2fonesight.json`)).status).toBe(404)
+    expect((await post('web/-/api/undo', {}, { Origin: 'http://example.com' })).status).toBe(403)
     expect((await post('api/home/create', { kind: 'app', name: 'a' }, { 'Content-Type': 'text/plain' })).status).toBe(415)
     expect((await post('api/home/create', { kind: 'project', name: 'web' })).status).toBe(422)
   })

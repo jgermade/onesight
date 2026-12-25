@@ -194,11 +194,7 @@ impl Calls {
                 let options = Options { output: None, scripts: scripts_of(given.get(3)?), assets, home: None };
                 let server = handle.block_on(async {
                     let listener = listen(port).await?;
-                    if name == "startHttp" {
-                        start_http(&directory, listener, options).await
-                    } else {
-                        start_home(&directory, listener, port == 0, options).await
-                    }
+                    if name == "startHttp" { start_http(&directory, listener, options).await } else { start_home(&directory, listener, options).await }
                 })?;
                 let (id, url) = (self.next.fetch_add(1, Ordering::Relaxed), server.url.clone());
                 self.servers.lock().expect("no call failed").insert(id, server);

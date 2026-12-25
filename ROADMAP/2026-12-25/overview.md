@@ -86,7 +86,8 @@ gantt
     Editor in jq79, and the change     :done, f9b, after f9a, 36d
     section Entities
     Projects and apps    :done, f10a, after f9b, 2d
-    One address and users :f10b, after f10a, 9d
+    One address          :done, f10c, after f10a, 1d
+    Users                :f10b, after f10c, 6d
 ```
 
 Durations are indicative and were not re-estimated after composition was added, which

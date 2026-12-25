@@ -89,10 +89,10 @@ export function markupOf({ src, width, height, srcset }: Choice): string {
   return `<img src="${src}"${srcset ? ` srcset="${srcset}"` : ''} width="${width}" height="${height}" alt="" loading="lazy">`
 }
 
-/** The real size of an image of the site. */
-export async function sizeOf(src: string): Promise<Sized> {
+/** The real size of an image of the site, which the browser has at `address`. */
+export async function sizeOf(src: string, address: string): Promise<Sized> {
   const image = new Image()
-  image.src = src
+  image.src = address
   await image.decode()
   return { src, width: image.naturalWidth || 300, height: image.naturalHeight || 150 }
 }

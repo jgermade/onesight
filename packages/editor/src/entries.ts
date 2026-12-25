@@ -1,6 +1,7 @@
 import type { CompiledProject, ProjectSource } from '@onesight/core'
 import { compileProject, designValues, readFixtures, resolveFixture, walkModel } from '@onesight/core'
 import { renderStyles } from '@onesight/render'
+import { BASE, cssAt } from './address'
 import { kindOf, resolveValue } from './design'
 import type { Thumbs } from './thumbs'
 
@@ -22,6 +23,8 @@ export interface Entry {
   readonly brand: string | null
   readonly components: number
   readonly changed: number
+  /** Where its editor is, from this screen. */
+  readonly url: string
   /** Of a brand. */
   readonly images: readonly string[]
 }
@@ -35,10 +38,10 @@ export interface Look {
 }
 
 /** Where the screen has the files that an app serves from `/`. */
-export const filesOf = (path: string): string => `/@files/${encodeURIComponent(path)}`
+export const filesOf = (path: string): string => `${BASE}/@files/${encodeURIComponent(path)}`
 
 export async function lookOf({ path }: Entry): Promise<Look | undefined> {
-  const response = await fetch(`/api/home/design?${new URLSearchParams({ path })}`).catch(() => undefined)
+  const response = await fetch(`api/home/design?${new URLSearchParams({ path })}`).catch(() => undefined)
   if (!response?.ok) return undefined
   const { project: source, styles } = (await response.json()) as { project: ProjectSource; styles: string }
   const values = valuesIn(`${styles}\n${source.tokens}`)
@@ -60,11 +63,10 @@ function mainOf(source: ProjectSource, project: CompiledProject, siteStyles: str
   const name = mainName(project)
   if (name === undefined) return undefined
   const language = source.content?.languages[0]
-  const here = (css: string): string => css.replace(/(url\(\s*["']?)\/(?!\/)/g, `$1${files}/`)
   return {
     name,
     thumbs: {
-      project, files, styles: here(renderStyles(project)), siteStyles: here(siteStyles),
+      project, files, styles: cssAt(renderStyles(project), files), siteStyles: cssAt(siteStyles, files),
       fixtureOf: (component) => {
         const fixture = readFixtures(source, component).default
         return fixture && resolveFixture(source, fixture, language)

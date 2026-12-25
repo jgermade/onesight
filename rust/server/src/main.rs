@@ -104,7 +104,7 @@ async fn serve(Arguments { directory, output, port, is_home, .. }: &Arguments) -
         _ => error,
     })?;
     let server = if *is_home {
-        let server = start_home(directory, listener, *port == 0, options).await?;
+        let server = start_home(directory, listener, options).await?;
         println!("Projects: {}", server.url);
         server
     } else {

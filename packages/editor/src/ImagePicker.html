@@ -8,6 +8,7 @@
   }
 
   const AppIcon = await import('./AppIcon.html')
+  const { addressOf } = await import('./address')
   const { choiceOf, groupImages, sizeOf } = await import('./images')
 
   let images: readonly SiteImage[] | undefined
@@ -24,9 +25,9 @@
     try {
       if (isOfBrand) {
         // The site needs a file of its own. The same one is not saved twice.
-        const file = await (await fetch(url)).blob()
+        const file = await (await fetch(addressOf(url))).blob()
         $emit('file', new File([file], decodeURIComponent(url.split('/').at(-1)!), { type: file.type }))
-      } else $emit('choose', choiceOf(await Promise.all(sizes.map(({ url }) => sizeOf(url)))))
+      } else $emit('choose', choiceOf(await Promise.all(sizes.map(({ url }) => sizeOf(url, addressOf(url))))))
     } catch {
       problem = 'The browser cannot show that image.'
     }
@@ -57,7 +58,7 @@
   await $mounted()
   $self('dialog')?.showModal()
   try {
-    const response = await fetch('/api/images')
+    const response = await fetch('api/images')
     if (!response.ok) throw new Error(response.statusText)
     images = $raw((await response.json()) as SiteImage[])
   } catch {
@@ -77,7 +78,7 @@
     <ul aria-label="Images">
       <li :each="group in groups" :key="group.url">
         <button type="button" :aria-pressed="isCurrent(group)" :aria-label="group.name" :title="group.name" :disabled="isBusy" @click="choose(group)">
-          <span class="thumb"><img :src="group.url" alt="" loading="lazy" @load="onLoad($event, group.url)"></span>
+          <span class="thumb"><img :src="addressOf(group.url)" alt="" loading="lazy" @load="onLoad($event, group.url)"></span>
           <span class="name"><AppIcon :if="group.isOfBrand" name="brand" />{{ group.name.split('/').at(-1) }}</span>
           <small>{{ dimensions[group.url] }} · {{ weight(group.bytes) }}{{ group.sizes.length > 1 ? ` · ${group.sizes.length} sizes` : '' }}</small>
         </button>

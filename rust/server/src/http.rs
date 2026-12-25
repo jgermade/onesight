@@ -44,14 +44,14 @@ pub struct Options {
     pub scripts: Arc<Scripts>,
     /// The built editor.
     pub assets: Arc<Assets>,
-    /// Address of the screen with every project, if it was opened from there.
+    /// Address of the screen with every project from the one of the editor, if it was opened from there.
     pub home: Option<String>,
 }
 
 const MAX_IMAGE: usize = 30_000_000;
 const MAX_MESSAGE: usize = 4_000_000;
 
-struct Editor {
+pub struct Editor {
     directory: PathBuf,
     options: Options,
     tools: Tools,
@@ -73,8 +73,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Serves the editor, the project and the MCP server to this machine only.
 pub async fn start_http(directory: &Path, listener: TcpListener, options: Options) -> io::Result<Running> {
-    let (directory, scripts) = (directory.to_path_buf(), Arc::clone(&options.scripts));
-    let editor = tokio::task::spawn_blocking(move || Editor::open(directory, options, scripts)).await.map_err(io::Error::other)??;
+    let directory = directory.to_path_buf();
+    let editor = tokio::task::spawn_blocking(move || Editor::open(directory, options)).await.map_err(io::Error::other)??;
     serve(listener, editor)
 }
 
@@ -146,7 +146,9 @@ fn is_name(kind: NamedKind, name: &str) -> bool {
 }
 
 impl Editor {
-    fn open(directory: PathBuf, options: Options, scripts: Arc<Scripts>) -> io::Result<Arc<Self>> {
+    /// Reads the files, and exports them if they say where.
+    pub fn open(directory: PathBuf, options: Options) -> io::Result<Arc<Self>> {
+        let scripts = Arc::clone(&options.scripts);
         let workspace = Arc::new(Workspace::new(&directory));
         let selections = Arc::new(Selections::default());
         let tools = Tools { workspace: Arc::clone(&workspace), output: options.output.clone(), scripts, selections: Some(Arc::clone(&selections)) };
@@ -439,6 +441,15 @@ impl Editor {
     }
 }
 
+/// How large what is sent to an address of the editor can be.
+pub fn limit_of(path: &str) -> usize {
+    match path {
+        "/api/images" => MAX_IMAGE,
+        "/mcp" => MAX_MESSAGE,
+        _ => MAX_BODY,
+    }
+}
+
 fn check_count(count: usize, limit: usize) -> Result<(), crate::local::Problem> {
     if (1..=limit).contains(&count) { Ok(()) } else { Err(refused(400, &format!("It takes between 1 and {limit} changes."))) }
 }
@@ -456,11 +467,7 @@ impl Service for Editor {
     }
 
     fn limit(&self, path: &str) -> usize {
-        match path {
-            "/api/images" => MAX_IMAGE,
-            "/mcp" => MAX_MESSAGE,
-            _ => MAX_BODY,
-        }
+        limit_of(path)
     }
 
     fn close(&self) {

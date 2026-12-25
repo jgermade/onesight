@@ -4,6 +4,7 @@
   import type { Framing, Thumbs } from './thumbs'
 
   const AppIcon = await import('./AppIcon.html')
+  const { moveFiles } = await import('./address')
   const { frameOf, NARROW, WIDE } = await import('./thumbs')
   const { renderComponent } = await import('@onesight/render')
 
@@ -17,17 +18,11 @@
 body { margin: 0 !important; overflow: hidden !important; }`
 
   /** `undefined` if its example does not match the component, which is told elsewhere. */
-  const draw = (page: Document, project: CompiledProject, { props: values, slots = {} }: Fixture, files: string | undefined): Element | undefined => {
+  const draw = (page: Document, project: CompiledProject, { props: values, slots = {} }: Fixture, files: string): Element | undefined => {
     try {
-      if (files === undefined) return renderComponent(project, name, { props: values, slots }, page)
       // Where nothing is loaded, until the addresses are right.
       const root = renderComponent(project, name, { props: values, slots }, document.implementation.createHTMLDocument())
-      for (const element of [root, ...root.querySelectorAll('[src], [srcset], [poster]')]) {
-        for (const attribute of ['src', 'srcset', 'poster']) {
-          const value = element.getAttribute(attribute)
-          if (value !== null) element.setAttribute(attribute, value.replace(attribute === 'srcset' ? /(^|,\s*)\/(?!\/)/g : /^()\/(?!\/)/, `$1${files}/`))
-        }
-      }
+      moveFiles(root, files)
       return page.adoptNode(root)
     } catch {
       return undefined

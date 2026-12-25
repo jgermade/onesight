@@ -2,6 +2,7 @@
 <script :setup="{ brand, component, isBusy }: { brand: Brand | undefined; component: string | undefined; isBusy: boolean }" lang="ts">
   import type { Brand } from './project'
 
+  const { addressOf } = await import('./address')
   const AppIcon = await import('./AppIcon.html')
 
   let name = ''
@@ -10,7 +11,7 @@
   const find = async (now: Brand | undefined): Promise<void> => {
     if (now) return
     // Without the list, one can still be created.
-    found = await fetch('/api/brands').then((response) => (response.ok ? response.json() : []), () => [])
+    found = await fetch('api/brands').then((response) => (response.ok ? response.json() : []), () => [])
   }
   $: find(brand)
 
@@ -33,7 +34,7 @@
     <label class="adder">{{ isBusy ? 'Adding…' : 'Add a logo' }}<input type="file" accept="image/*" :disabled="isBusy" @change="onFile"></label>
   </div>
   <ul :if="brand.images.length > 0" class="logos" aria-label="Images of the brand">
-    <li :each="url in brand.images" :key="url"><img :src="url" :alt="decodeURIComponent(url.split('/').at(-1) ?? '')"></li>
+    <li :each="url in brand.images" :key="url"><img :src="addressOf(url)" :alt="decodeURIComponent(url.split('/').at(-1) ?? '')"></li>
   </ul>
   <p class="hint">What has <AppIcon name="brand" /> is of the brand: a change in it is for all of its apps.</p>
   <div :if="component" class="sharing">

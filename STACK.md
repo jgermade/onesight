@@ -16,8 +16,8 @@ The product name is pending; `onesight` is the repository name.
 Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) and 4
 (editor) are complete. Phase 5 (Svelte and jq79 exporters) is done except for one
 thing: in jq79, slots in a table need a version later than 0.9.2, not released yet. Of phase 6 (pages), 6a (site settings)
-and 6b (content) are done. Phase 9 (everything in Rust and jq79) is complete, and so is
-10a (projects with brands and apps).
+and 6b (content) are done. Phase 9 (everything in Rust and jq79) is complete, and so are
+10a (projects with brands and apps) and 10c (one address).
 
 ## Stack
 
@@ -94,8 +94,8 @@ rust/target/release/onesight ~/designs --home
 - An **app** is a components directory: one with `onesight.json` or with components. New ones go to `apps/`. Its name is the
   `name` in that file or the one of the directory.
 
-The screen creates the three, and opens each app and brand in its own editor and port (the ones after its own, with an MCP
-server in each). The logo of the editor goes back to it. A new name does not move the directory. Deleting moves it to
+The screen creates the three. Each app and brand has its own editor and MCP server under the address of the screen: for
+`norte/apps/web`, `http://127.0.0.1:4310/norte/apps/web/-/` and `…/-/mcp`. They open when something is asked to them. The logo of the editor goes back to it. A new name does not move the directory. Deleting moves it to
 `.onesight/trash`, which is not in git, and "Undo" brings it back; a brand with apps, a project with
 anything in it, or a directory with files that are not of the design, is not deleted.
 

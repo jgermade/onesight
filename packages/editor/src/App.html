@@ -10,6 +10,7 @@
   import type { Row } from './tree'
   import type { ShownValue } from './values'
 
+  const { addressOf, BASE, cssAt, siteAddressOf } = await import('./address')
   const AppIcon = await import('./AppIcon.html')
   const BrandPanel = await import('./BrandPanel.html')
   const CanvasView = await import('./CanvasView.html')
@@ -121,7 +122,7 @@
     const { source, project } = compiled.value
     const lang = language.value
     return {
-      project, siteStyles: siteStyles.value, styles: renderStyles(project),
+      project, files: BASE, siteStyles: cssAt(siteStyles.value), styles: cssAt(renderStyles(project)),
       fixtureOf: (name) => {
         if (!project.components.has(name)) return undefined
         const fixture = readFixtures(source, name).default
@@ -487,8 +488,8 @@
     const node = selectedNode.value
     return hasImages.value && node?.type === 'element' && node.name === 'img'
   })
-  /** The address of the selected image, as the canvas has it. */
-  const currentImage = derived(() => (isImage.value ? selectedElement.value?.getAttribute('src') ?? undefined : undefined))
+  /** The address of the selected image in the site. */
+  const currentImage = derived(() => (isImage.value ? siteAddressOf(selectedElement.value?.getAttribute('src') ?? '') || undefined : undefined))
   const pickImage = (): void => {
     if (isImage.value) picking = $raw({ current: currentImage.value, use: setImage })
   }
@@ -544,7 +545,7 @@
         if (url === undefined) return undefined
         urls.push(url)
       }
-      return choiceOf(await Promise.all(urls.map(sizeOf)))
+      return choiceOf(await Promise.all(urls.map((url) => sizeOf(url, addressOf(url)))))
     } catch {
       problem.value = `"${file.name}" cannot be shown as an image.`
       return undefined

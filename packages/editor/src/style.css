@@ -62,11 +62,12 @@ ul { list-style: none; }
 .thumb.shown iframe { visibility: visible; }
 /* Also over the page inside. */
 .thumb::after { position: absolute; inset: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(128 132 140 / 0.35); content: ''; }
-.card > button { display: block; width: 100%; padding: 3px 2px 0; border: 0; background: none; font-size: 12px; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card > :is(button, a) { display: block; width: 100%; padding: 3px 2px 0; border: 0; background: none; font-size: 12px; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The whole card is the button. */
-.card > button::after { position: absolute; z-index: 1; inset: 0 0 18px; border-radius: 8px; content: ''; }
-.card > button:hover { color: var(--accent); }
-.card > button:hover::after { box-shadow: 0 0 0 2px light-dark(#c3c7cf, #5a5f6b); }
+.card > a, a.action { color: inherit; text-decoration: none; }
+.card > :is(button, a)::after { position: absolute; z-index: 1; inset: 0 0 18px; border-radius: 8px; content: ''; }
+.card > :is(button, a):hover { color: var(--accent); }
+.card > :is(button, a):hover::after { box-shadow: 0 0 0 2px light-dark(#c3c7cf, #5a5f6b); }
 .component[aria-current='true'] { color: var(--accent); font-weight: 600; }
 .component[aria-current='true']::after, .component[aria-current='true']:hover::after { box-shadow: 0 0 0 2px var(--accent); }
 .failing { color: var(--accent); font-weight: 400; }
@@ -555,4 +556,4 @@ a.home-link:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
 .notice span { flex: 1; }
 .home-brand .naming { grid-template-columns: minmax(180px, 1fr) auto auto; }
 .home-brand .naming input { grid-column: auto; }
-.card.changing > button::after { content: none; }
+.card.changing > :is(button, a)::after { content: none; }

@@ -130,7 +130,7 @@ async fn handle(State(shared): State<Arc<Shared>>, request: axum::extract::Reque
     }
     let (parts, body) = request.into_parts();
     let address = parts.uri.path_and_query().map_or("/", |path| path.as_str());
-    let Ok(url) = Url::parse("http://localhost").and_then(|base| base.join(address)) else { return not_found() };
+    let Ok(url) = Url::parse(&format!("http://localhost{address}")) else { return not_found() };
     let content_type = parts.headers.get(header::CONTENT_TYPE).and_then(|value| value.to_str().ok()).map(String::from);
     let limit = shared.service.limit(url.path());
     let body = match read_body(body, limit).await {

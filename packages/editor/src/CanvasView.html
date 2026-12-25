@@ -41,6 +41,7 @@
   const { isSafeAddress } = await import('@onesight/core')
   const { renderComponent, renderStyles } = await import('@onesight/render')
   const { derivedIn } = await import('./derive')
+  const { cssAt, moveFiles } = await import('./address')
   const { BLOCK_TOOLS, blockAt, lineAt, richBlocksFrom, setBlock } = await import('./blocks')
   const { distancesBetween } = await import('./distances')
   const { later } = await import('./markup')
@@ -88,21 +89,24 @@
   const render = (): void => {
     const page = pageNow()
     if (!page?.body || isEditing) return
-    setStyles(page, 'site', siteStyles)
-    setStyles(page, 'components', componentStyles())
+    setStyles(page, 'site', cssAt(siteStyles))
+    setStyles(page, 'components', cssAt(componentStyles()))
     tryValue()
     page.body.style.margin = `${around()}px`
     own.origins = new Map()
     own.itemsOf = new Map()
     own.places = new Map()
     const { props: values, slots = {} } = fixture
-    page.body.replaceChildren(renderComponent(project, component, {
+    // Where nothing is loaded, until the addresses are right.
+    const drawn = renderComponent(project, component, {
       props: values, slots, onNode: (node, at, items) => {
         own.origins.set(node, at)
         own.itemsOf.set(node, items)
       },
       onValue: (text, place) => { own.places.set(text, place) },
-    }, page))
+    }, document.implementation.createHTMLDocument())
+    moveFiles(drawn)
+    page.body.replaceChildren(drawn)
     showEmpty()
     // At once: who follows the layout asks for the new elements.
     $batch(() => {
@@ -122,7 +126,7 @@
     if (!page?.body) return
     const tried = previewValue
     page.documentElement.removeAttribute('style')
-    if (tried) page.documentElement.style.setProperty(tried.name, tried.value)
+    if (tried) page.documentElement.style.setProperty(tried.name, cssAt(tried.value))
   }
   /** Only when they change: with the ones of a site, the browser would load its fonts again. */
   const setStyles = (page: Document, id: string, css: string): void => {
@@ -663,7 +667,7 @@
   const tryStyles = later(() => {
     const page = pageNow()
     if (!page?.body || isEditing) return
-    setStyles(page, 'components', componentStyles())
+    setStyles(page, 'components', cssAt(componentStyles()))
     measure()
   })
   $: tryStyles(previewCss)

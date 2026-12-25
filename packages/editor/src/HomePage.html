@@ -37,7 +37,7 @@
   let last = ''
   const load = async (): Promise<void> => {
     try {
-      const response = await fetch('/api/home')
+      const response = await fetch('api/home')
       if (!response.ok) throw new Error(response.statusText)
       const text = await response.text()
       // Not what an action could not do.
@@ -75,13 +75,9 @@
     return undefined
   }
 
-  const open = async ({ path }: Entry): Promise<void> => {
-    const opened = await send('/api/home/open', { path })
-    if (opened?.url) location.assign(opened.url)
-  }
   const create = async (name: string): Promise<void> => {
     if (!naming) return
-    const created = await send('/api/home/create', { ...naming, name })
+    const created = await send('api/home/create', { ...naming, name })
     if (!created) return
     if (created.url) return location.assign(created.url)
     naming = undefined
@@ -89,18 +85,18 @@
   }
   type Kind = 'project' | 'brand' | 'app'
   const rename = async (kind: Kind, { path }: Project, name: string): Promise<void> => {
-    if (!(await send('/api/home/rename', { kind, path, name }))) return
+    if (!(await send('api/home/rename', { kind, path, name }))) return
     renaming = undefined
     await load()
   }
   const remove = async (kind: Kind, { path, name }: Project): Promise<void> => {
-    const done = await send<{ id: string }>('/api/home/remove', { kind, path })
+    const done = await send<{ id: string }>('api/home/remove', { kind, path })
     if (!done) return
     removed = { id: done.id, name }
     await load()
   }
   const restore = async (): Promise<void> => {
-    if (!removed || !(await send('/api/home/restore', { id: removed.id }))) return
+    if (!removed || !(await send('api/home/restore', { id: removed.id }))) return
     removed = undefined
     await load()
   }
@@ -172,7 +168,7 @@
             <button type="button" :aria-label="`Rename ${brand.name}`" title="Rename" @click="renaming = `brand ${brand.path}`"><AppIcon name="pencil" /></button>
             <button type="button" :aria-label="`Delete ${brand.name}`" title="Delete" :disabled="isBusy" @click="remove('brand', brand)"><AppIcon name="trash" /></button>
           </span>
-          <button type="button" class="action" :disabled="isBusy" @click="open(brand)">Edit the brand</button>
+          <a class="action" :href="brand.url">Edit the brand</a>
         </header>
         <h3 :elseif="groups.length > 1">Without a brand</h3>
         <ul class="home-cards">
@@ -180,7 +176,7 @@
             <ComponentThumb :if="looks.get(app.path)?.main" :name="looks.get(app.path)?.main?.name" :thumbs="looks.get(app.path)?.main?.thumbs" />
             <div :else class="thumb"><AppIcon name="page" /></div>
             <EntryForm :if="renaming === `app ${app.path}`" :label="`Rename ${app.name}`" :name="app.name" action="Rename" @create="rename('app', app, $event.detail)" @cancel="renaming = undefined" />
-            <button :else type="button" class="opens" :title="app.path || app.name" :disabled="isBusy" @click="open(app)">{{ app.name }}</button>
+            <a :else class="opens" :href="app.url" :title="app.path || app.name">{{ app.name }}</a>
             <small>{{ count(app.components) }} · {{ ago(app.changed) }}</small>
             <span class="tools">
               <button type="button" :aria-label="`Rename ${app.name}`" title="Rename" @click="renaming = `app ${app.path}`"><AppIcon name="pencil" /></button>

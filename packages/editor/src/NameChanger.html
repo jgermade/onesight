@@ -47,7 +47,7 @@
   $self('input')?.focus()
   $self('input')?.select()
   // Without it, the change can still be made: the server knows whether it is possible.
-  uses = await fetch(`/api/uses?${new URLSearchParams({ kind, name })}`).then((response) => (response.ok ? response.json() : undefined), () => undefined)
+  uses = await fetch(`api/uses?${new URLSearchParams({ kind, name })}`).then((response) => (response.ok ? response.json() : undefined), () => undefined)
 </script>
 
 <form class="changer" :aria-label="`${what === 'rename' ? 'Rename' : 'Delete'} ${name}`" @submit.prevent="submit" @keydown="onKeydown">

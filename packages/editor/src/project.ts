@@ -99,6 +99,17 @@ export interface TextChange {
   readonly value: string | number
 }
 
+/**
+ * Every editor has the same address, and a browser only has 6 connections with it. Each window uses one
+ * to follow the changes, so with more than these, the ones that are not seen leave it.
+ */
+const MANY = 3
+const WINDOW = 'onesight-window'
+const countWindows = async (): Promise<number> => {
+  const { held = [] } = (await navigator.locks?.query()) ?? {}
+  return held.filter(({ name }) => name === WINDOW).length
+}
+
 /** The project in the components directory: kept up to date, and changed by operations. */
 export function useProject() {
   const state = cell<State>()
@@ -122,7 +133,7 @@ export function useProject() {
     const request = ++latest
     let next: State
     try {
-      const response = await fetch('/api/project')
+      const response = await fetch('api/project')
       if (!response.ok) throw new Error(response.statusText)
       next = (await response.json()) as State
     } catch {
@@ -153,7 +164,7 @@ export function useProject() {
         return undefined
       }
       if ('error' in answer) {
-        problem.value = response.status === 409 && path === '/api/ops'
+        problem.value = response.status === 409 && path === 'api/ops'
           ? 'The component changed at the same time, so your change was not saved. Try again.'
           : answer.error
         await load()
@@ -171,7 +182,7 @@ export function useProject() {
 
   /** With a function, the operations start from what the changes before them left. */
   function apply(component: string, ops: readonly Operation[] | ((project: ProjectSource) => Operation[])): Promise<string | undefined> {
-    return send('/api/ops', () => ({
+    return send('api/ops', () => ({
       component, revision: state.value?.revisions[component],
       ops: typeof ops === 'function' ? ops(state.value!.project) : ops,
     }))
@@ -181,7 +192,7 @@ export function useProject() {
 
   async function setText(component: string, change: TextChange): Promise<string | undefined> {
     const addressOf = ({ language, file, key }: TextChange): string => JSON.stringify([language, file, key])
-    const saved = await send('/api/text', () => {
+    const saved = await send('api/text', () => {
       // Typed while the previous change of the same text was on its way: it goes after that
       // one. Over a change of somebody else, it is still refused.
       const isNext = lastText && addressOf(lastText) === addressOf(change) && lastText.before === change.before
@@ -194,14 +205,14 @@ export function useProject() {
 
   /** Changes several texts in one step. */
   function setTexts(component: string, changes: readonly TextChange[]): Promise<string | undefined> {
-    return send('/api/text', () => ({ component, changes }))
+    return send('api/text', () => ({ component, changes }))
   }
 
   /** Saves a file next to another image of the site, and gives its address. */
   async function addImage(file: Blob, name: string, near: string | undefined, isForBrand = false): Promise<string | undefined> {
     problem.value = undefined
     try {
-      const response = await fetch(`/api/images?${new URLSearchParams({ name, ...(near && { near }), ...(isForBrand && { brand: '' }) })}`, {
+      const response = await fetch(`api/images?${new URLSearchParams({ name, ...(near && { near }), ...(isForBrand && { brand: '' }) })}`, {
         method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
       })
       const answer = (await response.json()) as { url: string } | { error: string }
@@ -215,19 +226,19 @@ export function useProject() {
 
   /** Changes an item of a list of the texts, in every language. */
   function setItem(component: string, change: { file: string; key: DataPath; count: number; change: ListChange }): Promise<string | undefined> {
-    return send('/api/item', () => ({ component, ...change }))
+    return send('api/item', () => ({ component, ...change }))
   }
 
   function setValues(changes: readonly ValueChange[]): Promise<string | undefined> {
-    return send('/api/values', () => ({ changes }))
+    return send('api/values', () => ({ changes }))
   }
 
   function setName(change: NameChange): Promise<string | undefined> {
-    return send('/api/name', () => change)
+    return send('api/name', () => change)
   }
 
   function setBrand(action: BrandAction): Promise<string | undefined> {
-    return send('/api/brand', () => action)
+    return send('api/brand', () => action)
   }
 
   function currentText({ language, file, key }: TextChange): unknown {
@@ -253,7 +264,7 @@ export function useProject() {
       reported = true
       const body = JSON.stringify({ client, used, ...view })
       // If it is lost, the connection is too, and it is sent again with the next one.
-      await fetch('/api/selection', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {})
+      await fetch('api/selection', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }).catch(() => {})
     }
     reporting = false
   }
@@ -268,18 +279,37 @@ export function useProject() {
 
   /** Follows the project until what it returns is called. */
   function connect(): () => void {
+    let events: EventSource | undefined
+    const follow = (): void => {
+      if (events) return
+      events = new EventSource(`api/events?client=${client}`)
+      // Also after a reconnection, when changes may have been missed.
+      events.addEventListener('open', () => {
+        void load()
+        void report()
+      })
+      events.addEventListener('change', () => void load())
+      events.addEventListener('error', () => { connected.value = false })
+    }
+    const onVisibility = async (): Promise<void> => {
+      const isCrowded = document.hidden && (await countWindows()) > MANY
+      // It can be seen again in the meantime.
+      if (!document.hidden) return follow()
+      if (!isCrowded) return
+      events?.close()
+      events = undefined
+    }
+    const closing = new AbortController()
+    // It is held until the window closes.
+    void navigator.locks?.request(WINDOW, { mode: 'shared' }, () => new Promise<void>((done) => closing.signal.addEventListener('abort', () => done())))
     window.addEventListener('focus', onFocus)
-    const events = new EventSource(`/api/events?client=${client}`)
-    // Also after a reconnection, when changes may have been missed.
-    events.addEventListener('open', () => {
-      void load()
-      void report()
-    })
-    events.addEventListener('change', () => void load())
-    events.addEventListener('error', () => { connected.value = false })
+    document.addEventListener('visibilitychange', onVisibility)
+    follow()
     return () => {
+      closing.abort()
       window.removeEventListener('focus', onFocus)
-      events.close()
+      document.removeEventListener('visibilitychange', onVisibility)
+      events?.close()
     }
   }
   return {
@@ -296,7 +326,7 @@ export function useProject() {
     redoable: derived(() => state.value?.redo ?? undefined),
     compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setName, setBrand, addImage, setView, load, connect,
     /** Both give the component that changed. */
-    undo: () => send('/api/undo', () => ({})),
-    redo: () => send('/api/redo', () => ({})),
+    undo: () => send('api/undo', () => ({})),
+    redo: () => send('api/redo', () => ({})),
   }
 }

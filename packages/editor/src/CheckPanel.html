@@ -30,7 +30,7 @@
     const check = async (): Promise<void> => {
       const request = ++latest
       try {
-        const response = await fetch('/api/check', {
+        const response = await fetch('api/check', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ component, width: Math.max(100, Math.round(width)), language: language ?? null }),
         })
         const answer = (await response.json()) as readonly Finding[] | { error: string }
