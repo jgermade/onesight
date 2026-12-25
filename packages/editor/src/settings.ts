@@ -1,5 +1,6 @@
 import { splitValue } from './box-values.js'
 import { splitArguments } from './fluid.js'
+import { splitShade } from './shade.js'
 
 type Declarations = ReadonlyMap<string, string>
 type Change = Record<string, string | null>
@@ -25,6 +26,8 @@ export interface Page {
   readonly isBorderless: boolean
   /** Whether some rule gives a size to its background. */
   readonly isSized: boolean
+  /** The photo of its background, as it is written in any of its rules. */
+  readonly photo: string | undefined
 }
 
 const IMPORTANT = /\s*!important$/
@@ -79,9 +82,10 @@ const partsOf = (text: string): string[] => {
 }
 const layersOf = (text: string): number => splitArguments(text)?.length ?? 1
 
-/** The image or gradient of a `background`. With several, all of them. */
-function imageIn(setter: string | undefined, text: string | undefined): string | undefined {
-  if (text === undefined || text === 'none') return undefined
+/** The image or gradient of a `background`, without its shade. With several, all of them. */
+function imageIn(setter: string | undefined, whole: string | undefined): string | undefined {
+  if (whole === undefined || whole === 'none') return undefined
+  const text = splitShade(whole).rest
   if (setter === 'background-image' || layersOf(text) > 1) return text
   return partsOf(text).find((part) => IMAGE.test(part))
 }
@@ -96,17 +100,18 @@ export const backgroundImage: Setting = {
   write(value, declarations, { isSized }) {
     const setter = setterOf(declarations, IMAGES)
     const before = declarations.get(setter ?? '')
-    const text = plain(before)
-    const image = imageIn(setter, text)
+    const { shade, rest: text } = splitShade(plain(before) ?? '')
+    const image = text === '' ? undefined : imageIn(setter, text)
     const isPlaced = AROUND_IMAGE.some((property) => declarations.has(property))
     const isPhoto = /^url\(/.test(value)
     const wasPhoto = image !== undefined && /^url\(/.test(image)
+    const shaded = (layer: string): string => like(shade !== undefined && isPhoto ? `${shade}, ${layer}` : layer, before)
     const change: Change = {}
     // The other parts of a `background` stay, except the place of a photo that is not there.
     const isInside = setter === 'background' && image !== undefined && image !== text && isPhoto === wasPhoto
-    if (isInside) change['background'] = like(partsOf(text!).map((part) => (part === image ? value : part)).join(' '), before)
-    else if (setter === 'background' && image !== undefined) change['background'] = like(value, before)
-    else change['background-image'] = like(value, before)
+    if (isInside) change['background'] = shaded(partsOf(text).map((part) => (part === image ? value : part)).join(' '))
+    else if (setter === 'background' && image !== undefined) change['background'] = shaded(value)
+    else change['background-image'] = shaded(value)
     if (!isPhoto) {
       // The size for a photo, or for a pattern of another rule, would cut it in tiles.
       if (image !== undefined && !wasPhoto) return change
@@ -118,10 +123,30 @@ export const backgroundImage: Setting = {
   remove(declarations, { isColor }) {
     const setter = setterOf(declarations, IMAGES)
     const before = declarations.get(setter ?? '')
-    const text = plain(before)
-    if (imageIn(setter, text) === undefined) return {}
-    const color = setter === 'background' && layersOf(text!) === 1 ? partsOf(text!).find((part) => !IMAGE.test(part) && isColor(part)) : undefined
+    const text = splitShade(plain(before) ?? '').rest
+    if (text === '' || imageIn(setter, text) === undefined) return {}
+    const color = setter === 'background' && layersOf(text) === 1 ? partsOf(text).find((part) => !IMAGE.test(part) && isColor(part)) : undefined
     return { [setter!]: color === undefined ? null : like(color, before), ...without(declarations, AROUND_IMAGE) }
+  },
+}
+
+/** The layer over a photo. */
+export const imageShade: Setting = {
+  property: 'background-image',
+  gives: backgroundImage.gives,
+  read: (declarations) => splitShade(plain(declarations.get(setterOf(declarations, IMAGES) ?? '')) ?? '').shade,
+  write(value, declarations, page) {
+    const setter = setterOf(declarations, IMAGES)
+    const before = declarations.get(setter ?? '')
+    const { rest } = splitShade(plain(before) ?? '')
+    if (setter !== undefined && backgroundImage.read(declarations, page) !== undefined) return { [setter]: like(`${value}, ${rest}`, before) }
+    return page.photo === undefined ? {} : { 'background-image': like(`${value}, ${page.photo}`, before) }
+  },
+  remove(declarations) {
+    const setter = setterOf(declarations, IMAGES)
+    const before = declarations.get(setter ?? '')
+    const { shade, rest } = splitShade(plain(before) ?? '')
+    return shade === undefined ? {} : { [setter!]: like(rest, before) }
   },
 }
 

@@ -1,5 +1,6 @@
 import type { Node, StyleRule } from '@onesight/core'
 import { styleRules, widthLimit } from '@onesight/core'
+import { splitArguments } from './fluid'
 import { classesOf } from './tree'
 
 /** A rule that exists, or one that a change would create. */
@@ -42,12 +43,27 @@ function weightOf(selector: string): number {
   return count(/#[\w-]+/g) * 10_000 + count(/\.[\w-]+|\[[^\]]*\]|(?<!:):(?!:|not|is|has|where)[\w-]+/g) * 100 + tags
 }
 
-/** The rules that apply to an element now, from the weakest to the one that wins. */
-export function activeRules(css: string, element: Element): StyleRule[] {
+/** The boxes that a style can add to an element. */
+export type Pseudo = '::before' | '::after'
+
+/** A selector for the element that has the box of another one. */
+export const withoutPseudo = (selector: string): string => selector.replace(/::(?:before|after)/g, '')
+
+/** Whether a selector is for a box of an element. */
+function matchesPseudo(element: Element, selector: string, pseudo: Pseudo): boolean {
+  return (splitArguments(selector) ?? []).some((part) => {
+    if (!part.endsWith(pseudo)) return false
+    const own = part.slice(0, -pseudo.length)
+    return element.matches(own === '' || /[\s>+~]$/.test(own) ? `${own}*` : own)
+  })
+}
+
+/** The rules that apply to an element, or to a box of it, now, from the weakest to the one that wins. */
+export function activeRules(css: string, element: Element, pseudo?: Pseudo): StyleRule[] {
   const view = element.ownerDocument.defaultView!
   const isActive = ({ selector, media }: StyleRule): boolean => {
     try {
-      return element.matches(selector) && (media === undefined || view.matchMedia(media).matches)
+      return (pseudo ? matchesPseudo(element, selector, pseudo) : element.matches(selector)) && (media === undefined || view.matchMedia(media).matches)
     } catch {
       return false
     }
@@ -80,25 +96,33 @@ export interface Styled {
   readonly rule: string | undefined
   /** Query for the changes, if they are not for every width. */
   readonly media: string | undefined
+  /** The box of the element that is changed, if it is not the element. */
+  readonly pseudo?: Pseudo | undefined
 }
 
 /** Where to write a value: in the rule that gives it now, unless the user chose another. */
 export function ruleGiving(
-  { css, element, node, root, rule: wanted, media }: Styled, gives: (declarations: StyleRule['declarations']) => boolean,
+  { css, element, node, root, rule, media, pseudo }: Styled, gives: (declarations: StyleRule['declarations']) => boolean,
 ): { readonly target: Target; readonly declarations: StyleRule['declarations'] } {
-  const rules = activeRules(css, element)
-  const plain = rules.findLast(({ selector, media }) => media === undefined && !/[[:]/.test(selector))
+  const rules = activeRules(css, element, pseudo)
+  const wanted = rule === undefined || !pseudo ? rule : keyOf(boxOf(targetOf(rule), pseudo))
+  const own = ownSelector(node, root) + (pseudo ?? '')
+  const plain = rules.findLast(({ selector, media }) => media === undefined && !/[[:]/.test(withoutPseudo(selector)))
   // Chosen, but it has no declarations yet.
-  if (wanted !== undefined && !styleRules(css).some((candidate) => keyOf(candidate) === wanted) && element.matches(targetOf(wanted).selector)) {
+  if (wanted !== undefined && !styleRules(css).some((candidate) => keyOf(candidate) === wanted) && element.matches(withoutPseudo(targetOf(wanted).selector))) {
     return { target: targetOf(wanted), declarations: new Map() }
   }
   const chosen = rules.find((candidate) => keyOf(candidate) === wanted)
-  const rule = chosen ?? rules.findLast(({ declarations }) => gives(declarations)) ?? plain
-  const isNarrow = rule?.media !== undefined && media !== undefined && (widthLimit(rule.media) ?? Infinity) <= (widthLimit(media) ?? 0)
+  const found = chosen ?? rules.findLast(({ declarations }) => gives(declarations)) ?? plain
+  const isNarrow = found?.media !== undefined && media !== undefined && (widthLimit(found.media) ?? Infinity) <= (widthLimit(media) ?? 0)
   if (media !== undefined && !chosen && !isNarrow) {
     // The same selector, so that it wins over that rule at this width.
-    const target = { selector: rule?.selector ?? ownSelector(node, root), media }
+    const target = { selector: found?.selector ?? own, media }
     return { target, declarations: rules.findLast((candidate) => keyOf(candidate) === keyOf(target))?.declarations ?? new Map() }
   }
-  return { target: rule ?? { selector: ownSelector(node, root) }, declarations: rule?.declarations ?? new Map() }
+  return { target: found ?? { selector: own }, declarations: found?.declarations ?? new Map() }
 }
+
+/** The same rule, for a box of the element. */
+const boxOf = ({ selector, media }: Target, pseudo: Pseudo): Target =>
+  ({ selector: (splitArguments(selector) ?? [selector]).map((part) => (/::[\w-]+$/.test(part) ? part : part + pseudo)).join(', '), ...(media !== undefined && { media }) })

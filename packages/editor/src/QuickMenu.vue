@@ -3,14 +3,16 @@ import type { Node, Operation } from '@onesight/core'
 import { setStyle } from '@onesight/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { lengthOf, splitValue } from './box-values'
-import { fluidTo, measureOn } from './fluid'
+import { fluidTo, measureOn, splitArguments } from './fluid'
 import GradientEditor from './GradientEditor.vue'
 import { parseGradient } from './gradient'
 import type { Rendered } from './rendered'
-import type { Target } from './rules'
-import { keyOf, ruleGiving } from './rules'
+import type { Pseudo, Target } from './rules'
+import { activeRules, keyOf, ownSelector, ruleGiving, withoutPseudo } from './rules'
 import type { Page, Setting } from './settings'
-import { aroundImage, background, backgroundImage, border, single } from './settings'
+import { aroundImage, background, backgroundImage, border, imageShade, single } from './settings'
+import { lightOf } from './shade'
+import ShadeEditor from './ShadeEditor.vue'
 import { colorsOf, shadowsOf } from './styles'
 
 const props = defineProps<{
@@ -52,7 +54,7 @@ interface Option {
 }
 interface Field {
   readonly name: string
-  readonly kind: 'color' | 'image' | 'options' | 'range'
+  readonly kind: 'color' | 'image' | 'shade' | 'options' | 'range'
   readonly setting: Setting
   /** Where the browser tells the value. */
   readonly shown: string
@@ -70,6 +72,7 @@ const options = (values: readonly (string | readonly [string, string])[], look: 
 const PLACES = ['left', 'center', 'right'].flatMap((x, column) => ['top', 'center', 'bottom'].map((y, row) => ({ x, y, column, row })))
   .sort((a, b) => a.row - b.row)
 const PHOTO: readonly Field[] = [
+  { name: 'Shade', kind: 'shade', setting: imageShade, shown: 'background-image' },
   {
     name: 'Fit', kind: 'options', setting: aroundImage('background-size'), shown: 'background-size',
     options: options([['cover', 'Fill'], ['contain', 'Fit'], ['auto', 'Repeat']], (value) => (
@@ -82,8 +85,11 @@ const PHOTO: readonly Field[] = [
     })),
   },
 ]
-/** The first image of the background, as the browser has it. */
-const isPhoto = (style: CSSStyleDeclaration): boolean => /^url\(/.test(style.backgroundImage)
+/** Whether the browser has one image, maybe with a shade over it. */
+function isPhoto(style: CSSStyleDeclaration): boolean {
+  const layers = splitArguments(style.backgroundImage) ?? []
+  return layers.at(-1)!.startsWith('url(') && (layers.length === 1 || (layers.length === 2 && layers[0]!.startsWith('linear-gradient(')))
+}
 const backgroundOf = (style: CSSStyleDeclaration): Item => ({
   name: 'Background',
   fields: [
@@ -124,6 +130,27 @@ const BORDER: Item = {
 const SHADOWS = [
   ['0 1px 2px rgb(0 0 0 / 0.2)', 'Small'], ['0 4px 12px rgb(0 0 0 / 0.2)', 'Medium'], ['0 16px 40px rgb(0 0 0 / 0.25)', 'Large'],
 ] as const
+const computedOf = (name: Pseudo | undefined): CSSStyleDeclaration => props.element.ownerDocument.defaultView!.getComputedStyle(props.element, name)
+/** The box that is changed: the element, or one that its styles add to it. */
+const pseudo = ref<Pseudo>()
+const styled = computed(() => ({ ...props, pseudo: pseudo.value }))
+const boxes = computed(() => {
+  void props.layout
+  void props.css
+  return (['::before', '::after'] as const).filter((name) => !['none', 'normal'].includes(computedOf(name).content))
+})
+watch(boxes, (found) => { if (pseudo.value && !found.includes(pseudo.value)) setBox(undefined) })
+function setBox(name: Pseudo | undefined): void {
+  pseudo.value = pseudo.value === name ? undefined : name
+  if (open.value) leave()
+  else goBack()
+}
+/** Draws a line around a box, which the canvas cannot select. */
+function showBox(name: Pseudo): void {
+  const selector = activeRules(props.css, props.element, name).at(-1)?.selector ?? ownSelector(props.node, props.root) + name
+  emit('preview', setStyle(props.css, selector, undefined, { outline: '3px dashed #0b8f80 !important', 'outline-offset': '-3px !important' }))
+}
+
 const effects = computed<Item>(() => {
   void props.layout
   const own = shadowsOf(props.tokens, styleNow())
@@ -177,6 +204,10 @@ const items = computed(() => {
   void props.layout
   // Another component sets its own styles.
   if (props.node.name.includes('-')) return []
+  if (pseudo.value) {
+    const text = { ...TEXT, fields: TEXT.fields.filter(({ name }) => name === 'Text color' || name === 'Weight') }
+    return [backgroundOf(styleNow()), ...styleNow().content === '""' ? [] : [text], BORDER, effects.value]
+  }
   const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
   return [backgroundOf(styleNow()), ...hasText ? [TEXT] : [], BORDER, effects.value, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
 })
@@ -188,7 +219,7 @@ const open = computed(() => items.value.find(({ name }) => name === openName.val
 const menu = useTemplateRef<HTMLElement>('menu')
 const panel = useTemplateRef<HTMLElement>('panel')
 
-const styleNow = (): CSSStyleDeclaration => props.element.ownerDocument.defaultView!.getComputedStyle(props.element)
+const styleNow = (): CSSStyleDeclaration => computedOf(pseudo.value)
 function looksLike(style: CSSStyleDeclaration): Record<string, string> {
   if (style.display.includes('flex')) return { display: 'flex', 'flex-direction': style.flexDirection }
   const isSplit = style.display.includes('grid') && splitValue(style.gridTemplateColumns).length > 1
@@ -200,7 +231,7 @@ const shown = computed(() => {
   const style = styleNow()
   const read = (property: string): string => style.getPropertyValue(property)
   return {
-    of: new Map(items.value.flatMap(({ fields }) => fields.map((field) => [field.name, read(field.shown)]))),
+    of: new Map(items.value.flatMap(({ fields }) => fields.map((field) => [field.name, /^background-(?:size|position)$/.test(field.shown) ? splitArguments(read(field.shown))?.at(-1) ?? '' : read(field.shown)]))),
     background: read('background'), color: read('color'), shadow: read('box-shadow'), opacity: read('opacity'),
     layout: looksLike(style),
     border: `${Math.min(4, Number.parseFloat(read('border-top-width')))}px ${read('border-top-style')} ${read('border-top-color')}`,
@@ -208,6 +239,12 @@ const shown = computed(() => {
 })
 const colors = computed(() => (open.value ? colorsOf(props.tokens, styleNow()) : []))
 
+/** As it is written for every width. */
+function photoOf(): string | undefined {
+  const { declarations } = ruleGiving({ ...styled.value, media: undefined, rule: undefined }, backgroundImage.gives)
+  const found = backgroundImage.read(declarations, { isColor: () => false, isBorderless: false, isSized: false, photo: undefined })
+  return found !== undefined && /^url\(/.test(found) ? found : undefined
+}
 const page = computed<Page>(() => {
   void props.layout
   const style = styleNow()
@@ -215,6 +252,7 @@ const page = computed<Page>(() => {
     isColor: (value) => CSS.supports('color', /^var\((--[\w-]+)\)$/.exec(value)?.[1] ? style.getPropertyValue(nameOf(value)).trim() : value),
     isBorderless: ['top', 'right', 'bottom', 'left'].every((side) => style.getPropertyValue(`border-${side}-style`) === 'none'),
     isSized: style.backgroundSize !== 'auto',
+    photo: photoOf(),
   }
 })
 
@@ -226,13 +264,13 @@ interface State {
   readonly canRemove: boolean
 }
 const states = computed(() => new Map(open.value?.fields.map(({ name, setting }): [string, State] => {
-  const { target, declarations } = ruleGiving(props, setting.gives)
+  const { target, declarations } = ruleGiving(styled.value, setting.gives)
   const canRemove = Object.keys(setting.remove(declarations, page.value)).length > 0
   return [name, { target, declarations, written: setting.read(declarations, page.value) ?? '', canRemove }]
 })))
 const rules = computed(() => {
   const targets = new Map([...states.value.values()].map(({ target }) => [keyOf(target), target]))
-  return [...targets].map(([key, { selector }]) => ({ key, count: props.rendered.matching(selector).length }))
+  return [...targets].map(([key, { selector }]) => ({ key, count: props.rendered.matching(withoutPseudo(selector)).length }))
 })
 const isShared = computed(() => rules.value.some(({ count }) => count > 1))
 
@@ -289,6 +327,14 @@ const resolve = (color: string): string => {
   const style = styleNow()
   return color.replace(/var\((--[\w-]+)\)/g, (whole, name: string) => style.getPropertyValue(name).trim() || whole)
 }
+/** The color of the element if its text can be read on it, or else the opposite of the text. */
+const shadeColor = computed(() => {
+  const text = lightOf(shown.value.color) ?? 0
+  const own = lightOf(shown.value.of.get('Background') ?? '')
+  const written = states.value.get('Background')?.written ?? ''
+  if (own !== undefined && Math.abs(own - text) > 0.5) return page.value.isColor(written) && written !== '' ? written : shown.value.of.get('Background')!
+  return text > 0.5 ? '#000' : '#fff'
+})
 function chooseImage(field: Field): void {
   goBack()
   emit('image', addressIn(image.value), (src) => pick(field, `url("${src.replaceAll('"', '%22')}")`))
@@ -342,7 +388,7 @@ const bar = computed(() => {
   const below = bottom + UNDER
   const isBelow = above < view.value.top && below + BAR <= view.value.bottom
   const inside = Math.max(top, view.value.top) + 8
-  const x = Math.max(view.value.left + 4, Math.min(left, view.value.right - BAR_WIDTH - 4))
+  const x = Math.max(view.value.left + 4, Math.min(left, view.value.right - BAR_WIDTH - boxes.value.length * 62 - 4))
   return { x, y: above >= view.value.top ? above : isBelow ? below : inside, isBelow }
 })
 /** Next to the bar, and off the element if there is room: what changes has to be seen. */
@@ -446,6 +492,10 @@ onUnmounted(() => {
         <span v-else-if="item.name === 'Layout'" class="flow" :style="shown.layout"><i></i><i></i><i></i></span>
         <span v-else class="tool card"><i :style="{ boxShadow: shown.shadow, opacity: shown.opacity }"></i></span>
       </button>
+      <button
+        v-for="name in boxes" :key="name" type="button" class="box" :aria-pressed="pseudo === name" :title="`Change ${name} and not the element`"
+        @pointerenter="open || showBox(name)" @pointerleave="open || goBack()" @click="setBox(name)"
+      >{{ name }}</button>
       <slot></slot>
     </div>
     <div v-if="open" ref="panel" :key="open.name" class="quick-panel" role="group" :aria-label="open.name" :style="at(place)">
@@ -484,6 +534,10 @@ onUnmounted(() => {
           />
           <small v-else-if="image && addressIn(image) === undefined">It has several layers or positions. Change it as text.</small>
         </template>
+        <ShadeEditor
+          v-else-if="field.kind === 'shade'" :value="states.get(field.name)!.written" :suggested="shadeColor" :colors="colors"
+          @preview="preview(field, $event)" @back="goBack" @save="pick(field, $event)"
+        />
         <div v-else-if="field.kind === 'options'" class="options" :class="field.name.toLowerCase()">
           <button
             v-for="option in field.options" :key="option.value" type="button" :title="option.label" :aria-label="option.label"

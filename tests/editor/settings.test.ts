@@ -5,8 +5,8 @@ import { aroundImage, background, backgroundImage, border, single, splitBorder }
 const rule = (css: string): Map<string, string> =>
   new Map(css.split(';').filter(Boolean).map((line) => line.split(':').map((text) => text.trim()) as [string, string]))
 const isColor = (value: string): boolean => /^(#|rgb\(|red$|blue$|var\(--c)/.test(value)
-const page: Page = { isColor, isBorderless: false, isSized: false }
-const bare: Page = { isColor, isBorderless: true, isSized: false }
+const page: Page = { isColor, isBorderless: false, isSized: false, photo: undefined }
+const bare: Page = { isColor, isBorderless: true, isSized: false, photo: undefined }
 
 describe('the settings of the quick menu', () => {
   it('reads a border in any order', () => {

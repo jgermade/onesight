@@ -195,6 +195,10 @@ ul { list-style: none; }
 .options .flow i { min-width: 6px; }
 
 .quick-panel { max-height: calc(100vh - 110px); overflow: auto; }
+.swatches.row { flex-wrap: nowrap; overflow: auto hidden; scrollbar-width: thin; }
+.swatches.row .swatch { flex: none; }
+.quick-bar .box { width: auto; padding: 0 6px; font-size: 12px; }
+.quick-bar .box[aria-pressed='true'] { background: #0d8a7b; }
 .image-tools { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
 .image-tools button { height: 28px; padding: 0 6px; background: #3b424a; }
 .quick .image-tools [aria-pressed='true'] { background: #0d8a7b; }

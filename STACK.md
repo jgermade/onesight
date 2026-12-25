@@ -122,6 +122,10 @@ photo of more than 300 KB is saved as WebP, 800 and 1600 pixels wide at most.
 The background can also have an image of the site, with how it fills the element and from where,
 or a gradient. In the bar of the gradient, a click adds a color, pulling moves it, and Delete
 removes it. A background with several layers is changed as text.
+A photo can have a shade over it, even or from one side, so that its text can be read.
+
+If the styles add a `::before` or `::after` to the element, the bar has a button for each one:
+the menu then changes that box and not the element.
 
 The same bar duplicates (Ctrl+D), moves (Alt and an arrow) and deletes (Delete) the element.
 If it was picked in the canvas and is an item of a list, they change the list: in its YAML

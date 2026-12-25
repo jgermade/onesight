@@ -1262,6 +1262,15 @@ describe('quick menu', () => {
     // The menu is still there, with what the image needs.
     await expect.poll(() => menu().getByRole('button', { name: 'Fill' }).getAttribute('aria-pressed')).toBe('true')
     expect(await menu().getByRole('button', { name: 'Center', exact: true }).getAttribute('aria-pressed')).toBe('true')
+    // A shade over it, with a color for the text that it has.
+    const image = async (): Promise<string> => /background-image: (.*);/.exec(await css('user-list'))?.[1] ?? ''
+    await menu().getByRole('slider', { name: 'Strength' }).fill('40')
+    await expect.poll(image).toBe('linear-gradient(color-mix(in srgb, #fff 40%, transparent), color-mix(in srgb, #fff 40%, transparent)), url("/sky.svg")')
+    await menu().getByRole('button', { name: 'From the left' }).click()
+    await expect.poll(image).toBe('linear-gradient(to right, color-mix(in srgb, #fff 40%, transparent), transparent), url("/sky.svg")')
+    await expect.poll(() => menu().getByRole('button', { name: 'From the left' }).getAttribute('aria-pressed')).toBe('true')
+    await menu().getByRole('slider', { name: 'Strength' }).fill('0')
+    await expect.poll(image).toBe('url("/sky.svg")')
     await menu().getByRole('button', { name: 'Top right' }).click()
     await expect.poll(() => css('user-list')).toContain('background-position: right top;')
     await expect.poll(() => menu().getByRole('button', { name: 'Top right' }).getAttribute('aria-pressed')).toBe('true')
@@ -1269,6 +1278,34 @@ describe('quick menu', () => {
     await expect.poll(() => css('user-list')).toMatch(/background-size: contain;[^}]*background-repeat: no-repeat;/)
     await menu().getByRole('button', { name: 'Remove the image' }).click()
     await expect.poll(() => css('user-list')).not.toMatch(/background-(image|size|position|repeat)/)
+  })
+
+  it('changes the boxes that the styles add to an element', async () => {
+    const before = await css('user-list')
+    await writeFile(join(directory, 'user-list/user-list.css'), `${before}.list h2::before,\n.list h2::after {\n  content: "";\n}\n.list h2::after {\n  background: red;\n}\n`)
+    await open('user-list')
+    await pick('li button')
+    expect(await menu().getByRole('button', { name: '::before' }).count()).toBe(0)
+    await page.keyboard.press('Escape')
+    await pick('h2')
+    const after = menu().getByRole('button', { name: '::after' })
+    const outline = (): Promise<string> => preview('h2').evaluate((element) => getComputedStyle(element, '::after').outlineStyle)
+    await after.hover()
+    await expect.poll(outline).toBe('dashed')
+    await after.click()
+    await expect.poll(outline).toBe('none')
+    // There is no text in it.
+    expect(await menu().getByRole('button', { name: 'Text', exact: true }).count()).toBe(0)
+    await menu().getByRole('button', { name: 'Background' }).click()
+    expect(await menu().getByRole('textbox', { name: 'Value: Background' }).inputValue()).toBe('red')
+    await menu().getByRole('textbox', { name: 'Value: Background' }).fill('blue')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => css('user-list')).toContain('.list h2::after {\n  background: blue;\n}')
+    expect(await css('user-list')).toContain(before)
+    // The element again.
+    await after.click()
+    await menu().getByRole('button', { name: 'Background' }).click()
+    expect(await menu().getByRole('textbox', { name: 'Value: Background' }).inputValue()).toBe('')
   })
 
   it('changes text, border and effects', async () => {
