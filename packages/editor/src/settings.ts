@@ -196,9 +196,13 @@ export function splitBorder(text: string, isColor: Page['isColor']): Partial<Rec
   return parts
 }
 
-export function border(part: BorderPart): Setting {
-  const property = `border-${part}`
-  const setter = (declarations: Declarations): string | undefined => setterOf(declarations, ['border', property])
+export type Side = 'top' | 'right' | 'bottom' | 'left'
+
+/** A part of the border, in the four sides or in one. */
+export function border(part: BorderPart, side?: Side): Setting {
+  const base = side ? `border-${side}` : 'border'
+  const property = `${base}-${part}`
+  const setter = (declarations: Declarations): string | undefined => setterOf(declarations, ['border', `border-${part}`, base, property])
   return {
     property,
     // Also when it is only for some sides.
@@ -206,21 +210,21 @@ export function border(part: BorderPart): Setting {
     read(declarations, { isColor }) {
       const found = setter(declarations)
       const text = plain(declarations.get(found ?? ''))
-      return text === undefined || found !== 'border' ? text : splitBorder(text, isColor)[part]
+      return text === undefined || (found !== 'border' && found !== base) ? text : splitBorder(text, isColor)[part]
     },
     write(value, declarations, { isColor, isBorderless }) {
       const found = setter(declarations)
       const before = declarations.get(found ?? '')
-      if (found === property || (!found && !isBorderless)) {
+      if (found === property || found === `border-${part}` || (!found && !isBorderless)) {
         const isHidden = isBorderless && part !== 'style'
-        return { [property]: like(value, before), ...(isHidden && { 'border-style': 'solid' }) }
+        return { [property]: like(value, before), ...(isHidden && { [`${base}-style`]: like('solid', before) }) }
       }
-      if (value === 'none') return { border: like('none', before) }
+      if (value === 'none') return { [base]: like('none', before) }
       const now = splitBorder(plain(before) ?? '', isColor)
       const isNone = now.style === undefined || now.style === 'none' || now.style === 'hidden' || now.width === '0'
       const parts = { width: '1px', ...now, ...(isNone && { width: '1px', style: 'solid' }), [part]: value }
-      return { border: like([parts.width, parts.style, parts.color].filter(Boolean).join(' '), before) }
+      return { [base]: like([parts.width, parts.style, parts.color].filter(Boolean).join(' '), before) }
     },
-    remove: (declarations) => without(declarations, ['border', 'border-width', 'border-style', 'border-color']),
+    remove: (declarations) => without(declarations, [base, `${base}-width`, `${base}-style`, `${base}-color`]),
   }
 }

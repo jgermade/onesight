@@ -130,16 +130,20 @@ const typeOf = (): Item => ({
     },
   ],
 })
-const cornersOf = (): Item => ({
-  name: 'Corners',
-  fields: [
-    {
-      name: 'Shape', kind: 'options', setting: single('border-radius'), shown: 'border-top-left-radius',
-      options: scaleOf('radius', [['4px', 'Small'], ['8px', 'Medium'], ['16px', 'Large']], (value) => ({ 'border-top-left-radius': value }), [['0px', 'Square']], [['999px', 'Round']]),
-    },
-    { name: 'Radius', kind: 'range', setting: single('border-radius'), shown: 'border-top-left-radius', min: 0, max: 64 },
-  ],
-})
+function cornersOf(): Item {
+  const setting = side.value === undefined ? single('border-radius') : space('radius', [side.value])
+  const seen = `border-${CORNERS[side.value ?? 0]!.replace(' ', '-')}-radius`
+  return {
+    name: 'Corners',
+    fields: [
+      {
+        name: 'Shape', kind: 'options', setting, shown: seen,
+        options: scaleOf('radius', [['4px', 'Small'], ['8px', 'Medium'], ['16px', 'Large']], (value) => ({ 'border-top-left-radius': value }), [['0px', 'Square']], [['999px', 'Round']]),
+      },
+      { name: 'Radius', kind: 'range', setting, shown: seen, min: 0, max: 64 },
+    ],
+  }
+}
 function spacesOf(style: CSSStyleDeclaration): Item {
   const row = (name: string, setting: Setting, shown: string): Field =>
     ({ name, kind: 'options', setting, shown, options: scaleOf('space', pixels(4, 8, 16, 24, 32, 48), () => ({}), [['0px', 'None']]) })
@@ -154,19 +158,30 @@ function spacesOf(style: CSSStyleDeclaration): Item {
   }
 }
 const OPACITY: Item = { name: 'Opacity', fields: [{ name: 'Opacity', kind: 'range', setting: single('opacity'), shown: 'opacity', min: 0, max: 100 }] }
-const BORDER: Item = {
-  name: 'Border',
-  fields: [
-    { name: 'Border color', kind: 'color', setting: border('color'), shown: 'border-top-color' },
-    {
-      name: 'Width', kind: 'options', setting: border('width'), shown: 'border-top-width',
-      options: options(['1px', '2px', '4px', '8px'], (value) => ({ 'border-top': `${value} solid` })),
-    },
-    {
-      name: 'Line', kind: 'options', setting: border('style'), shown: 'border-top-style',
-      options: options([['none', 'None'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']], (value): Record<string, string> => (value === 'none' ? {} : { 'border-top': `3px ${value}` })),
-    },
-  ],
+const SIDES = ['top', 'right', 'bottom', 'left'] as const
+const CORNERS = ['top left', 'top right', 'bottom right', 'bottom left'] as const
+/** The side or the corner that is changed, or all of them. */
+const side = ref<number>()
+const PARTED: Readonly<Record<string, { readonly name: string; readonly parts: readonly string[] }>> = {
+  Border: { name: 'Side', parts: SIDES }, Corners: { name: 'Corner', parts: CORNERS },
+}
+const borderOf = (): Item => {
+  const chosen = side.value === undefined ? undefined : SIDES[side.value]
+  const seen = `border-${chosen ?? 'top'}`
+  return {
+    name: 'Border',
+    fields: [
+      { name: 'Border color', kind: 'color', setting: border('color', chosen), shown: `${seen}-color` },
+      {
+        name: 'Width', kind: 'options', setting: border('width', chosen), shown: `${seen}-width`,
+        options: options(['1px', '2px', '4px', '8px'], (value) => ({ 'border-top': `${value} solid` })),
+      },
+      {
+        name: 'Line', kind: 'options', setting: border('style', chosen), shown: `${seen}-style`,
+        options: options([['none', 'None'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']], (value): Record<string, string> => (value === 'none' ? {} : { 'border-top': `3px ${value}` })),
+      },
+    ],
+  }
 }
 const SHADOWS = [
   ['0 1px 2px rgb(0 0 0 / 0.2)', 'Small'], ['0 4px 12px rgb(0 0 0 / 0.2)', 'Medium'], ['0 16px 40px rgb(0 0 0 / 0.25)', 'Large'],
@@ -246,10 +261,10 @@ const items = computed(() => {
   if (props.node.name.includes('-')) return []
   if (pseudo.value) {
     const text = styleNow().content === '""' ? [] : [COLOR, { name: 'Type', fields: [WEIGHT] }]
-    return [backgroundOf(styleNow()), ...text, BORDER, cornersOf(), shadow.value, OPACITY]
+    return [backgroundOf(styleNow()), ...text, borderOf(), cornersOf(), shadow.value, OPACITY]
   }
   const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
-  return [backgroundOf(styleNow()), ...hasText ? [COLOR, typeOf()] : [], spacesOf(styleNow()), BORDER, cornersOf(), shadow.value, OPACITY, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
+  return [backgroundOf(styleNow()), ...hasText ? [COLOR, typeOf()] : [], spacesOf(styleNow()), borderOf(), cornersOf(), shadow.value, OPACITY, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
 })
 /** `var(--name)` without the function. */
 const nameOf = (reference: string): string => reference.slice(4, -1)
@@ -288,16 +303,19 @@ function photoOf(): string | undefined {
   const found = backgroundImage.read(declarations, { isColor: () => false, isBorderless: false, isSized: false, photo: undefined })
   return found !== undefined && /^url\(/.test(found) ? found : undefined
 }
-const page = computed<Page>(() => {
-  void props.layout
+function readPage(): Page {
   const style = styleNow()
   return {
     isColor: (value) => CSS.supports('color', /^var\((--[\w-]+)\)$/.exec(value)?.[1] ? style.getPropertyValue(nameOf(value)).trim() : value),
-    isBorderless: ['top', 'right', 'bottom', 'left'].every((side) => style.getPropertyValue(`border-${side}-style`) === 'none'),
+    isBorderless: (side.value === undefined ? SIDES : [SIDES[side.value]!]).every((name) => style.getPropertyValue(`border-${name}-style`) === 'none'),
     isSized: style.backgroundSize !== 'auto',
     photo: photoOf(),
   }
-})
+}
+/** As the element is without what is being tried, which would seem to be there already. */
+const page = shallowRef(readPage())
+let isTrying = false
+watch(() => [props.layout, props.css, props.element, side.value, pseudo.value], () => { if (!isTrying) page.value = readPage() })
 
 interface State {
   readonly target: Target
@@ -330,9 +348,13 @@ function operationFor({ name, setting }: Field, value: string): Operation & { op
 
 function preview(field: Field, value: string): void {
   const op = operationFor(field, value)
+  isTrying = op !== undefined
   emit('preview', op && setStyle(props.css, op.selector, op.media, op.declarations))
 }
-const goBack = (): void => emit('preview', undefined)
+function goBack(): void {
+  isTrying = false
+  emit('preview', undefined)
+}
 
 /** The field with something typed that is not a value for it. */
 const wrong = ref<string>()
@@ -340,6 +362,7 @@ function pick(field: Field, value: string): void {
   wrong.value = value !== '' && !CSS.supports(field.setting.property, value) ? field.name : undefined
   if (wrong.value) return
   const op = operationFor(field, value)
+  isTrying = false
   if (op) emit('save', op)
   else goBack()
 }
@@ -462,6 +485,7 @@ const at = ({ x, y }: { x: number; y: number }): Record<string, string> => ({ le
 watch(() => [open.value?.fields.length, image.value], () => { panelHeight.value = panel.value?.offsetHeight ?? 0 }, { flush: 'post' })
 
 async function toggle(name: string): Promise<void> {
+  side.value = undefined
   openName.value = openName.value === name ? undefined : name
   wrong.value = undefined
   goBack()
@@ -551,6 +575,13 @@ onUnmounted(() => {
       <slot></slot>
     </div>
     <div v-if="open" ref="panel" :key="open.name" class="quick-panel" role="group" :aria-label="open.name" :style="at(place)">
+      <div v-if="PARTED[open.name]" class="parts" role="group" :aria-label="PARTED[open.name]!.name">
+        <button type="button" aria-label="All" title="All" :aria-pressed="side === undefined" @click="side = undefined"><i class="all"></i></button>
+        <button
+          v-for="(part, index) in PARTED[open.name]!.parts" :key="part" type="button" :aria-label="`Only ${part}`" :title="`Only ${part}`" :aria-pressed="side === index"
+          @click="side = index"
+        ><i :class="[open.name === 'Border' ? 'edge' : 'bend', part.replace(' ', '-')]"></i></button>
+      </div>
       <fieldset v-for="field in open.fields" :key="field.name">
         <legend>{{ field.name }}</legend>
         <template v-if="field.kind === 'color'">

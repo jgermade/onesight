@@ -121,7 +121,7 @@ with it the values and components that it needs. The exported code of each proje
 and an image of the brand is copied to the site when it is used.
 
 A light bar next to the selected element (`W` opens it) has one button for each thing:
-background, color, type, border, corners, shadow, opacity and, if it has children, how they are
+background, color, type, space, border, corners, shadow, opacity and, if it has children, how they are
 placed: rows, columns, a grid and their alignment.
 Each icon shows what the element has now. Pointing at an option previews it and a click saves
 it; the colors and shadows offered are the custom properties of the project and the site.
@@ -133,6 +133,12 @@ sizes: choosing it writes `src`, `srcset`, `width` and `height`, in the componen
 that they come from, and there in every language that shows the same image. A file can be added in
 that dialog, or dropped on the canvas: over an image it replaces it, and elsewhere it is inserted. A
 photo of more than 300 KB is saved as WebP, 800 and 1600 pixels wide at most.
+
+The border can be changed in one side, and the corners one by one.
+
+"Check" runs the accessibility check of the `check_accessibility` tool with every example, again
+after each change, and a click on a problem goes to its element. It needs the browser of
+Playwright, like the tool.
 
 The background can also have an image of the site, with how it fills the element and from where,
 or a gradient. In the bar of the gradient, a click adds a color, pulling moves it, and Delete

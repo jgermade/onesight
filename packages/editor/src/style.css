@@ -402,6 +402,19 @@ ul { list-style: none; }
 .options { display: flex; gap: 4px; }
 .options button { display: grid; flex: 1; height: 32px; padding: 0 8px; align-items: center; }
 .quick .options [aria-pressed='true']:enabled { background: var(--accent-soft); color: var(--accent); }
+.parts { display: flex; gap: 4px; }
+.parts button { display: grid; flex: 1; height: 28px; padding: 0; place-items: center; }
+.parts i { width: 14px; height: 14px; border: 1px dotted var(--muted); }
+.parts .all { border: 2px solid currentColor; border-radius: 3px; }
+.parts .top { border-top: 2px solid currentColor; }
+.parts .right { border-right: 2px solid currentColor; }
+.parts .bottom { border-bottom: 2px solid currentColor; }
+.parts .left { border-left: 2px solid currentColor; }
+.parts .top-left { border-top: 2px solid currentColor; border-left: 2px solid currentColor; border-top-left-radius: 7px; }
+.parts .top-right { border-top: 2px solid currentColor; border-right: 2px solid currentColor; border-top-right-radius: 7px; }
+.parts .bottom-right { border-bottom: 2px solid currentColor; border-right: 2px solid currentColor; border-bottom-right-radius: 7px; }
+.parts .bottom-left { border-bottom: 2px solid currentColor; border-left: 2px solid currentColor; border-bottom-left-radius: 7px; }
+.quick .parts [aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
 .stroke { min-height: 1px; }
 .options.line button:first-child .stroke { height: 14px; border: 1px solid var(--muted); border-radius: 3px; }
 .lines { display: grid; gap: 3px; }

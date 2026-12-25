@@ -239,6 +239,24 @@ describe('quick menu', () => {
     await expect.poll(() => style('button', 'border-top-left-radius')).toBe('12px')
   })
 
+  it('changes one side of the border, and one corner', async () => {
+    await open('user-list')
+    await pick('h2')
+    await menu().getByRole('button', { name: 'Border', exact: true }).click()
+    await menu().getByRole('button', { name: 'Only bottom', exact: true }).click()
+    await menu().getByRole('button', { name: '--color-danger' }).click()
+    await expect.poll(() => css('user-list')).toContain('border-bottom: 1px solid var(--color-danger);')
+    expect(await style('h2', 'border-top-style')).toBe('none')
+    await menu().getByRole('button', { name: '2px' }).click()
+    await expect.poll(() => css('user-list')).toContain('border-bottom: 2px solid var(--color-danger);')
+
+    await menu().getByRole('button', { name: 'Corners' }).click()
+    await menu().getByRole('button', { name: 'Only top right' }).click()
+    await menu().getByRole('button', { name: '--radius', exact: true }).click()
+    await expect.poll(() => css('user-list')).toContain('border-top-right-radius: var(--radius);')
+    expect(await style('h2', 'border-top-left-radius')).toBe('0px')
+  })
+
   it('places the children', async () => {
     await open('user-list')
     await row('0.1').click()

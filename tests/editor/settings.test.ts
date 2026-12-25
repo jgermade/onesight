@@ -31,6 +31,23 @@ describe('the settings of the quick menu', () => {
     expect(border(part).write(value, rule(css), on)).toEqual(expected)
   })
 
+  it.each([
+    // Only this side leaves the others as they are.
+    ['color', 'border: 2px solid red', 'blue', page, { 'border-bottom': '2px solid blue' }],
+    ['style', 'border: 2px solid red', 'none', page, { 'border-bottom': 'none' }],
+    ['width', 'border: 2px solid red; border-bottom: 0', '4px', bare, { 'border-bottom': '4px solid' }],
+    ['color', '', 'blue', bare, { 'border-bottom': '1px solid blue' }],
+    ['color', 'border-style: none; border-color: red', 'blue', bare, { 'border-bottom-color': 'blue', 'border-bottom-style': 'solid' }],
+  ] as const)('changes the %s of { %s } to %s only below', (part, css, value, on, expected) => {
+    expect(border(part, 'bottom').write(value, rule(css), on)).toEqual(expected)
+  })
+
+  it('reads and removes one side', () => {
+    expect(border('width', 'top').read(rule('border: 1px solid red; border-top-width: 3px'), page)).toBe('3px')
+    expect(border('width', 'top').read(rule('border-top: 3px solid red; border: 1px solid red'), page)).toBe('1px')
+    expect(border('width', 'top').remove(rule('border: 1px solid red; border-top: 0'), page)).toEqual({ 'border-top': null })
+  })
+
   it('finds a border, but not a radius', () => {
     expect(['border: 0', 'border-top: 0', 'border-left-color: red', 'border-width: 0'].every((css) => border('color').gives(rule(css)))).toBe(true)
     expect(['border-radius: 0', 'border-top-left-radius: 0', 'border-collapse: collapse'].some((css) => border('color').gives(rule(css)))).toBe(false)
