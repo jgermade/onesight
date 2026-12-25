@@ -112,9 +112,23 @@ async fn serve(Arguments { directory, output, port, is_home, .. }: &Arguments) -
         println!("Editor: {0}\nMCP:    {0}mcp", server.url);
         server
     };
-    tokio::signal::ctrl_c().await?;
+    until_stopped().await?;
     server.close().await;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Until somebody stops it from the keyboard, or a container does.
+async fn until_stopped() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut asked = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            stopped = tokio::signal::ctrl_c() => stopped,
+            _ = asked.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
 }
 
 /// One message per line, answered in order: a change can count on the one before it.

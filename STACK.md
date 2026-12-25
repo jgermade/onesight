@@ -31,9 +31,10 @@ checks come from `@a11y-checker/sdk`, a project of the same author, bundled in t
 `editor` is a static page that `mcp` serves; its dependencies, and the font Onest, are bundled in the build.
 Vue, React, Svelte, jq79, Vite and Playwright are development dependencies of the root.
 
-`rust/` has the stack that will take the place of this one, still without a program to run: see
-`rust-and-jq79.md` in the current plan. Until then a fix goes in both. `rust/core` is `core` in
-Rust, `rust/export` has the exporters, and `rust/wasm` makes both available to JavaScript.
+`rust/` has the stack that will take the place of this one: see `rust-and-jq79.md` in the current
+plan. Until then a fix goes in both. `rust/core` is `core` in Rust, `rust/export` has the exporters,
+`rust/wasm` makes both available to JavaScript, and `rust/server` is `mcp`: one program, `onesight`,
+with the options of the one in Node and the editor inside.
 
 ## Commands
 
@@ -44,7 +45,7 @@ npm test        # all tests
 npm run build   # packages/*/dist
 ```
 
-For the core in Rust (tested with Rust 1.97, with the target `wasm32-unknown-unknown`, and
+For the stack in Rust (tested with Rust 1.97, with the target `wasm32-unknown-unknown`, and
 `wasm-bindgen-cli` of the version in `rust/Cargo.lock`), inside `rust/`:
 
 ```sh
@@ -57,6 +58,17 @@ cargo test
 After `build.sh`, `ONESIGHT_CORE=rust npx vitest run packages tests/parity` runs the same tests on that
 core and its exporters, and `tests/cores` compares both stacks (`SEED` and `ROUNDS` change its input, and
 `PROJECT` is another directory of components for the exporters).
+
+```sh
+npm run build                             # the editor and the scripts that go in the program
+cd rust && cargo build --release          # rust/target/release/onesight
+cd rust && cargo build --examples         # what the tests in JavaScript call
+ONESIGHT_SERVER=rust npx vitest run packages/mcp tests/editor
+```
+
+The last one runs the same tests on the server in Rust. It drives Chromium itself: the one of
+`ONESIGHT_BROWSER`, the one of Playwright or one that is installed. Without `npm run build` it compiles
+anyway, and says what it lacks when it is needed.
 
 Packages declare an `onesight-source` export condition, so checks and tests need no build.
 `vue-tsgo` checks the `.vue` files, because `vue-tsc` does not work with TypeScript 7. It
@@ -238,7 +250,7 @@ The verification commands are `check`, `test` and `build`, and the ones of `rust
 | `editor` | Iframe canvas, selection layer, panels | `core`, `render`, exporters |
 | `mcp` | Tools over `core`, and the only file system access | `core`, `render`, exporters, the built `editor` |
 
-In `rust/`, `core` depends on nothing in the repo, `export` on `core`, and `wasm` on both. Its dependencies are the ones
+In `rust/`, `core` depends on nothing in the repo, `export` on `core`, and `wasm` and `server` on both. Only `server` has file system access. Its dependencies are the ones
 that [`deploymatic`](https://github.com/jgermade/deploymatic) uses where both need the same.
 
 Ask before: adding a dependency, adding syntax to the format, or adding a package.

@@ -82,7 +82,9 @@ fn failed(error: io::Error) -> String {
 
 /// Reads operations as strictly as the schema says.
 pub fn read_operations(value: Value) -> Result<Vec<Operation>, String> {
-    let operations: Vec<Operation> = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    let Value::Array(operations) = value else { return Err("The operations are a list.".into()) };
+    let read = |(index, operation)| serde_json::from_value(operation).map_err(|error| format!("{error} at ops[{index}]"));
+    let operations = operations.into_iter().enumerate().map(read).collect::<Result<Vec<Operation>, _>>()?;
     if operations.is_empty() {
         return Err("It needs at least one operation.".into());
     }

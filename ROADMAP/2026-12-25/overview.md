@@ -82,8 +82,8 @@ gantt
     Check in the editor  :done, f8c, after f8b, 1d
     Start from nothing   :done, f8d, after f8c, 1d
     section Rust and jq79
-    Core in Rust         :done, f9a, after f8d, 3d
-    The rest             :f9b, after f9a, 55d
+    Core, exporters and server in Rust :done, f9a, after f8d, 22d
+    Editor in jq79, and the change     :f9b, after f9a, 36d
 ```
 
 Durations are indicative and were not re-estimated after composition was added, which

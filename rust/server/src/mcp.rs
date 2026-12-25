@@ -7,7 +7,7 @@ use crate::tools::Tools;
 const VERSIONS: [&str; 5] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"];
 const INSTRUCTIONS: &str = include_str!("instructions.md");
 
-const PARSE_ERROR: i32 = -32700;
+pub const PARSE_ERROR: i32 = -32700;
 const INVALID_REQUEST: i32 = -32600;
 const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;

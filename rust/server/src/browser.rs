@@ -150,7 +150,9 @@ impl Browser {
             .arg(&program)
             .args(["--headless", "--remote-debugging-pipe", "--no-sandbox", "--no-first-run", "--no-default-browser-check", "--hide-scrollbars"])
             .args(["--disable-background-networking", "--disable-component-update", "--disable-extensions", "--disable-sync", "--disable-dev-shm-usage"])
-            .args(["--force-color-profile=srgb", "--font-render-hinting=none", "--mute-audio", "--password-store=basic", "--use-mock-keychain"])
+            // A mouse, so that what is only for a finger is not shown.
+            .arg("--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4")
+            .args(["--force-color-profile=srgb", "--mute-audio", "--password-store=basic", "--use-mock-keychain"])
             .arg(format!("--user-data-dir={}", profile.display()))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -259,6 +261,8 @@ impl<'a> Page<'a> {
         let messages = browser.listen(&session);
         let mut page = Self { browser, site, target, session, messages, document, is_loaded: false, blocked: BTreeSet::new() };
         page.call("Emulation.setDeviceMetricsOverride", json!({ "width": width, "height": 800, "deviceScaleFactor": 1, "mobile": false }))?;
+        // Every page shows its focus, and not only the last one that was opened.
+        page.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }))?;
         page.call("Page.enable", json!({}))?;
         page.call("Fetch.enable", json!({ "patterns": [{ "urlPattern": "*" }] }))?;
         // The one of the first page is not of this one.
@@ -338,16 +342,17 @@ impl<'a> Page<'a> {
     }
 }
 
-/// The browser to use: the one that somebody chose, one that is installed or the one of Playwright.
+/// The browser to use: the one that somebody chose, the one of Playwright or one that is
+/// installed. The one of Playwright has no windows, so it starts sooner.
 fn find_browser() -> Option<PathBuf> {
     if let Some(chosen) = env::var_os("ONESIGHT_BROWSER").filter(|chosen| !chosen.is_empty()) {
         return Some(chosen.into());
     }
-    const NAMES: [&str; 5] = ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome-headless-shell"];
+    const NAMES: [&str; 5] = ["chrome-headless-shell", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable"];
     const APPLICATIONS: [&str; 2] = ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"];
     let path = env::var_os("PATH").unwrap_or_default();
     let installed = env::split_paths(&path).flat_map(|directory| NAMES.map(|name| directory.join(name)));
-    installed.chain(APPLICATIONS.map(PathBuf::from)).find(|file| file.is_file()).or_else(find_in_playwright)
+    find_in_playwright().or_else(|| installed.chain(APPLICATIONS.map(PathBuf::from)).find(|file| file.is_file()))
 }
 
 fn find_in_playwright() -> Option<PathBuf> {

@@ -434,7 +434,8 @@ impl Editor {
             return send_error(415, "The body must be JSON.");
         }
         let Some(body) = &request.body else { return send_error(413, "The message is too large.") };
-        mcp::answer(&self.tools, body).map_or_else(|| Ok(send(202, Body::empty(), "application/json")), |answer| send_json(200, &answer))
+        let Some(answer) = mcp::answer(&self.tools, body) else { return Ok(send(202, Body::empty(), "application/json")) };
+        send_json(if answer["error"]["code"] == mcp::PARSE_ERROR { 400 } else { 200 }, &answer)
     }
 }
 
