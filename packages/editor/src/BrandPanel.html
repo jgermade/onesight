@@ -33,7 +33,7 @@
     <label class="adder">{{ isBusy ? 'Adding…' : 'Add a logo' }}<input type="file" accept="image/*" :disabled="isBusy" @change="onFile"></label>
   </div>
   <ul :if="brand.images.length > 0" class="logos" aria-label="Images of the brand">
-    <li :each="url in brand.images" :key="url"><img :src="url" :alt="decodeURIComponent(url.split('/').at(-1))"></li>
+    <li :each="url in brand.images" :key="url"><img :src="url" :alt="decodeURIComponent(url.split('/').at(-1) ?? '')"></li>
   </ul>
   <p class="hint">What has <AppIcon name="brand" /> is of the brand: a change in it is for all of its projects.</p>
   <div :if="component" class="sharing">

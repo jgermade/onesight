@@ -1,6 +1,6 @@
 import type { CompiledProject, DataPath, ListChange, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import { compileProject, readContent } from '@onesight/core'
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { cell, derived } from './state'
 
 /** The site that the components are for. */
 export interface Site {
@@ -101,14 +101,13 @@ export interface TextChange {
 
 /** The project in the components directory: kept up to date, and changed by operations. */
 export function useProject() {
-  const state = shallowRef<State>()
+  const state = cell<State>()
   /** The last project without errors: what the canvas shows meanwhile. */
-  const compiled = shallowRef<{ source: ProjectSource; project: CompiledProject }>()
-  const diagnostics = shallowRef<readonly ProjectDiagnostic[]>([])
-  const connected = ref(true)
+  const compiled = cell<{ source: ProjectSource; project: CompiledProject }>()
+  const diagnostics = cell<readonly ProjectDiagnostic[]>([])
+  const connected = cell(true)
   /** Why the last change was not saved. */
-  const problem = ref<string>()
-  let events: EventSource | undefined
+  const problem = cell<string>()
   let latest = 0
   let pending: Promise<unknown> = Promise.resolve()
 
@@ -267,9 +266,10 @@ export function useProject() {
     void report()
   }
 
-  onMounted(() => {
+  /** Follows the project until what it returns is called. */
+  function connect(): () => void {
     window.addEventListener('focus', onFocus)
-    events = new EventSource(`/api/events?client=${client}`)
+    const events = new EventSource(`/api/events?client=${client}`)
     // Also after a reconnection, when changes may have been missed.
     events.addEventListener('open', () => {
       void load()
@@ -277,24 +277,24 @@ export function useProject() {
     })
     events.addEventListener('change', () => void load())
     events.addEventListener('error', () => { connected.value = false })
-  })
-  onUnmounted(() => {
-    window.removeEventListener('focus', onFocus)
-    events?.close()
-  })
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      events.close()
+    }
+  }
   return {
-    source: computed(() => state.value?.project),
-    siteStyles: computed(() => state.value?.site.styles ?? ''),
-    siteMargin: computed(() => state.value?.site.margin ?? undefined),
-    hasImages: computed(() => state.value?.site.hasImages ?? false),
-    siteProblems: computed(() => state.value?.site.problems ?? []),
-    designValues: computed(() => state.value?.values ?? []),
-    brand: computed(() => state.value?.brand ?? undefined),
-    self: computed(() => state.value?.self),
-    revisions: computed(() => state.value?.revisions ?? {}),
-    undoable: computed(() => state.value?.undo ?? undefined),
-    redoable: computed(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setName, setBrand, addImage, setView, load,
+    source: derived(() => state.value?.project),
+    siteStyles: derived(() => state.value?.site.styles ?? ''),
+    siteMargin: derived(() => state.value?.site.margin ?? undefined),
+    hasImages: derived(() => state.value?.site.hasImages ?? false),
+    siteProblems: derived(() => state.value?.site.problems ?? []),
+    designValues: derived(() => state.value?.values ?? []),
+    brand: derived(() => state.value?.brand ?? undefined),
+    self: derived(() => state.value?.self),
+    revisions: derived(() => state.value?.revisions ?? {}),
+    undoable: derived(() => state.value?.undo ?? undefined),
+    redoable: derived(() => state.value?.redo ?? undefined),
+    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setName, setBrand, addImage, setView, load, connect,
     /** Both give the component that changed. */
     undo: () => send('/api/undo', () => ({})),
     redo: () => send('/api/redo', () => ({})),

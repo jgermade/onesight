@@ -1,0 +1,746 @@
+<script :setup="{ project, component, fixture, siteStyles, previewCss, previewValue, margin, width, zoom, chosen, selectedElement, hovered, place, holds, countChildren, labelOf, textAt, saveText, literalAt, saveLiteral }: Props" lang="ts">
+  import type { CompiledProject, DataPath, Fixture, NodePath } from '@onesight/core'
+  import type { Items } from '@onesight/render'
+  import type { BlockName } from './blocks'
+  import type { Box, Distance } from './distances'
+  import type { Place } from './place'
+  import type { Mark } from './rich'
+
+  interface Props {
+    project: CompiledProject
+    component: string
+    fixture: Fixture
+    siteStyles: string
+    /** Styles of the component with a change that is not saved yet. */
+    previewCss: string | undefined
+    /** A value of the design system that is being tried. */
+    previewValue: { readonly name: string; readonly value: string } | undefined
+    /** Pixels around the component, or `undefined` for the usual space. */
+    margin: number | undefined
+    /** Viewport width in pixels, or `undefined` to fill the space. */
+    width: number | undefined
+    /** Pixels on the screen for each one of the design. */
+    zoom: number
+    chosen: NodePath | undefined
+    /** The copy that was picked, if the node is in a list. */
+    selectedElement: Element | undefined
+    hovered: NodePath | undefined
+    /** Where the dragged item would go. */
+    place: Place | undefined
+    holds: (path: NodePath) => boolean
+    countChildren: (path: NodePath) => number
+    labelOf: (path: NodePath) => string
+    /** The text of the site at a place of the props, if it can be changed in the canvas. */
+    textAt: (place: DataPath) => string | undefined
+    saveText: (place: DataPath, text: string) => Promise<void>
+    /** The text that is written in the component itself. */
+    literalAt: (path: NodePath) => string | undefined
+    saveLiteral: (path: NodePath, text: string) => Promise<void>
+  }
+
+  const { isSafeAddress } = await import('@onesight/core')
+  const { renderComponent, renderStyles } = await import('@onesight/render')
+  const { derivedIn } = await import('./derive')
+  const { BLOCK_TOOLS, blockAt, lineAt, richBlocksFrom, setBlock } = await import('./blocks')
+  const { distancesBetween } = await import('./distances')
+  const { later } = await import('./markup')
+  const { chooseEffect, dragged, endDrag, startDrag } = await import('./place')
+  const { renderedFrom } = await import('./rendered')
+  const { markAround, richTextFrom, toggleMark } = await import('./rich')
+  const { contains, idOf } = await import('./tree')
+  const derived = derivedIn($destroyed)
+
+  const pageNow = (): Document | null | undefined => $self<HTMLIFrameElement>('iframe')?.contentDocument
+  /** Pixels around the component. */
+  const around = (): number => margin ?? 24
+  let height = 200
+  /** While a text is edited in its place, nothing else is rendered. */
+  let isEditing = false
+  /** Changes when the boxes have to be measured again. */
+  let layout = 0
+
+  /** What is not shown. */
+  const own: {
+    /** Where each rendered node comes from. Replaced on every render. */
+    origins: Map<Node, NodePath>
+    itemsOf: Map<Node, Items>
+    /** Where the texts at any depth come from, also inside other components. */
+    places: Map<Node, DataPath>
+    layouts: number
+    observer?: ResizeObserver
+    grip?: { x: number; y: number; left: number; top: number; zoom: number; tool: 'pan' | 'zoom'; isMoved: boolean } | undefined
+    /** The click that ends the use of a tool does not select. */
+    isClickUsed: boolean
+    /** The point of the screen that stays in its place. Otherwise, the middle of the canvas. */
+    anchor?: { x: number; y: number } | undefined
+    zoom: number
+    isSpaceHeld: boolean
+    /** A button that was clicked keeps the focus, but nobody is using it with the keyboard. */
+    isKeyboardUsed: boolean
+    finishEditing: (isSaved: boolean) => Promise<void>
+    /** The image that a file from outside would replace. */
+    replaced?: { element: Element; at: NodePath } | undefined
+  } = $raw({
+    origins: new Map(), itemsOf: new Map(), places: new Map(), layouts: 0, isClickUsed: false, zoom, isSpaceHeld: false, isKeyboardUsed: false, finishEditing: async () => {},
+  })
+  const moved = (): void => { layout = ++own.layouts }
+
+  const render = (): void => {
+    const page = pageNow()
+    if (!page?.body || isEditing) return
+    setStyles(page, 'site', siteStyles)
+    setStyles(page, 'components', componentStyles())
+    tryValue()
+    page.body.style.margin = `${around()}px`
+    own.origins = new Map()
+    own.itemsOf = new Map()
+    own.places = new Map()
+    const { props: values, slots = {} } = fixture
+    page.body.replaceChildren(renderComponent(project, component, {
+      props: values, slots, onNode: (node, at, items) => {
+        own.origins.set(node, at)
+        own.itemsOf.set(node, items)
+      },
+      onValue: (text, place) => { own.places.set(text, place) },
+    }, page))
+    showEmpty()
+    // At once: who follows the layout asks for the new elements.
+    $batch(() => {
+      $emit('rendered', $raw(renderedFrom(own.origins, own.itemsOf)))
+      measure()
+    })
+  }
+
+  const componentStyles = (): string => {
+    const model = project.components.get(component)!
+    if (previewCss === undefined) return renderStyles(project)
+    return renderStyles({ ...project, components: new Map(project.components).set(component, { ...model, css: previewCss }) })
+  }
+
+  const tryValue = (): void => {
+    const page = pageNow()
+    if (!page?.body) return
+    const tried = previewValue
+    page.documentElement.removeAttribute('style')
+    if (tried) page.documentElement.style.setProperty(tried.name, tried.value)
+  }
+  /** Only when they change: with the ones of a site, the browser would load its fonts again. */
+  const setStyles = (page: Document, id: string, css: string): void => {
+    let style = page.getElementById(`onesight-${id}`)
+    if (!style) {
+      style = page.createElement('style')
+      style.id = `onesight-${id}`
+      page.head.append(style)
+    }
+    if (style.textContent !== css) style.textContent = css
+  }
+
+  /** Gives a size to the boxes that have nothing yet, so that they can be seen and filled. */
+  const showEmpty = (): void => {
+    for (const node of own.origins.keys()) {
+      if (node.nodeType !== Node.ELEMENT_NODE || node.childNodes.length > 0) continue
+      // The shapes of a drawing are not boxes.
+      if ((node as Element).namespaceURI !== 'http://www.w3.org/1999/xhtml') continue
+      const element = node as HTMLElement
+      if (element.offsetHeight > 0 || !holds(own.origins.get(node)!) || getComputedStyle(element).display === 'none') continue
+      element.style.minHeight = '40px'
+      element.style.minWidth = '40px'
+      element.style.outline = '1px dashed #9aa3ad'
+      element.style.outlineOffset = '-1px'
+    }
+  }
+
+  /** Entrances would play again with each change, and boxes would be measured on their way. */
+  const settle = (page: Document): void => {
+    for (const animation of page.getAnimations()) {
+      if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish()
+    }
+  }
+
+  const measure = (): void => {
+    const page = pageNow()
+    if (!page?.body) return
+    settle(page)
+    const bottoms = [...page.body.querySelectorAll('*')].map((element) => element.getBoundingClientRect().bottom)
+    height = Math.ceil(Math.max(120, ...bottoms) + around())
+    moved()
+  }
+
+  const onLoad = (): void => {
+    own.observer?.disconnect()
+    own.observer = new ResizeObserver(measure)
+    const body = pageNow()?.body
+    if (body) own.observer.observe(body)
+    render()
+  }
+
+  /** The outermost rendered nodes that a node of the document produced: many inside a list. */
+  const boxesOf = (path: NodePath | undefined, ..._: readonly unknown[]): Box[] => {
+    if (!path) return []
+    const nodes = [...own.origins].filter(([node, at]) => node.isConnected && contains(path, at)).map(([node]) => node)
+    const inside = new Set(nodes)
+    const isOutermost = (node: Node): boolean => {
+      for (let parent = node.parentNode; parent; parent = parent.parentNode) if (inside.has(parent)) return false
+      return true
+    }
+    return nodes.filter(isOutermost).flatMap((node) => {
+      const range = node.ownerDocument!.createRange()
+      range.selectNode(node)
+      const { left, top, width, height } = node.nodeType === Node.ELEMENT_NODE
+        ? (node as Element).getBoundingClientRect()
+        : range.getBoundingClientRect()
+      return width > 0 || height > 0 ? [{ left, top, width, height }] : []
+    })
+  }
+
+  const selectedBoxes = derived(() => $raw(boxesOf(chosen, layout)))
+  const hoveredBoxes = derived(() => $raw(boxesOf(hovered, layout)))
+
+  /** The element of the document under the pointer, if any. */
+  const elementUnder = (event: MouseEvent): { element: Element; at: NodePath } | undefined => {
+    let element: Node | null | undefined = pageNow()?.elementFromPoint(event.offsetX, event.offsetY)
+    for (; element; element = element.parentNode) {
+      const at = own.origins.get(element)
+      if (at) return { element: element as Element, at }
+    }
+    return undefined
+  }
+
+  const onClick = (event: MouseEvent): void => {
+    // The keys are for the element now, and not for the button that was pressed before.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    const found = event.shiftKey ? containerUnder(event) : elementUnder(event)
+    $emit('select', { id: found && idOf(found.at), items: found && own.itemsOf.get(found.element) })
+  }
+
+  /** What contains the element under the pointer or, if that is selected, what contains it. */
+  const containerUnder = (event: MouseEvent): { element: Element; at: NodePath } | undefined => {
+    const under = elementUnder(event)
+    if (!under) return undefined
+    const isSelected = (element: Element): boolean => chosen !== undefined && idOf(own.origins.get(element) ?? []) === idOf(chosen)
+    const above: Element[] = []
+    for (let element: Element | null = under.element; element; element = element.parentElement) if (own.origins.has(element)) above.push(element)
+    const element = above[above.findIndex(isSelected) + 1] ?? above.at(-1)!
+    const container = above.some(isSelected) ? element : above[1] ?? under.element
+    return { element: container, at: own.origins.get(container)! }
+  }
+
+  /** The element under the pointer, to measure how far it is from the selected one. */
+  let pointed: Element | undefined
+  let isMeasuring = false
+  const onPointermove = (event: PointerEvent): void => {
+    const found = elementUnder(event)
+    pointed = found?.element
+    isMeasuring = event.altKey
+    $emit('hover', found && idOf(found.at))
+  }
+  const onPointerleave = (): void => {
+    pointed = undefined
+    $emit('hover')
+  }
+  const distancesNow = (..._: readonly unknown[]): readonly Distance[] => {
+    const other = pointed
+    if (!isMeasuring || !other?.isConnected || selectedBoxes.value.length === 0) return []
+    const own = selectedElement
+    const isSame = other === own
+    // Over the selected one, how far it is from what contains it.
+    const target = (isSame ? other.parentElement! : other).getBoundingClientRect()
+    const farness = (box: Box): number => Math.hypot(box.left + box.width / 2 - target.left - target.width / 2, box.top + box.height / 2 - target.top - target.height / 2)
+    const from = own ? own.getBoundingClientRect() : [...selectedBoxes.value].sort((a, b) => farness(a) - farness(b))[0]!
+    return distancesBetween(from, target)
+  }
+  const distances = derived(() => $raw(distancesNow(layout)))
+
+  /* Space and the pointer move the canvas, and with Ctrl they change its zoom. */
+  const canvasNow = (): HTMLElement | null => $self<HTMLElement>('.canvas')
+  const sheetNow = (): HTMLElement | null => $self<HTMLElement>('.sheet')
+  let isOver = false
+  let tool: 'pan' | 'zoom' | undefined
+
+  const zoomTo = (zoom: number, x: number, y: number): void => {
+    own.anchor = { x, y }
+    $emit('zoom', zoom)
+  }
+  const onZoom = async (zoom: number): Promise<void> => {
+    const before = own.zoom
+    own.zoom = zoom
+    const [view, page] = [canvasNow(), sheetNow()]
+    if (!view || !page || zoom === before) return
+    const outer = view.getBoundingClientRect()
+    const { x, y } = own.anchor ?? { x: outer.left + view.clientWidth / 2, y: outer.top + view.clientHeight / 2 }
+    own.anchor = undefined
+    // The sheet still has its size.
+    const old = page.getBoundingClientRect()
+    const [atX, atY] = [(x - old.left) / before, (y - old.top) / before]
+    await $tick()
+    const now = page.getBoundingClientRect()
+    view.scrollBy({ left: now.left + atX * zoom - x, top: now.top + atY * zoom - y, behavior: 'instant' })
+    // The menus follow what is in view.
+    moved()
+  }
+  $: onZoom(zoom)
+
+  const onWheel = (event: WheelEvent): void => {
+    // A pinch on a touchpad comes as a wheel with Ctrl.
+    if (!event.ctrlKey && !event.metaKey) return
+    event.preventDefault()
+    const pixels = event.deltaMode === 0 ? event.deltaY : event.deltaY * 30
+    zoomTo(zoom * Math.exp(-Math.max(-60, Math.min(60, pixels)) / 200), event.clientX, event.clientY)
+  }
+  const onGrab = (event: PointerEvent): void => {
+    const canvas = canvasNow()
+    own.isClickUsed = false
+    const used = event.button === 1 ? 'pan' : event.button === 0 ? tool : undefined
+    if (!used || !canvas) return
+    event.preventDefault()
+    event.stopPropagation()
+    own.isClickUsed = event.button === 0
+    const { scrollLeft: left, scrollTop: top } = canvas
+    own.grip = { x: event.clientX, y: event.clientY, left, top, zoom, tool: used, isMoved: false }
+    canvas.setPointerCapture(event.pointerId)
+  }
+  const onGrabMove = (event: PointerEvent): void => {
+    const canvas = canvasNow()
+    if (!own.grip || !canvas) return
+    const [dx, dy] = [event.clientX - own.grip.x, event.clientY - own.grip.y]
+    if (!own.grip.isMoved && Math.hypot(dx, dy) < 3) return
+    own.grip.isMoved = true
+    if (own.grip.tool === 'pan') canvas.scrollTo({ left: own.grip.left - dx, top: own.grip.top - dy, behavior: 'instant' })
+    else zoomTo(own.grip.zoom * Math.exp(dx / 150), own.grip.x, own.grip.y)
+  }
+  const onGrabEnd = (event: PointerEvent): void => {
+    if (own.grip?.tool === 'zoom' && !own.grip.isMoved && event.type === 'pointerup') zoomTo(zoom * (event.altKey ? 2 / 3 : 1.5), event.clientX, event.clientY)
+    own.grip = undefined
+  }
+  const onCanvasClick = (event: MouseEvent): void => {
+    if (own.isClickUsed) event.stopPropagation()
+    own.isClickUsed = false
+  }
+  const onMousedown = (event: MouseEvent): void => {
+    // The middle button scrolls on its own in some systems, and the left one would drag a node.
+    if (event.button === 1 || tool) event.preventDefault()
+  }
+
+  const onPointerUse = (): void => { own.isKeyboardUsed = false }
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key === 'Tab') own.isKeyboardUsed = true
+    if (event.key === 'Alt') {
+      isMeasuring = event.type === 'keydown'
+      // On its own, Alt opens the menu of some browsers.
+      if (isOver && chosen) event.preventDefault()
+    }
+    if (event.code === 'Space') {
+      const target = event.target as Element
+      // There, Space writes, or presses what the keyboard is on.
+      const isTaken = isEditing || target.closest?.('input, textarea, select') || (own.isKeyboardUsed && target.matches?.('button, a, [tabindex]'))
+      const isStart = event.type === 'keydown' && isOver && !isTaken
+      if (isStart || own.isSpaceHeld) event.preventDefault()
+      own.isSpaceHeld = event.type === 'keydown' && (own.isSpaceHeld || isStart)
+    }
+    tool = !own.isSpaceHeld ? undefined : event.ctrlKey || event.metaKey ? 'zoom' : 'pan'
+  }
+  const onWindowBlur = (): void => {
+    own.isSpaceHeld = false
+    tool = undefined
+    isMeasuring = false
+  }
+
+  /** The element that holds a text with markup, if the text is in one. */
+  const richHolder = (node: Node): Element | undefined => {
+    for (let element = node.parentElement; element; element = element.parentElement) {
+      // The tags of the markup have no scope of any component.
+      const scope = [...element.attributes].find(({ name }) => name.startsWith('data-c-'))
+      if (scope) return scope.value === 'rich' || scope.value === 'blocks' ? element : undefined
+    }
+    return undefined
+  }
+
+  /** A text that can be changed in place, and how: of the site, or written in the component. */
+  const editable = (node: Node): { readonly before: string; readonly save: (text: string) => Promise<void> } | undefined => {
+    const place = own.places.get(node)
+    if (place) {
+      const before = textAt(place)
+      return before === undefined ? undefined : { before, save: (text) => saveText(place, text) }
+    }
+    const at = own.origins.get(node)
+    const isText = node.nodeType === Node.TEXT_NODE
+    if (!at || !isText || literalAt(at) === undefined) return undefined
+    // The spaces around it are of the document, next to other nodes.
+    return { before: node.nodeValue ?? '', save: (text) => saveLiteral(at, text.trim()) }
+  }
+
+  /** The text under the pointer that can be changed, also inside other components. */
+  const textUnder = (event: MouseEvent): Text | undefined => {
+    const { offsetX: x, offsetY: y } = event
+    const element = pageNow()?.elementFromPoint(x, y)
+    if (!element) return undefined
+    const texts = [...new Set([...own.places.keys(), ...own.origins.keys()])].filter((node) => element.contains(node) && editable(node) !== undefined) as Text[]
+    const isUnder = (node: Text): boolean => {
+      const range = node.ownerDocument.createRange()
+      range.selectNode(node)
+      return [...range.getClientRects()].some(({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom)
+    }
+    return texts.find(isUnder) ?? texts.find((node) => (richHolder(node) ?? node.parentElement) === element)
+  }
+
+  /** Types over the first text of the selected element. */
+  const editSelected = (): void => {
+    const element = selectedElement
+    const node = element && [...own.places.keys(), ...own.origins.keys()].find((candidate) => element.contains(candidate) && editable(candidate) !== undefined)
+    if (node) editInPlace(node as Text)
+    else $emit('edit')
+  }
+  $emit('ready', editSelected)
+
+  const onDblclick = (event: MouseEvent): void => {
+    const node = textUnder(event)
+    if (node) editInPlace(node, { x: event.offsetX, y: event.offsetY })
+    else $emit('edit')
+  }
+
+  /** A text with markup that is being edited: where its tools go, and what they do. */
+  let richEdit: { box: Box; marks: ReadonlySet<Mark>; toggle: (mark: Mark, address?: string) => void; focus: () => void; address: string
+    /** Of a text with paragraphs and lists: what its line is. */
+    blocks?: { now: BlockName | undefined; set: (name: BlockName) => void } } | undefined
+  /** The address that is being written for a link. */
+  let linkAddress: string | undefined
+
+  /** Lets the user type over the text itself, with its own font and space. */
+  const editInPlace = (node: Text, point?: { x: number; y: number }): void => {
+    const page = node.ownerDocument
+    const { before, save } = editable(node)!
+    const holder = richHolder(node)
+    const isRich = holder !== undefined
+    const hasBlocks = holder !== undefined && [...holder.attributes].some(({ name, value }) => name.startsWith('data-c-') && value === 'blocks')
+    const written = (): string => (hasBlocks ? richBlocksFrom(field) : isRich ? richTextFrom(field) : (field.textContent ?? '').replace(/\s*\n\s*/g, ' '))
+    // Blocks are edited in their own element: another one between them could change their styles.
+    const field = hasBlocks ? holder as HTMLElement : page.createElement('span')
+    field.contentEditable = isRich ? 'true' : 'plaintext-only'
+    field.setAttribute('role', 'textbox')
+    field.setAttribute('aria-label', 'Text')
+    if (!hasBlocks) field.style.cssText = `outline: none; cursor: text; white-space: ${isRich ? 'normal' : 'pre-wrap'}`
+    if (hasBlocks) {
+      field.style.outline = 'none'
+      page.execCommand('defaultParagraphSeparator', false, 'p')
+    } else if (isRich) {
+      field.append(...holder.childNodes)
+      holder.append(field)
+    } else {
+      field.textContent = before
+      node.replaceWith(field)
+    }
+    // It stands for the text in the marks too. The text of another component has no place here.
+    const [at, items] = [own.origins.get(node), own.itemsOf.get(node)]
+    if (at && items && !hasBlocks) {
+      for (const [other, path] of own.origins) if (idOf(path) === idOf(at) && (other === node || field.contains(other))) own.origins.delete(other)
+      own.origins.set(field, at)
+      own.itemsOf.set(field, items)
+    }
+    const initial = isRich ? written() : before
+    isEditing = true
+    field.focus()
+    const selection = page.getSelection()!
+    // It can be long: it goes where the click was, and does not take the whole place of what there is.
+    const clicked = hasBlocks && point ? page.caretRangeFromPoint(point.x, point.y) : null
+    selection.selectAllChildren(field)
+    if (hasBlocks) selection.collapseToStart()
+    if (clicked && field.contains(clicked.startContainer)) selection.collapse(clicked.startContainer, clicked.startOffset)
+
+    const update = (): void => {
+      measure()
+      if (!isRich || selection.rangeCount === 0 || isDone) return
+      const range = selection.getRangeAt(0)
+      if (!field.contains(range.commonAncestorContainer)) return
+      const around = MARKS.filter((mark) => markAround(range, mark, field))
+      const { left, top, width, height } = ((hasBlocks && lineAt(range, holder)) || holder).getBoundingClientRect()
+      richEdit = $raw({
+        box: { left, top, width, height }, marks: new Set(around), address: markAround(range, 'a', field)?.getAttribute('href') ?? '',
+        // The selection is lost while the address is written.
+        focus: () => {
+          field.focus()
+          selection.removeAllRanges()
+          selection.addRange(range)
+        },
+        toggle: (mark, address) => {
+          richEdit?.focus()
+          toggleMark(selection, mark, field, address)
+          update()
+        },
+        ...(hasBlocks && { blocks: { now: blockAt(range, holder), set: (name) => {
+          richEdit?.focus()
+          setBlock(page, selection.getRangeAt(0), holder, name)
+          update()
+        } } }),
+      })
+    }
+    // A click must not follow the link or press the button that has the text.
+    const stop = (event: Event): void => event.preventDefault()
+    page.addEventListener('click', stop, true)
+    page.addEventListener('selectionchange', update)
+    let isDone = false
+    const finish = async (isSaved: boolean): Promise<void> => {
+      if (isDone) return
+      isDone = true
+      page.removeEventListener('click', stop, true)
+      page.removeEventListener('selectionchange', update)
+      richEdit = undefined
+      linkAddress = undefined
+      const text = written()
+      // The text stays in view until its answer arrives.
+      if (isSaved && text !== initial) await save(hasBlocks && before.endsWith('\n') ? `${text}\n` : text)
+      isEditing = false
+      render()
+    }
+    own.finishEditing = finish
+    field.addEventListener('input', update)
+    field.addEventListener('blur', () => { if (linkAddress === undefined) void finish(true) })
+    field.addEventListener('paste', (event) => {
+      if (!isRich) return
+      event.preventDefault()
+      const html = hasBlocks ? event.clipboardData?.getData('text/html') : ''
+      if (html) {
+        // In a document of its own, where nothing of it runs.
+        const clean = richBlocksFrom(new DOMParser().parseFromString(html, 'text/html').body)
+        page.execCommand('insertHTML', false, /^<p>((?:(?!<\/p>)[^])*)<\/p>$/.exec(clean)?.[1] ?? clean)
+        return
+      }
+      if (hasBlocks) return void page.execCommand('insertText', false, event.clipboardData?.getData('text/plain') ?? '')
+      page.execCommand('insertText', false, event.clipboardData?.getData('text/plain').replace(/\s*\n\s*/g, ' ') ?? '')
+    })
+    field.addEventListener('keydown', (event) => {
+      if (event.isComposing) return
+      const mark = isRich && (event.ctrlKey || event.metaKey) ? ({ b: 'strong', i: 'em', k: 'a' } as const)[event.key.toLowerCase()] : undefined
+      if (mark) {
+        event.preventDefault()
+        useMark(mark)
+        return
+      }
+      if (hasBlocks) {
+        // Enter is another paragraph. What was written is not lost by leaving: there is an undo.
+        const isDone = event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))
+        const isIndent = event.key === 'Tab' && ['ul', 'ol'].includes(blockAt(selection.getRangeAt(0), field) ?? '')
+        if (!isDone && !isIndent) return
+        event.preventDefault()
+        if (isDone) void finish(true)
+        else page.execCommand(event.shiftKey ? 'outdent' : 'indent')
+        return
+      }
+      // In a text with markup, Shift+Enter breaks the line.
+      if ((event.key !== 'Enter' || (isRich && event.shiftKey)) && event.key !== 'Escape') return
+      event.preventDefault()
+      void finish(event.key === 'Enter')
+    })
+    update()
+  }
+
+  const MARKS: readonly Mark[] = ['strong', 'em', 'a']
+
+  const useMark = async (mark: Mark): Promise<void> => {
+    if (mark !== 'a') return richEdit?.toggle(mark)
+    linkAddress = richEdit?.address ?? ''
+    await $tick()
+    $self<HTMLInputElement>('.rich-tools input')?.select()
+  }
+  const setAddress = (event: Event): void => {
+    linkAddress = (event.currentTarget as HTMLInputElement).value.trim()
+  }
+  /** Without an address, the link goes away. */
+  const saveLink = (): void => {
+    const address = linkAddress ?? ''
+    if (address !== '' && !isSafeAddress(address)) return
+    // Before the focus goes back to the text: leaving the field any other way ends the edition.
+    linkAddress = undefined
+    if (address !== '' || richEdit?.marks.has('a')) richEdit?.toggle('a', address || undefined)
+    else richEdit?.focus()
+  }
+  const onLinkKeydown = (event: KeyboardEvent): void => {
+    event.stopPropagation()
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      saveLink()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      linkAddress = undefined
+      richEdit?.focus()
+    }
+  }
+  const onLinkBlur = (): void => {
+    if (linkAddress !== undefined) void own.finishEditing(true)
+  }
+
+  /** The mark of where the dragged item would go. */
+  let dropBox: (Box & { kind: Place['kind'] }) | undefined
+
+  /** Whether a box has its siblings beside it, and not above and below. */
+  const isBeside = (box: Box, siblings: readonly Box[]): boolean =>
+    siblings.some(({ left, top, width, height }) =>
+      (left >= box.left + box.width - 1 || left + width <= box.left + 1) && top < box.top + box.height && top + height > box.top)
+
+  const show = (kind: Place['kind'], path: NodePath, box: Box, isRow: boolean): void => {
+    const { left, top, width, height } = box
+    const end = kind === 'after' ? 1 : 0
+    dropBox = kind === 'inside' ? { kind, left, top, width, height }
+      : isRow ? { kind, left: left + width * end - 1, top, width: 3 / zoom, height }
+        : { kind, left, top: top + height * end - 1, width, height: 3 / zoom }
+    $emit('place', { kind, path })
+  }
+
+  const hasFiles = (event: DragEvent): boolean => event.dataTransfer?.types.includes('Files') === true
+  const onDragleave = (event: DragEvent): void => {
+    $emit('place')
+    if (!hasFiles(event)) return
+    // Nothing tells the end of a drag that comes from outside.
+    $emit('hover')
+    endDrag()
+  }
+  const onDrop = (event: DragEvent): void => {
+    if (!hasFiles(event)) return void $emit('drop')
+    const file = event.dataTransfer?.files[0]
+    $emit('hover')
+    if (file) $emit('file', { file, over: own.replaced && { id: idOf(own.replaced.at), items: own.itemsOf.get(own.replaced.element) } })
+    else endDrag()
+  }
+
+  const onDragover = (event: DragEvent): void => {
+    if (hasFiles(event)) {
+      if (!dragged.value) dragged.value = { label: 'Image', tag: 'img' }
+      event.dataTransfer!.dropEffect = 'copy'
+      const under = elementUnder(event)
+      own.replaced = under?.element.tagName === 'IMG' ? under : undefined
+      $emit('hover', own.replaced && idOf(own.replaced.at))
+      if (own.replaced) return void $emit('place')
+    }
+    chooseEffect(event)
+    if (!dragged.value) return
+    const { offsetX: x, offsetY: y } = event
+    const root = [0]
+    const { element, at } = elementUnder(event) ?? { element: undefined, at: root }
+    const box: Box | undefined = element?.getBoundingClientRect() ?? boxesOf(root)[0]
+    if (!box) return
+    const siblings = Array.from({ length: countChildren(at.slice(0, -1)) }, (_, index) => [...at.slice(0, -1), index])
+      .filter((path) => at.length > 1 && idOf(path) !== idOf(at)).flatMap(boxesOf)
+    const isRow = isBeside(box, siblings)
+    const [position, size] = isRow ? [x - box.left, box.width] : [y - box.top, box.height]
+    const isHolder = holds(at)
+    const edge = isHolder ? Math.min(10, size / 4) : size / 2
+    if (at.length > 1 && position < edge) return show('before', at, box, isRow)
+    if (at.length > 1 && position >= size - edge) return show('after', at, box, isRow)
+    if (!isHolder) return
+
+    // In the space around the children: beside the closest one.
+    const children = Array.from({ length: countChildren(at) }, (_, index) => [...at, index])
+      .flatMap((path) => boxesOf(path).map((child) => ({ path, child })))
+      .filter(({ child }) => child.top < box.top + box.height && child.top + child.height > box.top)
+    const distance = ({ left, top, width, height }: Box): number =>
+      Math.hypot(Math.max(left - x, 0, x - left - width), Math.max(top - y, 0, y - top - height))
+    const closest = children.sort((a, b) => distance(a.child) - distance(b.child))[0]
+    if (!closest) return show('inside', at, box, false)
+    const { path, child } = closest
+    const inRow = isBeside(child, children.filter((other) => other !== closest).map((other) => other.child))
+    const isBefore = inRow ? x < child.left + child.width / 2 : y < child.top + child.height / 2
+    show(isBefore ? 'before' : 'after', path, child, inRow)
+  }
+
+  const onDragstart = (event: DragEvent): void => {
+    const found = elementUnder(event)
+    if (tool || !found || found.at.length < 2) return event.preventDefault()
+    $emit('select', { id: idOf(found.at), items: own.itemsOf.get(found.element) })
+    const label = labelOf(found.at)
+    startDrag(event, { label, tag: label, path: found.at })
+  }
+
+  const pixels = ({ left, top, width, height }: Box): string =>
+    `left: ${left * zoom}px; top: ${top * zoom}px; width: ${width * zoom}px; height: ${height * zoom}px`
+
+  const renderLater = later(render)
+  $: renderLater(project, component, fixture, siteStyles, margin)
+  const tryLater = later(() => {
+    tryValue()
+    measure()
+  })
+  $: tryLater(previewValue)
+  /** The nodes stay, so that a handle that is being pulled keeps its element. */
+  const tryStyles = later(() => {
+    const page = pageNow()
+    if (!page?.body || isEditing) return
+    setStyles(page, 'components', componentStyles())
+    measure()
+  })
+  $: tryStyles(previewCss)
+
+  window.addEventListener('keydown', onKey)
+  window.addEventListener('keyup', onKey)
+  window.addEventListener('blur', onWindowBlur)
+  window.addEventListener('pointerdown', onPointerUse, true)
+  $destroyed(() => {
+    own.observer?.disconnect()
+    window.removeEventListener('keydown', onKey)
+    window.removeEventListener('keyup', onKey)
+    window.removeEventListener('blur', onWindowBlur)
+    window.removeEventListener('pointerdown', onPointerUse, true)
+  })
+
+  await $mounted()
+  // An empty frame may have loaded before the listener was there.
+  if (pageNow()?.readyState === 'complete') onLoad()
+</script>
+
+<div
+  class="canvas" :class="tool" @wheel="onWheel" @pointerenter="isOver = true" @pointerleave="isOver = false"
+  @pointerdown.capture="onGrab" @pointermove="onGrabMove" @pointerup="onGrabEnd" @pointercancel="onGrabEnd"
+  @click.capture="onCanvasClick" @mousedown.capture="onMousedown"
+>
+  <div class="sheet" :style="`width: ${width ? `${width * zoom}px` : `${100 * zoom}%`}; height: ${height * zoom}px`">
+    <div class="stage" :style="`width: ${100 / zoom}%; height: ${height}px; transform: scale(${zoom})`">
+      <!-- No scripts run in the frame; the editor fills it from outside. -->
+      <iframe
+        title="Preview"
+        sandbox="allow-same-origin"
+        srcdoc="<!DOCTYPE html><html><head></head><body></body></html>"
+        tabindex="-1"
+        @load="onLoad()"
+      ></iframe>
+      <!-- Above the frame, so that links, fields and disabled buttons can be picked too. -->
+      <div
+        class="picker"
+        :class="{ off: isEditing }"
+        @pointermove="onPointermove"
+        @pointerleave="onPointerleave()"
+        @click="onClick"
+        @dblclick="onDblclick"
+        draggable="true"
+        @dragstart="onDragstart"
+        @dragend="endDrag()"
+        @dragover.prevent="onDragover"
+        @dragleave="onDragleave"
+        @drop.prevent="onDrop"
+      ></div>
+    </div>
+    <div class="marks" aria-hidden="true">
+      <div :each="box, index in hoveredBoxes.value" :key="index" class="mark hover" :style="pixels(box)"></div>
+      <div :each="box, index in selectedBoxes.value" :key="index" class="mark selection" :style="pixels(box)"></div>
+      <div :if="place && dropBox" class="mark" :class="`drop-${dropBox.kind}`" :style="pixels(dropBox)"></div>
+      <div :each="line, index in distances.value" :key="index" class="mark distance" :class="{ across: line.width > 0 }" :style="pixels(line)">
+        <span>{{ Math.round(line.pixels * 10) / 10 }}</span>
+      </div>
+    </div>
+    <div :if="richEdit" class="rich-tools" :style="`left: ${richEdit.box.left * zoom}px; top: ${richEdit.box.top * zoom}px`">
+      <div :if="richEdit.blocks" style="display: contents">
+        <button
+          :each="tool in BLOCK_TOOLS" :key="tool.name" type="button" :aria-label="tool.label" :title="tool.label" :aria-pressed="richEdit.blocks.now === tool.name"
+          @mousedown="$event.preventDefault()" @click="richEdit.blocks.set(tool.name)"
+        ><span aria-hidden="true">{{ tool.sign }}</span></button>
+        <span class="divider"></span>
+      </div>
+      <button type="button" aria-label="Strong" title="Strong (Ctrl+B)" :aria-pressed="richEdit.marks.has('strong')" @mousedown="$event.preventDefault()" @click="useMark('strong')"><strong>B</strong></button>
+      <button type="button" aria-label="Emphasis" title="Emphasis (Ctrl+I)" :aria-pressed="richEdit.marks.has('em')" @mousedown="$event.preventDefault()" @click="useMark('em')"><em>I</em></button>
+      <button type="button" aria-label="Link" title="Link (Ctrl+K)" :aria-pressed="richEdit.marks.has('a')" @mousedown="$event.preventDefault()" @click="useMark('a')"><u>A</u></button>
+      <button :if="richEdit.blocks" type="button" class="done" title="Done (Escape)" @mousedown="$event.preventDefault()" @click="own.finishEditing(true)">Done</button>
+      <input
+        :if="linkAddress !== undefined" type="text" aria-label="Address of the link" placeholder="/contacto/" :value="linkAddress"
+        :aria-invalid="linkAddress !== '' && !isSafeAddress(linkAddress)" spellcheck="false" @input="setAddress" @keydown="onLinkKeydown" @blur="onLinkBlur()"
+      >
+    </div>
+    <slot :if="!isEditing && !dragged.value" :layout="layout" />
+  </div>
+</div>

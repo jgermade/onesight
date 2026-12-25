@@ -10,15 +10,15 @@ import { parseGradient } from './gradient'
 import type { Rendered } from './rendered'
 import type { Pseudo, Target } from './rules'
 import { activeRules, keyOf, ownSelector, ruleGiving, withoutPseudo } from './rules'
-import type { Page, Setting } from './settings'
+import type { Page } from './settings'
 import type { Decoration } from './decor'
-import { decorations, holderFor, placeInside } from './decor'
-import { aroundImage, background, backgroundImage, border, imageShade, single, space } from './settings'
-import type { ValueKind } from './design'
-import { offeredFor, shortLength } from './design'
+import { decorations, holderFor } from './decor'
+import { backgroundImage } from './settings'
+import type { Field, Option } from './menu'
+import { PARTED, SIDES, columns, itemsFor, nameOf } from './menu'
 import { lightOf } from './shade'
 import ShadeEditor from './ShadeEditor.vue'
-import { colorsOf, shadowsOf } from './styles'
+import { colorsOf } from './styles'
 import TypedInput from './TypedInput.vue'
 
 const props = defineProps<{
@@ -50,144 +50,8 @@ const emit = defineEmits<{
   image: [current: string | undefined, use: (src: string) => void]
 }>()
 
-interface Option {
-  readonly value: string
-  readonly label: string
-  /** How the button shows it. */
-  readonly look: Readonly<Record<string, string>>
-  /** How the browser tells it, if it is not as it is written. */
-  readonly computed?: string
-  /** Instead of a drawing. */
-  readonly text?: string
-}
-interface Field {
-  readonly name: string
-  readonly kind: 'color' | 'image' | 'shade' | 'options' | 'range' | 'decoration'
-  readonly setting: Setting
-  /** Where the browser tells the value. */
-  readonly shown: string
-  readonly options?: readonly Option[]
-  readonly min?: number
-  readonly max?: number
-}
-interface Item {
-  readonly name: string
-  readonly fields: readonly Field[]
-}
-
-const options = (values: readonly (string | readonly [string, string])[], look: (value: string) => Record<string, string>): Option[] =>
-  values.map((value) => (typeof value === 'string' ? [value, value] as const : value)).map(([value, label]) => ({ value, label, look: look(value) }))
-
-const PLACES = ['left', 'center', 'right'].flatMap((x, column) => ['top', 'center', 'bottom'].map((y, row) => ({ x, y, column, row })))
-  .sort((a, b) => a.row - b.row)
-const PHOTO: readonly Field[] = [
-  { name: 'Shade', kind: 'shade', setting: imageShade, shown: 'background-image' },
-  {
-    name: 'Fit', kind: 'options', setting: aroundImage('background-size'), shown: 'background-size',
-    options: options([['cover', 'Fill'], ['contain', 'Fit'], ['auto', 'Repeat']], (value) => (
-      value === 'cover' ? { inset: '0' } : value === 'contain' ? { inset: '0 28%' } : { inset: '0', background: 'repeating-conic-gradient(currentColor 0 25%, transparent 0 50%) 0 0 / 8px 8px' })),
-  },
-  {
-    name: 'Position', kind: 'options', setting: aroundImage('background-position'), shown: 'background-position',
-    options: PLACES.map(({ x, y, column, row }) => ({
-      value: x === y ? 'center' : `${x} ${y}`, label: x === y ? 'Center' : `${y} ${x}`.replace(/^./, (letter) => letter.toUpperCase()), look: {}, computed: `${column * 50}% ${row * 50}%`,
-    })),
-  },
-]
-/** Whether the browser has one image, maybe with a shade over it. */
-function isPhoto(style: CSSStyleDeclaration): boolean {
-  const layers = splitArguments(style.backgroundImage) ?? []
-  return layers.at(-1)!.startsWith('url(') && (layers.length === 1 || (layers.length === 2 && layers[0]!.startsWith('linear-gradient(')))
-}
-const backgroundOf = (style: CSSStyleDeclaration): Item => ({
-  name: 'Background',
-  fields: [
-    { name: 'Background', kind: 'color', setting: background, shown: 'background-color' },
-    { name: 'Image', kind: 'image', setting: backgroundImage, shown: 'background-image' },
-    ...isPhoto(style) ? PHOTO : [],
-  ],
-})
-const COLOR: Item = { name: 'Color', fields: [{ name: 'Text color', kind: 'color', setting: single('color'), shown: 'color' }] }
-const WEIGHT: Field = {
-  name: 'Weight', kind: 'options', setting: single('font-weight'), shown: 'font-weight',
-  options: options([['400', 'Regular'], ['500', 'Medium'], ['600', 'Semibold'], ['700', 'Bold']], (value) => ({ 'font-weight': value })),
-}
-/** The values of the design system for a field or, if there are none, some usual ones. */
-function scaleOf(kind: ValueKind, usual: readonly (readonly [string, string])[], look: (length: string) => Record<string, string>, first: readonly (readonly [string, string])[] = [], last: readonly (readonly [string, string])[] = []): Option[] {
-  const own = offeredFor(kind, props.tokens, styleNow())
-  const option = ([value, label]: readonly [string, string], length = value): Option => ({ value, label, look: look(length), text: shortLength(length) })
-  return [...first.map((item) => option(item)), ...own.length > 0 ? own.map(({ name, reference, resolved }) => option([reference, name], resolved)) : usual.map((item) => option(item)), ...last.map((item) => option(item))]
-}
-const pixels = (...values: number[]): (readonly [string, string])[] => values.map((value) => [`${value}px`, `${value} pixels`])
-const typeOf = (): Item => ({
-  name: 'Type',
-  fields: [
-    ...offeredFor('size', props.tokens, styleNow()).length > 0
-      ? [{ name: 'Sizes', kind: 'options' as const, setting: single('font-size'), shown: 'font-size', options: scaleOf('size', [], () => ({})) }] : [],
-    { name: 'Size', kind: 'range', setting: single('font-size'), shown: 'font-size', min: 8, max: 96 },
-    WEIGHT,
-    {
-      name: 'Align', kind: 'options', setting: single('text-align'), shown: 'text-align',
-      options: options([['start', 'Start'], ['center', 'Center'], ['end', 'End']], (value) => ({ 'justify-items': value })),
-    },
-  ],
-})
-function cornersOf(): Item {
-  const setting = side.value === undefined ? single('border-radius') : space('radius', [side.value])
-  const seen = `border-${CORNERS[side.value ?? 0]!.replace(' ', '-')}-radius`
-  return {
-    name: 'Corners',
-    fields: [
-      {
-        name: 'Shape', kind: 'options', setting, shown: seen,
-        options: scaleOf('radius', [['4px', 'Small'], ['8px', 'Medium'], ['16px', 'Large']], (value) => ({ 'border-top-left-radius': value }), [['0px', 'Square']], [['999px', 'Round']]),
-      },
-      { name: 'Radius', kind: 'range', setting, shown: seen, min: 0, max: 64 },
-    ],
-  }
-}
-function spacesOf(style: CSSStyleDeclaration): Item {
-  const row = (name: string, setting: Setting, shown: string): Field =>
-    ({ name, kind: 'options', setting, shown, options: scaleOf('space', pixels(4, 8, 16, 24, 32, 48), () => ({}), [['0px', 'None']]) })
-  return {
-    name: 'Space',
-    fields: [
-      row('Inside, at the sides', space('padding', [3, 1]), 'padding-left'),
-      row('Inside, above and below', space('padding', [0, 2]), 'padding-top'),
-      ...props.element.childElementCount > 1 && /flex|grid/.test(style.display) ? [row('Between', single('gap'), 'column-gap')] : [],
-      row('Outside, above and below', space('margin', [0, 2]), 'margin-top'),
-    ],
-  }
-}
-const OPACITY: Item = { name: 'Opacity', fields: [{ name: 'Opacity', kind: 'range', setting: single('opacity'), shown: 'opacity', min: 0, max: 100 }] }
-const SIDES = ['top', 'right', 'bottom', 'left'] as const
-const CORNERS = ['top left', 'top right', 'bottom right', 'bottom left'] as const
 /** The side or the corner that is changed, or all of them. */
 const side = ref<number>()
-const PARTED: Readonly<Record<string, { readonly name: string; readonly parts: readonly string[] }>> = {
-  Border: { name: 'Side', parts: SIDES }, Corners: { name: 'Corner', parts: CORNERS },
-}
-const borderOf = (): Item => {
-  const chosen = side.value === undefined ? undefined : SIDES[side.value]
-  const seen = `border-${chosen ?? 'top'}`
-  return {
-    name: 'Border',
-    fields: [
-      { name: 'Border color', kind: 'color', setting: border('color', chosen), shown: `${seen}-color` },
-      {
-        name: 'Width', kind: 'options', setting: border('width', chosen), shown: `${seen}-width`,
-        options: options(['1px', '2px', '4px', '8px'], (value) => ({ 'border-top': `${value} solid` })),
-      },
-      {
-        name: 'Line', kind: 'options', setting: border('style', chosen), shown: `${seen}-style`,
-        options: options([['none', 'None'], ['solid', 'Solid'], ['dashed', 'Dashed'], ['dotted', 'Dotted']], (value): Record<string, string> => (value === 'none' ? {} : { 'border-top': `3px ${value}` })),
-      },
-    ],
-  }
-}
-const SHADOWS = [
-  ['0 1px 2px rgb(0 0 0 / 0.2)', 'Small'], ['0 4px 12px rgb(0 0 0 / 0.2)', 'Medium'], ['0 16px 40px rgb(0 0 0 / 0.25)', 'Large'],
-] as const
 const computedOf = (name: Pseudo | undefined): CSSStyleDeclaration => props.element.ownerDocument.defaultView!.getComputedStyle(props.element, name)
 /** The box that is changed: the element, or one that its styles add to it. */
 const pseudo = ref<Pseudo>()
@@ -212,70 +76,6 @@ function showBox(name: Pseudo): void {
   emit('preview', setStyle(props.css, selector, undefined, { outline: '3px dashed #e8490f !important', 'outline-offset': '-3px !important' }))
 }
 
-const shadow = computed<Item>(() => {
-  void props.layout
-  const own = shadowsOf(props.tokens, styleNow())
-  return {
-    name: 'Shadow',
-    fields: [
-      {
-        name: 'Shadow', kind: 'options', setting: single('box-shadow'), shown: 'box-shadow',
-        options: [
-          { value: 'none', label: 'No shadow', look: {} },
-          ...own.length > 0
-            ? own.map(({ reference, value }) => ({ value: reference, label: nameOf(reference), look: { 'box-shadow': value } }))
-            : SHADOWS.map(([value, label]) => ({ value, label, look: { 'box-shadow': value } })),
-        ],
-      },
-    ],
-  }
-})
-/** How the children are placed. */
-function layoutOf(style: CSSStyleDeclaration): Item {
-  const direction = style.flexDirection
-  const pick = (name: string, property: string, choices: readonly (readonly [string, string])[], look: (value: string) => Record<string, string>): Field =>
-    ({ name, kind: 'options', setting: single(property), shown: property, options: options(choices, look) })
-  const sides = (name: string, property: string, values: readonly string[]): Field => pick(
-    name, property, values.map((value) => [value, `${name} ${value.replace('-', ' ')}`] as const),
-    (value) => ({ display: 'flex', 'flex-direction': direction, [property]: value }),
-  )
-  const isFlex = style.display.includes('flex')
-  const isGrid = style.display.includes('grid')
-  return {
-    name: 'Layout',
-    fields: [
-      pick('Display', 'display', [['block', 'Block'], ['flex', 'Flex'], ['grid', 'Grid']], (value) =>
-        value === 'flex' ? { display: 'flex' } : { display: 'grid', 'grid-template-columns': value === 'grid' ? '1fr 1fr' : '1fr' }),
-      ...isFlex ? [
-        pick('Direction', 'flex-direction', [['row', 'Row'], ['column', 'Column']], (value) => ({ display: 'flex', 'flex-direction': value })),
-        sides('Justify', 'justify-content', ['start', 'center', 'end', 'space-between']),
-      ] : [],
-      ...isGrid ? [
-        pick('Columns', 'grid-template-columns', [1, 2, 3, 4].map((count) => [columns(count), `${count} column${count > 1 ? 's' : ''}`] as const),
-          (value) => ({ display: 'grid', 'grid-template-columns': value })),
-      ] : [],
-      ...isFlex || isGrid ? [sides('Items', 'align-items', ['stretch', 'start', 'center', 'end'])] : [],
-    ],
-  }
-}
-const columns = (count: number): string => (count === 1 ? 'minmax(0, 1fr)' : `repeat(${count}, minmax(0, 1fr))`)
-
-/** A box that the styles add has no text to give it a size. */
-const sizeOfBox = (style: CSSStyleDeclaration): Item => ({
-  name: 'Size',
-  fields: [
-    ...['absolute', 'fixed'].includes(style.position) ? [{
-      name: 'Place', kind: 'options' as const, setting: placeInside, shown: 'content',
-      options: options([['top left', 'Top left'], ['top', 'Top'], ['top right', 'Top right'], ['left', 'Left'], ['all', 'All of it'], ['right', 'Right'], ['bottom left', 'Bottom left'], ['bottom', 'Bottom'], ['bottom right', 'Bottom right']], (value): Record<string, string> => ({
-        ...Object.fromEntries((value === 'all' ? ['top', 'right', 'bottom', 'left'] : value.split(' ')).map((side) => [side, '0'])),
-        ...(value === 'top' || value === 'bottom' ? { left: '0', right: '0', width: 'auto' } : value === 'left' || value === 'right' ? { top: '0', bottom: '0', height: 'auto' } : value === 'all' ? { width: 'auto', height: 'auto' } : {}),
-      })),
-    }] : [],
-    { name: 'Width', kind: 'range', setting: single('width'), shown: 'width', min: 0, max: 200 },
-    { name: 'Height', kind: 'range', setting: single('height'), shown: 'height', min: 0, max: 200 },
-  ],
-})
-const DECORATION: Item = { name: 'Decoration', fields: [{ name: 'Add', kind: 'decoration', setting: single('content'), shown: 'content' }] }
 /** With the color that the design has for what stands out, if its name says so. */
 const decor = computed(() => {
   const all = colorsOf(props.tokens, computedOf(undefined))
@@ -326,17 +126,10 @@ function removeBox(name: Pseudo): void {
 
 const items = computed(() => {
   void props.layout
-  // Another component sets its own styles.
+  // Another component sets its own styles, also if its element has none of them.
   if (props.node.name.includes('-')) return []
-  if (pseudo.value) {
-    const text = styleNow().content === '""' ? [] : [COLOR, { name: 'Type', fields: [WEIGHT] }]
-    return [backgroundOf(styleNow()), ...text, sizeOfBox(styleNow()), borderOf(), cornersOf(), shadow.value, OPACITY]
-  }
-  const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
-  return [backgroundOf(styleNow()), ...hasText ? [COLOR, typeOf()] : [], spacesOf(styleNow()), borderOf(), cornersOf(), shadow.value, OPACITY, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : [], ...hasText && boxes.value.length < 2 ? [DECORATION] : []]
+  return itemsFor({ element: props.element, style: styleNow(), tokens: props.tokens, pseudo: pseudo.value, boxes: boxes.value, side: side.value })
 })
-/** `var(--name)` without the function. */
-const nameOf = (reference: string): string => reference.slice(4, -1)
 
 /** The color under the pointer. */
 const pointed = ref<string>()
@@ -405,7 +198,7 @@ const states = computed(() => new Map(open.value?.fields.map(({ name, setting })
   return [name, { target, declarations, written: setting.read(declarations, page.value) ?? '', canRemove }]
 })))
 const rules = computed(() => {
-  const added = open.value === DECORATION ? [ruleGiving({ ...props, media: undefined }, () => false).target] : [...states.value.values()].map(({ target }) => target)
+  const added = open.value?.name === 'Decoration' ? [ruleGiving({ ...props, media: undefined }, () => false).target] : [...states.value.values()].map(({ target }) => target)
   const targets = new Map(added.map((target) => [keyOf(target), target]))
   return [...targets].map(([key, { selector }]) => ({ key, count: props.rendered.matching(withoutPseudo(selector)).length }))
 })

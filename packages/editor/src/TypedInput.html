@@ -1,5 +1,5 @@
 <!-- Its keys and its focus are heard in what is around it. -->
-<script :setup="{ now, id, label, placeholder, title, look }: { now: string; id?: string; label?: string; placeholder?: string; title?: string; look?: unknown }" lang="ts">
+<script :setup="{ now, id, label, placeholder, title, look, isWrong }: { now: string; id?: string; label?: string; placeholder?: string; title?: string; look?: unknown; isWrong?: boolean }" lang="ts">
   let draft: string = now
   const { follow, onInput, onChange } = (() => {
     let isTyping = false
@@ -20,4 +20,4 @@
   $: follow(now)
 </script>
 
-<input type="text" :id="id" :class="look" :value="draft" :aria-label="label" :placeholder="placeholder" :title="title" autocomplete="off" spellcheck="false" @input="onInput" @change="onChange">
+<input type="text" :id="id" :class="look" :value="draft" :aria-label="label" :placeholder="placeholder" :title="title" :aria-invalid="isWrong" autocomplete="off" spellcheck="false" @input="onInput" @change="onChange">

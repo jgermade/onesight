@@ -1,0 +1,341 @@
+<script :setup="{ node, root, element, css, tokens, rendered, rule, media, layout, zoom }: Props" lang="ts">
+  import type { Node, StyleRule } from '@onesight/core'
+  import type { Bases, Held, Kind } from './box-values'
+  import type { Fluid } from './fluid'
+  import type { Handle } from './handles'
+  import type { Rendered } from './rendered'
+  import type { Target } from './rules'
+
+  interface Props {
+    node: Node & { type: 'element' }
+    root: Node | undefined
+    /** The element in the canvas. */
+    element: Element
+    /** As saved, without the change in course. */
+    css: string
+    tokens: string
+    rendered: Rendered
+    /** The rule that the user chose in the panel, if any. */
+    rule: string | undefined
+    /** Query for the changes, if they are not for every width. */
+    media: string | undefined
+    /** Changes when the canvas may have moved. */
+    layout: number
+    /** Pixels on the screen for each one of the design. */
+    zoom: number
+  }
+
+  interface Change {
+    readonly key: string
+    readonly handle: Handle
+    readonly target: Target
+    readonly declarations: StyleRule['declarations']
+    /** What the rule sets now for this handle. */
+    readonly written: string | undefined
+    readonly fluid: Fluid
+  }
+
+  const { setStyle } = await import('@onesight/core')
+  const { derivedIn } = await import('./derive')
+  const { FAMILIES, changeOf, partsFor, pixelsOf, snapTo, splitValue, tokensFor, valueOf, valuesIn } = await import('./box-values')
+  const { argumentsOf, fluidTo, measureOn } = await import('./fluid')
+  const { ARROWS, SHAPES, basesOf, handlesOf } = await import('./handles')
+  const { keyOf, ruleGiving } = await import('./rules')
+  const derived = derivedIn($destroyed)
+
+  const isMac = /Mac|iP(?:hone|ad)/.test(navigator.platform)
+
+  let held: Held = { shift: false, ctrl: false, alt: false }
+  let hovered: string | undefined
+  let focused: string | undefined
+  /** What is not shown. */
+  const own: {
+    /** The declarations of the change in course. */
+    latest?: Record<string, string | null> | undefined
+    pull?: { change: Change; x: number; y: number; at: { x: number; y: number }; isMoved: boolean } | undefined
+  } = $raw({})
+
+  const basesFor = (kind?: Kind): Bases => basesOf(element, kind)
+
+  const ruleFor = ({ kind, part }: Pick<Handle, 'kind' | 'part'>): Omit<Change, 'key' | 'handle'> => {
+    const found = ruleGiving({ css, element, node, root, media, rule }, (declarations) =>
+      valuesIn(kind, declarations)[part] !== undefined || ((kind === 'font-size' || kind === 'line-height') && declarations.has('font')))
+    const fluid: Fluid = {
+      measure: measureOn(element, FAMILIES[kind].parts[part]!),
+      write: (pixels, before) => valueOf(kind, pixels, before, basesFor(kind)),
+    }
+    return { ...found, written: valuesIn(kind, found.declarations)[part], fluid }
+  }
+
+  /** The change in course. It is seen in the canvas and saved when it ends. */
+  let active: (Change & { readonly value: string }) | undefined
+
+  const begin = (handle: Handle): Change => ({ key: handle.key, handle, ...ruleFor(handle) })
+
+  const show = (change: Change, value: string, keys: Pick<Held, 'shift' | 'ctrl'>): void => {
+    const { handle: { kind, part }, declarations, target: { selector, media } } = change
+    const written = splitValue(value)
+    own.latest = {}
+    if (written.length > 1) {
+      // Typed as in CSS, with a value for each part.
+      own.latest = changeOf(kind, declarations, FAMILIES[kind].parts.map((_, index) => index), '0')
+      own.latest[FAMILIES[kind].shorthand] = value
+    } else {
+      own.latest = changeOf(kind, declarations, partsFor(kind, part, keys), value)
+    }
+    active = $raw({ ...change, value })
+    $emit('preview', setStyle(css, selector, media, own.latest))
+  }
+
+  const finish = (isSaved: boolean): void => {
+    const change = active
+    active = undefined
+    if (!change || !own.latest) return
+    const isSame = Object.entries(own.latest).every(([property, value]) => (change.declarations.get(property) ?? null) === value)
+    if (!isSaved || isSame) return void $emit('preview')
+    const { selector, media } = change.target
+    $emit('save', { op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: own.latest })
+  }
+
+  /** The value for some pixels: a token if there is one near, unless Alt is held. */
+  const valueFor = ({ handle, written, fluid }: Change, pixels: number, isFree: boolean): string => {
+    // It has to keep following the screen.
+    const adapted = written && argumentsOf(written) && fluidTo(written, Math.min(handle.max, Math.max(handle.min ?? 0, pixels)), fluid)
+    if (adapted) return adapted
+    const amount = Math.min(handle.max, Math.max(handle.min ?? 0, pixels))
+    const bases = basesFor(handle.kind)
+    const token = isFree ? undefined : snapTo(amount, tokensFor(handle.kind, tokens, bases))
+    return token?.reference ?? valueOf(handle.kind, amount, written, bases)
+  }
+
+  const onPointerdown = (event: PointerEvent, handle: Handle): void => {
+    if (event.button !== 0) return
+    // Ctrl and a click is the right button on a Mac.
+    event.preventDefault()
+    const element = event.currentTarget as HTMLElement
+    element.focus()
+    element.setPointerCapture(event.pointerId)
+    editing = undefined
+    const { clientX: x, clientY: y } = event
+    own.pull = { change: begin(handle), x, y, at: { x, y }, isMoved: false }
+  }
+
+  const onPointermove = (event: PointerEvent): void => {
+    if (!own.pull) return
+    own.pull.at = { x: event.clientX, y: event.clientY }
+    followPointer()
+  }
+
+  const followPointer = (): void => {
+    if (!own.pull) return
+    const { change, x, y, at } = own.pull
+    const [dx, dy] = [(at.x - x) / zoom, (at.y - y) / zoom]
+    if (!own.pull.isMoved && Math.hypot(at.x - x, at.y - y) < 3) return
+    own.pull.isMoved = true
+    const [towardsX, towardsY] = change.handle.direction
+    const along = (dx * towardsX + dy * towardsY) / (Math.abs(towardsX) + Math.abs(towardsY))
+    show(change, valueFor(change, change.handle.pixels + along, held.alt), held)
+  }
+
+  const onPointerup = (handle: Handle): void => {
+    const isClick = own.pull && !own.pull.isMoved
+    own.pull = undefined
+    if (isClick) void edit(handle)
+    else finish(true)
+  }
+
+  const cancel = (): void => {
+    own.pull = undefined
+    finish(false)
+  }
+
+  let editing: { change: Change; text: string; isWrong: boolean } | undefined
+
+  /** Opens the field of a handle, with its value or with the first key that was typed. */
+  const edit = async (handle: Handle, typed?: string): Promise<void> => {
+    const change = begin(handle)
+    editing = $raw({ change, text: typed ?? change.written ?? valueOf(handle.kind, handle.pixels, undefined, basesFor(handle.kind)), isWrong: false })
+    await $tick()
+    const field = $self<HTMLInputElement>('.field input')
+    field?.focus()
+    if (typed === undefined) field?.select()
+  }
+
+  const onInput = (event: Event): void => {
+    if (editing) editing = $raw({ ...editing, text: (event.currentTarget as HTMLInputElement).value, isWrong: false })
+  }
+
+  /** Saves what was typed, and tells whether it could. */
+  const commit = (keys: Pick<Held, 'shift' | 'ctrl'>): boolean => {
+    if (!editing) return true
+    const { change, text } = editing
+    const { kind } = change.handle
+    // A number alone takes the unit that the value had.
+    const typed = text.trim()
+    const unit = /[\d.](rem|em)$/.exec(change.written ?? '')?.[1] ?? (kind === 'line-height' ? '' : 'px')
+    const value = /^-?\d*\.?\d+$/.test(typed) ? (Number(typed) === 0 ? '0' : `${typed}${unit}`) : typed
+    if (value !== '' && !CSS.supports(FAMILIES[kind].shorthand, value)) {
+      editing = $raw({ ...editing, isWrong: true })
+      return false
+    }
+    editing = undefined
+    if (value === '') return true
+    show(change, value, keys)
+    finish(true)
+    return true
+  }
+
+  const buttonOf = (key: string): HTMLButtonElement | undefined => $self<HTMLButtonElement>(`[data-handle="${key}"]`) ?? undefined
+
+  const onFieldKeydown = (event: KeyboardEvent): void => {
+    event.stopPropagation()
+    const key = editing?.change.key
+    if (!key || event.isComposing) return
+    if (event.key === 'Escape') {
+      editing = undefined
+      buttonOf(key)?.focus()
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      if (commit({ shift: event.shiftKey, ctrl: event.ctrlKey || event.metaKey })) buttonOf(key)?.focus()
+    } else if (event.key === 'Tab') {
+      event.preventDefault()
+      const order = handles.value.map((handle) => handle.key)
+      const next = order[(order.indexOf(key) + (event.shiftKey ? -1 : 1) + order.length) % order.length]!
+      if (commit({ shift: false, ctrl: false })) buttonOf(next)?.focus()
+    }
+  }
+
+  const onKeydown = (event: KeyboardEvent, handle: Handle): void => {
+    const { key } = event
+    if (key === 'Escape') {
+      // While pulling, it only stops that. Otherwise the selection goes too.
+      if (!own.pull && !active) return
+      event.stopPropagation()
+      return cancel()
+    }
+    const step = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[key]
+    if (step !== undefined && !event.altKey) {
+      event.preventDefault()
+      event.stopPropagation()
+      const change = active ?? begin(handle)
+      const now = active ? pixelsOf(active.value, basesFor(handle.kind)) ?? handle.pixels : handle.pixels
+      return show(change, valueFor(change, Math.round(now) + step, true), held)
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) return
+    if (key === 'Enter' || key === ' ') {
+      event.preventDefault()
+      event.stopPropagation()
+      void edit(handle)
+    } else if (key === 'Delete' || key === 'Backspace') {
+      // These keys delete the element when no handle has the focus.
+      event.preventDefault()
+      event.stopPropagation()
+    } else if (/^[\w.\-]$/.test(key)) {
+      event.preventDefault()
+      event.stopPropagation()
+      void edit(handle, key)
+    }
+  }
+
+  /** Holding an arrow is one change, which ends with the key. */
+  const onKeyup = (event: KeyboardEvent): void => {
+    if (!own.pull && active && /^(?:Arrow|Page)/.test(event.key)) finish(true)
+  }
+
+  const onBlur = (): void => {
+    focused = undefined
+    if (!own.pull && active) finish(true)
+  }
+
+  const onModifier = (event: KeyboardEvent): void => {
+    const { shiftKey: shift, altKey: alt } = event
+    held = { shift, ctrl: event.ctrlKey || event.metaKey, alt }
+    if (!own.pull) return
+    // On its own, Alt opens the menu of some browsers.
+    if (event.key === 'Alt') event.preventDefault()
+    followPointer()
+  }
+  const release = (): void => { held = { shift: false, ctrl: false, alt: false } }
+
+  const placesNow = (..._: readonly unknown[]): Handle[] =>
+    handlesOf(element, { zoom, isEachCorner: held.shift, active: active && { key: active.key, kind: active.handle.kind } })
+  const handles = derived(() => $raw(placesNow(layout)))
+  const pointed = derived(() => {
+    const key = own.pull?.change.key ?? active?.key ?? hovered ?? focused
+    return $raw(handles.value.find((handle) => handle.key === key))
+  })
+  const label = derived(() => {
+    const handle = pointed.value
+    if (!handle || editing) return undefined
+    const { target, written } = active ?? ruleFor(handle)
+    const value = active?.value ?? written ?? `${Math.round(handle.pixels)}px`
+    const count = rendered.matching(target.selector).length
+    return $raw({ handle, value, selector: keyOf(target), count })
+  })
+
+  /** Beside the handle and out of the element, so that it does not cover what changes. */
+  const besideOf = ({ kind, left: x0, top: y0, direction }: Handle): string => {
+    const [left, top] = [x0 * zoom, y0 * zoom]
+    const clientWidth = element.ownerDocument.documentElement.clientWidth * zoom
+    let [x, y] = kind === 'gap' ? [0, 1] : [-direction[0], -direction[1]]
+    // Without room there, above or below.
+    if ((x < 0 && left < 240) || (x > 0 && left > clientWidth - 240)) [x, y] = [0, y || 1]
+    if (y < 0 && top < 90) y = 1
+    const move = (side: number): string => `calc(-50% + ${side} * (50% + 14px))`
+    return `left: ${left}px; top: ${top}px; transform: translate(${move(x)}, ${move(y)})`
+  }
+
+  const lookOf = ({ kind, left, top, direction }: Handle): string =>
+    `left: ${left * zoom}px; top: ${top * zoom}px; --turn: ${SHAPES[kind]?.isUpright ? 0 : Math.atan2(direction[1], direction[0])}rad`
+
+  const tellKeys = (kind: Kind | undefined): void => {
+    const { shift, ctrl } = { shift: 'Shift', ctrl: isMac ? 'Cmd' : 'Ctrl' }
+    const keys: Partial<Record<Kind, string[]>> = {
+      radius: [`${shift}: only this corner`, `${shift}+${ctrl}: and the opposite`],
+      padding: [`${shift}: the four sides`, `${ctrl}: and the opposite`],
+      gap: [`${shift}: only this direction`],
+    }
+    const parts = kind && (keys[kind] ?? [])
+    $emit('hint', parts ? ['Pull, or type a value', ...parts, 'Alt: any size'].join('  ·  ') : '')
+  }
+  $: tellKeys(pointed.value?.kind)
+
+  window.addEventListener('keydown', onModifier, true)
+  window.addEventListener('keyup', onModifier, true)
+  window.addEventListener('blur', release)
+  $destroyed(() => {
+    window.removeEventListener('keydown', onModifier, true)
+    window.removeEventListener('keyup', onModifier, true)
+    window.removeEventListener('blur', release)
+    $emit('hint', '')
+    if (active) $emit('preview')
+  })
+</script>
+
+<div class="handles">
+  <button
+    :each="handle in handles.value" :key="handle.key" type="button" class="handle" :class="handle.kind"
+    role="slider" :data-handle="handle.key" :aria-label="handle.label" :aria-valuenow="Math.round(handle.pixels)" aria-valuemin="0"
+    :aria-valuetext="`${Math.round(handle.pixels)} pixels`" :style="lookOf(handle)"
+    @pointerdown="onPointerdown($event, handle)" @pointermove="onPointermove" @pointerup="onPointerup(handle)" @pointercancel="cancel()"
+    @pointerenter="hovered = handle.key" @pointerleave="hovered = undefined" @contextmenu="$event.preventDefault()"
+    @focus="focused = handle.key" @blur="onBlur()" @keydown="onKeydown($event, handle)" @keyup="onKeyup"
+  >
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path :d="SHAPES[handle.kind]?.path ?? ARROWS" /></svg>
+  </button>
+  <p :if="label.value" class="amount" :style="besideOf(label.value.handle)">
+    <strong>{{ label.value.value }}</strong> {{ label.value.handle.label }}
+    <small>{{ label.value.selector }}{{ label.value.count > 1 ? ` · changes ${label.value.count} nodes` : '' }}</small>
+  </p>
+  <label :each="handle in handles.value.filter(({ key }) => key === editing?.change.key)" :key="handle.key" class="amount field" :style="besideOf(handle)">
+    {{ handle.label }}
+    <input
+      :value="editing?.text" :aria-invalid="editing?.isWrong" autocomplete="off" spellcheck="false" list="handle-tokens"
+      @input="onInput" @keydown="onFieldKeydown" @blur="commit({ shift: false, ctrl: false })"
+    >
+    <datalist id="handle-tokens">
+      <option :each="token in tokensFor(handle.kind, tokens, basesFor())" :key="token.reference" :value="token.reference">{{ token.pixels }}px</option>
+    </datalist>
+    <small :if="editing?.isWrong" role="alert">Not a value for {{ FAMILIES[handle.kind].shorthand }}.</small>
+  </label>
+</div>

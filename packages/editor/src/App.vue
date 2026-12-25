@@ -41,7 +41,7 @@ import { classesOf, contains, follow, idOf, nodeOf, rowsOf, textSource } from '.
 import type { ShownValue } from './values'
 import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
 
-const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, load, addImage, hasImages, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, load, addImage, hasImages, connect, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', icon: 'phone', value: 375 },
@@ -632,13 +632,16 @@ function keepPage(event: DragEvent): void {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
 }
 const onHashchange = (): void => open(nameInUrl())
+let disconnect: (() => void) | undefined
 onMounted(() => {
+  disconnect = connect()
   window.addEventListener('keydown', onShortcut)
   window.addEventListener('hashchange', onHashchange)
   window.addEventListener('dragover', keepPage)
   window.addEventListener('drop', keepPage)
 })
 onUnmounted(() => {
+  disconnect?.()
   window.removeEventListener('keydown', onShortcut)
   window.removeEventListener('hashchange', onHashchange)
   window.removeEventListener('dragover', keepPage)

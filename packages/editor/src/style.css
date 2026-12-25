@@ -331,7 +331,7 @@ ul { list-style: none; }
 }
 /* Each tool shows what the element has. */
 .node-tools { display: flex; gap: 2px; }
-.quick-bar > button + .node-tools { margin-left: 3px; padding-left: 5px; border-left: 1px solid var(--line); }
+.quick-bar > button + .node-tools, .quick-bar > button + * > .node-tools { margin-left: 3px; padding-left: 5px; border-left: 1px solid var(--line); }
 .node-tools svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
 .quick-bar .node-tools .enter { width: auto; padding: 0 10px; font-weight: 600; white-space: nowrap; }
 .node-tools button:disabled { opacity: 0.35; }

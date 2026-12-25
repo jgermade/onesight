@@ -1,6 +1,6 @@
 import type { CompiledProject, NodePath } from '@onesight/core'
 import { DEFAULT_SLOT, VOID_ELEMENTS, indexedChildren } from '@onesight/core'
-import { shallowRef } from 'vue'
+import { cell } from './state'
 import { contains, nodeOf } from './tree'
 
 /** What is being dragged: a node of the document, or new markup. */
@@ -26,8 +26,8 @@ export interface Target {
 }
 
 /** The browser hides the data of a drag until the drop, so it is kept here. */
-export const dragged = shallowRef<Dragged>()
-export const place = shallowRef<Place>()
+export const dragged = cell<Dragged>()
+export const place = cell<Place>()
 
 export function endDrag(): void {
   dragged.value = undefined

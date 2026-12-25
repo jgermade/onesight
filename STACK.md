@@ -70,9 +70,9 @@ The last one runs the same tests on the server in Rust. It drives Chromium itsel
 `ONESIGHT_BROWSER`, the one of Playwright or one that is installed. Without `npm run build` it compiles
 anyway, and says what it lacks when it is needed.
 
-The editor is being written again in jq79, in `packages/editor` too (`*.html` in `src/`). `ONESIGHT_EDITOR=jq79` builds
-what is already there in place of the same in Vue, and works for the tests as well. `bridge.ts` puts those panels in
-the page that is still in Vue. A fix goes in both:
+The editor is also written in jq79, in `packages/editor` too (`*.html` in `src/`, next to the `*.vue`), and it is
+the one that stays. `ONESIGHT_EDITOR=jq79` builds it in place of the one in Vue, and works for the tests as well. A
+change goes to both until then. `./state` is `state.ts` for Vue and `state.jq79.ts` for jq79; the other modules are shared.
 
 ```bash
 ONESIGHT_EDITOR=jq79 npx vitest run tests/editor

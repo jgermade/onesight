@@ -1,0 +1,553 @@
+<script :setup="{ node, root, element, css, tokens, rendered, rule, media, layout, zoom, hasImages }: Props" lang="ts">
+  import type { Node, Operation } from '@onesight/core'
+  import type { Decoration } from './decor'
+  import type { Field, Item, Option } from './menu'
+  import type { Rendered } from './rendered'
+  import type { Pseudo, Target } from './rules'
+  import type { Page } from './settings'
+
+  interface Props {
+    node: Node & { type: 'element' }
+    root: Node | undefined
+    /** The element in the canvas. */
+    element: Element
+    css: string
+    tokens: string
+    rendered: Rendered
+    /** The rule that the user chose in the panel, if any. */
+    rule: string | undefined
+    /** Query for the changes, if they are not for every width. */
+    media: string | undefined
+    /** Changes when the canvas may have moved. */
+    layout: number
+    /** Pixels on the screen for each one of the design. */
+    zoom: number
+    /** Whether the site has a place for its images. */
+    hasImages: boolean
+  }
+  type Context = Pick<Props, 'css' | 'element' | 'node' | 'root' | 'media' | 'rule'> & { readonly pseudo?: Pseudo | undefined }
+
+  interface State {
+    readonly target: Target
+    readonly declarations: ReadonlyMap<string, string>
+    /** As it is in the rule. */
+    readonly written: string
+    readonly canRemove: boolean
+  }
+
+  const AppIcon = await import('./AppIcon.html')
+  const GradientEditor = await import('./GradientEditor.html')
+  const ShadeEditor = await import('./ShadeEditor.html')
+  const TypedInput = await import('./TypedInput.html')
+  const { setStyle } = await import('@onesight/core')
+  const { derivedIn } = await import('./derive')
+  const { lengthOf, splitValue } = await import('./box-values')
+  const { decorations, holderFor } = await import('./decor')
+  const { fluidTo, measureOn, splitArguments } = await import('./fluid')
+  const { parseGradient } = await import('./gradient')
+  const { later, styleOf } = await import('./markup')
+  const { PARTED, SIDES, columns, itemsFor, nameOf } = await import('./menu')
+  const { activeRules, keyOf, ownSelector, ruleGiving, withoutPseudo } = await import('./rules')
+  const { backgroundImage } = await import('./settings')
+  const { lightOf } = await import('./shade')
+  const { colorsOf } = await import('./styles')
+  const derived = derivedIn($destroyed)
+
+  const computedOf = (name: Pseudo | undefined): CSSStyleDeclaration => element.ownerDocument.defaultView!.getComputedStyle(element, name)
+
+  /** The box that is changed: the element, or one that its styles add to it. */
+  let pseudo: Pseudo | undefined
+  /** The side or the corner that is changed, or all of them. */
+  let side: number | undefined
+  const styleNow = (): CSSStyleDeclaration => computedOf(pseudo)
+  const styled = (): Context => ({ css, element, node, root, media, rule, pseudo })
+
+  const boxesNow = (): Pseudo[] => (['::before', '::after'] as const).filter((name) => !['none', 'normal'].includes(computedOf(name).content))
+
+  /** The boxes of the element, without what is being tried. */
+  let boxes: readonly Pseudo[] = $raw(boxesNow())
+
+  const holdingNow = (): Pick<CSSStyleDeclaration, 'position' | 'isolation' | 'zIndex'> => {
+    const { position, isolation, zIndex } = computedOf(undefined)
+    return { position, isolation, zIndex }
+  }
+
+  /** What is not shown. */
+  const own: {
+    isTrying: boolean
+    /** How the element holds its boxes, without what is being tried. */
+    holding: ReturnType<typeof holdingNow>
+    /** A box that was asked for, and is what will be changed next. */
+    added?: Pseudo | undefined
+  } = $raw({ isTrying: false, holding: holdingNow() })
+
+  const setBox = (name: Pseudo | undefined): void => {
+    pseudo = pseudo === name ? undefined : name
+    if (open.value) leave()
+    else goBack()
+  }
+  /** Draws a line around a box, which the canvas cannot select. */
+  const showBox = (name: Pseudo): void => {
+    const selector = activeRules(css, element, name).at(-1)?.selector ?? ownSelector(node, root) + name
+    $emit('preview', setStyle(css, selector, undefined, { outline: '3px dashed #e8490f !important', 'outline-offset': '-3px !important' }))
+  }
+
+  /** With the color that the design has for what stands out, if its name says so. */
+  const decor = derived(() => {
+    const all = colorsOf(tokens, computedOf(undefined))
+    return $raw(decorations((all.find(({ reference }) => /accent|primary|brand/.test(reference)) ?? all[0])?.reference ?? 'currentColor'))
+  })
+  /** The rules for a new box, in every width: in one of them it would have no styles in the others. */
+  const operationsFor = (decoration: Decoration): (Operation & { op: 'setStyle' })[] => {
+    const name = boxes.includes('::before') ? '::after' : '::before'
+    const every = { css, element, node, root, rule, media: undefined }
+    const holder = holderFor(decoration, own.holding)
+    const { selector } = ruleGiving(every, () => false).target
+    return [
+      ...Object.keys(holder).length > 0 ? [{ op: 'setStyle' as const, selector, declarations: holder }] : [],
+      { op: 'setStyle', selector: (splitArguments(selector) ?? [selector]).map((part) => part + name).join(', '), declarations: decoration.declarations },
+    ]
+  }
+  const styledWith = (ops: readonly (Operation & { op: 'setStyle' })[]): string =>
+    ops.reduce((css, { selector, media, declarations }) => setStyle(css, selector, media, declarations), css)
+  const tryDecoration = (decoration: Decoration): void => {
+    own.isTrying = true
+    $emit('preview', styledWith(operationsFor(decoration)))
+  }
+  const addDecoration = async (decoration: Decoration): Promise<void> => {
+    const ops = operationsFor(decoration)
+    const name: Pseudo = ops.at(-1)!.selector.endsWith('::before') ? '::before' : '::after'
+    own.isTrying = false
+    $emit('save', ops)
+    leave()
+    own.added = name
+  }
+  /** Takes the box away, with its rules if they are only for it. */
+  const removeBox = (name: Pseudo): void => {
+    const ops = activeRules(css, element, name).map(({ selector, media, declarations }): Operation & { op: 'setStyle' } => {
+      const isAlone = (splitArguments(selector) ?? [selector]).every((part) => part.endsWith(name))
+      return isAlone
+        ? { op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: Object.fromEntries([...declarations.keys()].map((property) => [property, null])) }
+        : { op: 'setStyle', selector: ownSelector(node, root) + name, declarations: { content: 'none' } }
+    })
+    setBox(undefined)
+    // If they are of the site, it is only hidden here.
+    $emit('save', ops.length > 0 ? ops : [{ op: 'setStyle', selector: ownSelector(node, root) + name, declarations: { content: 'none' } }])
+  }
+
+  // The ones that follow `layout` ask the browser, which has something else after each change.
+  const itemsNow = (..._: readonly unknown[]): readonly Item[] =>
+    // Another component sets its own styles.
+    (node.name.includes('-') ? [] : itemsFor({ element, style: styleNow(), tokens, pseudo, boxes, side }))
+  const items = derived(() => $raw(itemsNow(layout)))
+
+  /** The color under the pointer. */
+  let pointed: string | undefined
+  let openName: string | undefined
+  const open = derived(() => $raw(items.value.find(({ name }) => name === openName)))
+  const menuNow = (): HTMLElement | null => $self<HTMLElement>('.quick')
+  const panelNow = (): HTMLElement | null => $self<HTMLElement>('.quick-panel')
+
+  const looksLike = (style: CSSStyleDeclaration): Record<string, string> => {
+    if (style.display.includes('flex')) return { display: 'flex', 'flex-direction': style.flexDirection }
+    const isSplit = style.display.includes('grid') && splitValue(style.gridTemplateColumns).length > 1
+    return { display: 'grid', 'grid-template-columns': isSplit ? '1fr 1fr' : '1fr' }
+  }
+  const shownNow = (..._: readonly unknown[]) => {
+    const style = styleNow()
+    const read = (property: string): string => style.getPropertyValue(property)
+    return {
+      of: new Map(items.value.flatMap(({ fields }) => fields.map((field) => [field.name, /^background-(?:size|position)$/.test(field.shown) ? splitArguments(read(field.shown))?.at(-1) ?? '' : read(field.shown)]))),
+      background: read('background'), color: read('color'), weight: read('font-weight'),
+      hasBorder: read('border-top-style') !== 'none' && read('border-top-width') !== '0px' && read('border-top-color') !== 'rgba(0, 0, 0, 0)',
+      layout: styleOf(looksLike(style)),
+      border: `${Math.min(4, Number.parseFloat(read('border-top-width')))}px ${read('border-top-style')} ${read('border-top-color')}`,
+    }
+  }
+  const shown = derived(() => $raw(shownNow(layout, css)))
+
+  const colors = derived(() => $raw(open.value ? colorsOf(tokens, styleNow()) : []))
+
+  /** As it is written for every width. */
+  const photoOf = (): string | undefined => {
+    const { declarations } = ruleGiving({ ...styled(), media: undefined, rule: undefined }, backgroundImage.gives)
+    const found = backgroundImage.read(declarations, { isColor: () => false, isBorderless: false, isSized: false, photo: undefined })
+    return found !== undefined && /^url\(/.test(found) ? found : undefined
+  }
+  const readPage = (): Page => {
+    const style = styleNow()
+    return {
+      isColor: (value) => CSS.supports('color', /^var\((--[\w-]+)\)$/.exec(value)?.[1] ? style.getPropertyValue(nameOf(value)).trim() : value),
+      isBorderless: (side === undefined ? SIDES : [SIDES[side]!]).every((name) => style.getPropertyValue(`border-${name}-style`) === 'none'),
+      isSized: style.backgroundSize !== 'auto',
+      photo: photoOf(),
+    }
+  }
+
+  /** As the element is without what is being tried, which would seem to be there already. */
+  let page: Page = $raw(readPage())
+  const readAgain = (..._: readonly unknown[]): void => {
+    if (own.isTrying) return
+    page = $raw(readPage())
+    own.holding = holdingNow()
+    const found = boxesNow()
+    if (found.join() !== boxes.join()) boxes = $raw(found)
+  }
+  $: readAgain(layout, css, element, side, pseudo)
+  const followBoxes = later(() => {
+    if (pseudo && !boxes.includes(pseudo)) setBox(undefined)
+    const { added } = own
+    if (!added || !boxes.includes(added)) return
+    own.added = undefined
+    if (!pseudo) setBox(added)
+  })
+  $: followBoxes(boxes)
+
+  const states = derived(() => $raw(new Map(open.value?.fields.map(({ name, setting }): [string, State] => {
+    const { target, declarations } = ruleGiving(styled(), setting.gives)
+    const canRemove = Object.keys(setting.remove(declarations, page)).length > 0
+    return [name, { target, declarations, written: setting.read(declarations, page) ?? '', canRemove }]
+  }))))
+  const rules = derived(() => {
+    const added = open.value?.name === 'Decoration' ? [ruleGiving({ css, element, node, root, rule, media: undefined }, () => false).target] : [...states.value.values()].map(({ target }) => target)
+    const targets = new Map(added.map((target) => [keyOf(target), target]))
+    return $raw([...targets].map(([key, { selector }]) => ({ key, count: rendered.matching(withoutPseudo(selector)).length })))
+  })
+  const isShared = derived(() => rules.value.some(({ count }) => count > 1))
+
+  const writtenIn = ({ name }: Field): string => states.value.get(name)?.written ?? ''
+
+  /** The operation that gives a value, or removes it if it is empty. */
+  const operationFor = ({ name, setting }: Field, value: string): Operation & { op: 'setStyle' } | undefined => {
+    // The fields follow the layout, also while it is tried: the pointer can leave one that is gone.
+    const state = states.value.get(name)
+    if (!state) return undefined
+    const { target: { selector, media }, declarations } = state
+    const change = value === '' ? setting.remove(declarations, page) : setting.write(value, declarations, page)
+    if (Object.entries(change).every(([property, text]) => (declarations.get(property) ?? null) === text)) return undefined
+    return { op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: change }
+  }
+
+  const preview = (field: Field, value: string): void => {
+    const op = operationFor(field, value)
+    own.isTrying = op !== undefined
+    $emit('preview', op && setStyle(css, op.selector, op.media, op.declarations))
+  }
+  const goBack = (): void => {
+    own.isTrying = false
+    $emit('preview')
+  }
+
+  /** The field with something typed that is not a value for it. */
+  let wrong: string | undefined
+  const pick = (field: Field, value: string): void => {
+    wrong = value !== '' && !CSS.supports(field.setting.property, value) ? field.name : undefined
+    if (wrong) return
+    const op = operationFor(field, value)
+    own.isTrying = false
+    if (op) $emit('save', [op])
+    else goBack()
+  }
+  const valueOf = (event: Event): string => (event.currentTarget as HTMLInputElement).value.trim()
+
+  /** What the color field of the browser takes. */
+  const hexOf = ({ name }: Field): string => {
+    const [r, g, b] = (shown.value.of.get(name) ?? '').match(/[\d.]+/g) ?? []
+    return `#${[r, g, b].map((part) => Math.round(Number(part ?? 0)).toString(16).padStart(2, '0')).join('')}`
+  }
+
+  const isOpacity = ({ shown: property }: Field): boolean => property === 'opacity'
+  const amountOf = (field: Field): number =>
+    Math.round(Number.parseFloat(shown.value.of.get(field.name) ?? '0') * (isOpacity(field) ? 100 : 1))
+  const amountFor = (field: Field, amount: string): string => {
+    if (isOpacity(field)) return `${Number(amount) / 100}`
+    const view = element.ownerDocument.defaultView!
+    const sizeOf = (element: Element): number => Number.parseFloat(view.getComputedStyle(element).fontSize)
+    // The `em` of a font size is the one of the parent.
+    const from = field.shown === 'font-size' ? element.parentElement ?? element : element
+    const sizes = { root: sizeOf(element.ownerDocument.documentElement), own: sizeOf(from) }
+    const { written } = states.value.get(field.name)!
+    return fluidTo(written, Number(amount), {
+      measure: measureOn(element, field.shown), write: (pixels, before) => lengthOf(pixels, before, sizes),
+    }) ?? lengthOf(Number(amount), written, sizes)
+  }
+
+  /** The address in a `url()`. */
+  const addressIn = (image: string | undefined): string | undefined => /^url\(\s*(["']?)(.*?)\1\s*\)$/.exec(image ?? '')?.[2]
+  const image = derived(() => states.value.get('Image')?.written ?? '')
+  const resolve = (color: string): string => {
+    const style = styleNow()
+    return color.replace(/var\((--[\w-]+)\)/g, (whole, name: string) => style.getPropertyValue(name).trim() || whole)
+  }
+  /** The color of the element if its text can be read on it, or else the opposite of the text. */
+  const shadeColor = derived(() => {
+    const text = lightOf(shown.value.color) ?? 0
+    const own = lightOf(shown.value.of.get('Background') ?? '')
+    const written = states.value.get('Background')?.written ?? ''
+    if (own !== undefined && Math.abs(own - text) > 0.5) return page.isColor(written) && written !== '' ? written : shown.value.of.get('Background')!
+    return text > 0.5 ? '#000' : '#fff'
+  })
+  const chooseImage = (field: Field): void => {
+    goBack()
+    $emit('image', { current: addressIn(image.value), use: (src: string) => pick(field, `url("${src.replaceAll('"', '%22')}")`) })
+  }
+  /** From the color that it has to another one of the project. */
+  const startGradient = (field: Field): void => {
+    const written = states.value.get('Background')!.written
+    const now = page.isColor(written) && written !== 'transparent' ? written : undefined
+    const from = now ?? colors.value[0]?.reference ?? '#1f5fd0'
+    const to = colors.value.find(({ reference, value }) => reference !== from && value !== resolve(from))?.reference ?? '#7ab8ff'
+    pick(field, `linear-gradient(135deg, ${from}, ${to})`)
+  }
+
+  const isPressed = ({ name }: Field, { value, computed: told }: Option): boolean =>
+    (told !== undefined && shown.value.of.get(name) === told) ||
+    // The browser gives the columns in pixels.
+    (name === 'Columns' && splitValue(shown.value.of.get(name) ?? '').length === [1, 2, 3, 4].find((count) => columns(count) === value)) || states.value.get(name)?.written === value || shown.value.of.get(name) === value
+
+  /* Where it goes. It stays there while it is open, although the element changes its size. */
+  interface Box { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
+  let box: Box = $raw({ left: 0, top: 0, right: 0, bottom: 0 })
+  /** The part of the design in view. */
+  let view: Box = box
+  let panelHeight = 0
+  let barWidth = 350
+
+  const look = (): void => {
+    const menu = menuNow()
+    const canvas = menu?.closest('.canvas')
+    const sheet = menu?.closest('.sheet')
+    if (!canvas || !sheet) return
+    barWidth = menu!.querySelector<HTMLElement>('.quick-bar')!.offsetWidth
+    const [outer, inner] = [canvas.getBoundingClientRect(), sheet.getBoundingClientRect()]
+    const [left, top] = [outer.left - inner.left, outer.top - inner.top]
+    view = $raw({ left, top, right: left + canvas.clientWidth, bottom: top + canvas.clientHeight })
+    if (open.value) return
+    const { left: x, top: y, right, bottom } = element.getBoundingClientRect()
+    box = $raw({ left: x * zoom, top: y * zoom, right: right * zoom, bottom: bottom * zoom })
+  }
+
+  const lookLater = later(look)
+  $: lookLater(layout, element, zoom)
+
+  const BAR = 36
+  const PANEL = 264
+  /** Room for the handles around the element. */
+  const AROUND = 28
+  /** Under a small one, the handle of its height is further. */
+  const UNDER = 52
+
+  const bar = derived(() => {
+    const { left, top, bottom } = box
+    const above = top - BAR - AROUND
+    const below = bottom + UNDER
+    const isBelow = above < view.top && below + BAR <= view.bottom
+    const inside = Math.max(top, view.top) + 8
+    const x = Math.max(view.left + 4, Math.min(left, view.right - barWidth - 4))
+    return { x, y: above >= view.top ? above : isBelow ? below : inside, isBelow }
+  })
+  /** Next to the bar, and off the element if there is room: what changes has to be seen. */
+  const place = derived(() => {
+    const { x, y, isBelow } = bar.value
+    const { left, top, right, bottom } = box
+    const height = panelHeight
+    const limit = view
+    const beside = Math.max(limit.top + 4, Math.min(top, limit.bottom - height - 4))
+    const under = isBelow || y > bottom ? y + BAR + 4 : bottom + UNDER
+    const over = isBelow ? top - AROUND - height : Math.min(y, top) - height - 4
+    const spots = [
+      ...isBelow ? [{ x, y: under }, { x, y: over }] : [{ x, y: over }, { x, y: under }],
+      { x: right + AROUND, y: beside }, { x: left - AROUND - PANEL, y: beside },
+    ]
+    const fits = (spot: { x: number; y: number }): boolean =>
+      spot.y >= limit.top && spot.y + height <= limit.bottom && spot.x >= limit.left && spot.x + PANEL <= limit.right
+    return spots.find(fits) ?? { x, y: Math.max(limit.top + 4, Math.min(y + BAR + 4, limit.bottom - height - 4)) }
+  })
+  const at = ({ x, y }: { x: number; y: number }): string => `left: ${x}px; top: ${y}px`
+
+  const measurePanel = (): void => {
+    const measure = (): void => { panelHeight = panelNow()?.offsetHeight ?? 0 }
+    measure()
+    // The components in it are there a bit later, and before it is seen.
+    requestAnimationFrame(measure)
+  }
+  // A new image has more to choose.
+  const measureLater = later(measurePanel)
+  $: measureLater(open.value?.fields.length, image.value)
+
+  const toggle = async (name: string): Promise<void> => {
+    side = undefined
+    openName = openName === name ? undefined : name
+    wrong = undefined
+    goBack()
+    await $tick()
+    measurePanel()
+    look()
+    await $tick()
+    const first = panelNow()?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? panelNow()?.querySelector<HTMLElement>('button, input')
+    first?.focus({ preventScroll: true })
+  }
+  const leave = (): void => {
+    openName = undefined
+    wrong = undefined
+    goBack()
+    lookLater()
+  }
+  const close = (): void => {
+    const name = openName
+    leave()
+    menuNow()?.querySelector<HTMLElement>(`[data-item="${name}"]`)?.focus({ preventScroll: true })
+  }
+
+  const onKeydown = (event: KeyboardEvent): void => {
+    // Those tools are for the selected element, and so are the keys.
+    if ((event.target as Element).closest('.node-tools')) return
+    // Its keys are not for the selected element: Delete, or Alt and an arrow.
+    if (event.ctrlKey || event.metaKey) return
+    if (event.key === 'Escape') {
+      if (!open.value) return
+      close()
+    }
+    if (event.key.toLowerCase() !== 'w') event.stopPropagation()
+  }
+  const onPointerdown = (event: PointerEvent): void => {
+    const target = event.target as Element
+    // An image is being chosen for it.
+    if (open.value && !menuNow()?.contains(target) && !target.closest('dialog')) leave()
+  }
+  /** `W`, as in spriteman. */
+  const onShortcut = (event: KeyboardEvent): void => {
+    const isTyping = event.target instanceof Element && event.target.closest('input:not([type="range"]), textarea, select') !== null
+    if (isTyping || event.ctrlKey || event.metaKey || event.altKey || event.key.toLowerCase() !== 'w') return
+    event.preventDefault()
+    if (open.value) close()
+    else if (items.value[0]) void toggle(items.value[0].name)
+  }
+
+  window.addEventListener('resize', look)
+  window.addEventListener('pointerdown', onPointerdown)
+  window.addEventListener('keydown', onShortcut)
+  $destroyed(() => {
+    window.removeEventListener('resize', look)
+    window.removeEventListener('pointerdown', onPointerdown)
+    window.removeEventListener('keydown', onShortcut)
+    if (open.value) goBack()
+  })
+
+  await $mounted()
+  const canvas = menuNow()?.closest('.canvas')
+  canvas?.addEventListener('scroll', look)
+  $destroyed(() => canvas?.removeEventListener('scroll', look))
+  look()
+</script>
+
+<div class="quick" role="group" aria-label="Quick styles" @keydown="onKeydown">
+  <div class="quick-bar" :style="at(bar.value)">
+    <button
+      :each="item, index in items.value" :key="item.name" type="button" :data-item="item.name" :aria-label="item.name"
+      :aria-expanded="open.value?.name === item.name" :aria-keyshortcuts="index === 0 ? 'W' : undefined" :data-tip="index === 0 ? `${item.name} (W)` : item.name" @click="toggle(item.name)"
+    >
+      <span :if="item.name === 'Background'" class="tool checks"><i :style="`background: ${shown.value.background}`"></i></span>
+      <span :elseif="item.name === 'Color'" class="letter" :style="`--color: ${shown.value.color}`">A</span>
+      <span :elseif="item.name === 'Border'" class="tool line" :class="{ has: shown.value.hasBorder }" :style="shown.value.hasBorder ? `border: ${shown.value.border}` : ''"></span>
+      <AppIcon :elseif="item.name === 'Space'" name="space" />
+      <span :elseif="item.name === 'Type'" :style="`font-weight: ${shown.value.weight}`">Aa</span>
+      <span :elseif="item.name === 'Layout'" class="flow" :style="shown.value.layout"><i></i><i></i><i></i></span>
+      <AppIcon :elseif="item.name === 'Corners'" name="corners" />
+      <AppIcon :elseif="item.name === 'Decoration'" name="decoration" />
+      <AppIcon :elseif="item.name === 'Size'" name="size" />
+      <AppIcon :elseif="item.name === 'Opacity'" name="opacity" />
+      <span :else class="tool card"></span>
+    </button>
+    <button
+      :each="name in boxes" :key="name" type="button" class="box" :aria-pressed="pseudo === name" :title="`Change ${name} and not the element`"
+      @pointerenter="open.value || showBox(name)" @pointerleave="open.value || goBack()" @click="setBox(name)"
+    >{{ name }}</button>
+    <button :if="pseudo" type="button" class="box" :aria-label="`Remove ${pseudo}`" :title="`Remove ${pseudo}`" @click="removeBox(pseudo)"><AppIcon name="trash" /></button>
+    <slot />
+  </div>
+  <div :each="item in open.value ? [open.value] : []" :key="item.name" class="quick-panel" role="group" :aria-label="item.name" :style="at(place.value)">
+    <div :if="PARTED[item.name]" class="parts" role="group" :aria-label="PARTED[item.name]?.name">
+      <button type="button" aria-label="All" title="All" :aria-pressed="side === undefined" @click="side = undefined"><i class="all"></i></button>
+      <button
+        :each="part, index in PARTED[item.name]?.parts" :key="part" type="button" :aria-label="`Only ${part}`" :title="`Only ${part}`" :aria-pressed="side === index"
+        @click="side = index"
+      ><i :class="[item.name === 'Border' ? 'edge' : 'bend', part.replace(' ', '-')]"></i></button>
+    </div>
+    <fieldset :each="field in item.fields" :key="field.name">
+      <legend>{{ field.name }}</legend>
+      <div :if="field.kind === 'color'" style="display: contents">
+        <div class="swatches">
+          <button
+            :each="color in colors.value" :key="color.reference" type="button" class="swatch" :style="`--color: ${color.value}`"
+            :title="nameOf(color.reference)" :aria-label="nameOf(color.reference)" :aria-pressed="writtenIn(field) === color.reference"
+            @pointerenter="pointed = nameOf(color.reference); preview(field, color.reference)" @pointerleave="pointed = undefined; goBack()" @click="pick(field, color.reference)"
+          ></button>
+        </div>
+        <small class="dye-name">{{ pointed ?? (writtenIn(field).startsWith('var(') ? nameOf(writtenIn(field)) : colors.value.length > 0 ? 'Colors of the design' : 'Add colors in Design to have them here') }}</small>
+        <div class="custom">
+          <input
+            type="color" :aria-label="`Pick: ${field.name}`" :value="hexOf(field)"
+            @input="preview(field, valueOf($event))" @change="pick(field, valueOf($event))"
+          >
+          <TypedInput
+            :label="`Value: ${field.name}`" :now="writtenIn(field)" :isWrong="wrong === field.name"
+            :placeholder="shown.value.of.get(field.name)" @commit="pick(field, $event.detail)"
+          />
+          <button type="button" :disabled="!states.value.get(field.name)?.canRemove" @click="pick(field, '')">Remove</button>
+        </div>
+        <small :if="wrong === field.name" role="alert">Not a value for {{ field.setting.property }}.</small>
+      </div>
+      <div :elseif="field.kind === 'image'" style="display: contents">
+        <div class="image-tools">
+          <button :if="hasImages" type="button" :aria-pressed="addressIn(image.value) !== undefined" @click="chooseImage(field)">Image…</button>
+          <button type="button" :aria-pressed="parseGradient(image.value) !== undefined" @click="parseGradient(image.value) || startGradient(field)">Gradient</button>
+          <button type="button" aria-label="Remove the image" :disabled="!states.value.get(field.name)?.canRemove" @click="pick(field, '')">Remove</button>
+        </div>
+        <GradientEditor
+          :if="parseGradient(image.value)" :now="image.value" :colors="colors.value" :resolve="resolve"
+          @preview="preview(field, $event.detail)" @back="goBack()" @save="pick(field, $event.detail)"
+        />
+        <small :elseif="image.value && addressIn(image.value) === undefined">It has several layers or positions. Change it as text.</small>
+      </div>
+      <div :elseif="field.kind === 'decoration'" class="options decorations">
+        <button
+          :each="decoration in decor.value" :key="decoration.name" type="button" :title="decoration.name" :aria-label="decoration.name"
+          @pointerenter="tryDecoration(decoration)" @pointerleave="goBack()" @click="addDecoration(decoration)"
+        ><span :class="{ flat: !decoration.isPlaced }" aria-hidden="true"><i :style="styleOf({ ...decoration.declarations, 'z-index': 'auto', background: 'currentColor' })"></i>{{ decoration.isPlaced ? '' : 'Ag' }}</span></button>
+      </div>
+      <ShadeEditor
+        :elseif="field.kind === 'shade'" :now="writtenIn(field)" :suggested="shadeColor.value" :colors="colors.value"
+        @preview="preview(field, $event.detail)" @back="goBack()" @save="pick(field, $event.detail)"
+      />
+      <div :elseif="field.kind === 'options'" class="options" :class="[field.name.toLowerCase(), { lengths: field.name === 'Sizes' || item.name === 'Space' }]">
+        <button
+          :each="option in field.options" :key="option.value" type="button" :title="option.label" :aria-label="option.label"
+          :aria-pressed="isPressed(field, option)"
+          @pointerenter="preview(field, option.value)" @pointerleave="goBack()" @click="pick(field, option.value)"
+        >
+          <span :if="field.name === 'Weight'" :style="styleOf(option.look)">Ag</span>
+          <span :elseif="field.name === 'Align'" class="lines" :style="styleOf(option.look)"><i></i><i></i><i></i></span>
+          <span :elseif="field.name === 'Sizes' || item.name === 'Space'" aria-hidden="true">{{ option.text }}</span>
+          <span :elseif="field.name === 'Shape'" class="corner" :style="styleOf(option.look)"></span>
+          <span :elseif="field.name === 'Fit'" class="photo"><i :style="styleOf(option.look)"></i></span>
+          <span :elseif="field.name === 'Position'" class="dot"></span>
+          <span :elseif="field.name === 'Place'" class="inside"><i :style="styleOf(option.look)"></i></span>
+          <span :elseif="item.name === 'Layout'" class="flow" :style="styleOf(option.look)"><i></i><i></i><i></i><i :if="field.name === 'Columns'"></i></span>
+          <span :else :class="field.name === 'Shadow' ? 'sample' : 'stroke'" :style="styleOf(option.look)"></span>
+        </button>
+      </div>
+      <label :else class="range">
+        <input
+          type="range" :aria-label="field.name" :min="field.min" :max="Math.max(field.max ?? 0, amountOf(field))" :value="amountOf(field)"
+          @input="preview(field, amountFor(field, valueOf($event)))" @change="pick(field, amountFor(field, valueOf($event)))"
+        >
+        <output>{{ amountOf(field) }}{{ isOpacity(field) ? '%' : 'px' }}</output>
+      </label>
+    </fieldset>
+    <footer>
+      <small :each="known in rules.value" :key="known.key">{{ known.key }}{{ known.count > 1 ? ` · changes ${known.count} nodes` : '' }}</small>
+      <button :if="isShared.value" type="button" @click="$emit('alone')">Only this one</button>
+    </footer>
+  </div>
+</div>
