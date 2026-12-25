@@ -64,6 +64,22 @@ export interface ValueChange {
   readonly here?: boolean
 }
 
+export type NamedKind = 'value' | 'component'
+/** A name that changes, or goes away, everywhere it is used. */
+export type NameChange =
+  | { readonly action: 'rename'; readonly kind: NamedKind; readonly name: string; readonly to: string }
+  | { readonly action: 'replace'; readonly name: string; readonly to: string }
+  | { readonly action: 'remove'; readonly kind: NamedKind; readonly name: string }
+
+/** Where a name is used. */
+export interface Uses {
+  readonly count: number
+  readonly components: readonly string[]
+  readonly isCopy: boolean
+  readonly projects: readonly string[]
+  readonly outside: readonly string[]
+}
+
 /** What this window shows, for the `get_selection` tool. */
 export interface View {
   readonly component: string
@@ -207,6 +223,10 @@ export function useProject() {
     return send('/api/values', () => ({ changes }))
   }
 
+  function setName(change: NameChange): Promise<string | undefined> {
+    return send('/api/name', () => change)
+  }
+
   function setBrand(action: BrandAction): Promise<string | undefined> {
     return send('/api/brand', () => action)
   }
@@ -274,7 +294,7 @@ export function useProject() {
     revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setBrand, addImage, setView, load,
+    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setName, setBrand, addImage, setView, load,
     /** Both give the component that changed. */
     undo: () => send('/api/undo', () => ({})),
     redo: () => send('/api/redo', () => ({})),

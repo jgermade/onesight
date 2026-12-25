@@ -407,7 +407,7 @@ describe('structure', () => {
     await expect.poll(() => selectedNode().getAttribute('data-node')).toBe('0')
     // The root element stays.
     await row('0').press('Delete')
-    expect(await page.getByRole('button', { name: 'Delete' }).count()).toBe(0)
+    expect(await page.getByRole('button', { name: 'Delete', exact: true }).count()).toBe(0)
     expect(await preview('.list').count()).toBe(1)
   })
 

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer as createHttpServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { relative, sep } from 'node:path'
+import { COMPONENT_NAME } from '@onesight/core'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { z } from 'zod'
@@ -16,6 +17,7 @@ import { problemsIn } from './findings.js'
 import { loadProject, readBrandName } from './files.js'
 import type { RunningServer } from './local.js'
 import { MAX_BODY, answering, closeServer, editorIn, isOwn, listen, loadAssets, parseJson, readBody, send, sendJson } from './local.js'
+import { applyName, usesOf } from './names.js'
 import { nameOf } from './settings.js'
 import type { Site, SiteView } from './site.js'
 import { loadSite, readSiteFile, viewOf } from './site.js'
@@ -54,6 +56,14 @@ const brandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('share'), component: z.string().optional(), values: z.array(z.string()).max(200).optional() }),
   z.object({ action: z.literal('copy'), component: z.string() }),
 ])
+const kindSchema = z.enum(['value', 'component'])
+const nameSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('rename'), kind: kindSchema, name: z.string(), to: z.string().max(100) }),
+  z.object({ action: z.literal('replace'), name: z.string(), to: z.string() }),
+  z.object({ action: z.literal('remove'), kind: kindSchema, name: z.string() }),
+])
+/** What has a name is written in patterns. */
+const isName = (kind: 'value' | 'component', name: string): boolean => (kind === 'value' ? /^--[A-Za-z_][\w-]*$/ : COMPONENT_NAME).test(name)
 const checkSchema = z.object({ component: z.string(), width: z.number().int().min(100).max(4000), language: z.string().nullable() })
 const index = z.number().int().min(0)
 const itemSchema = z.object({
@@ -132,6 +142,11 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     }
     if (pathname === '/api/images') return sendJson(response, 200, [...await listBrandImages(await readSite()), ...await listImages(await readSite())])
     if (pathname === '/api/brands') return sendJson(response, 200, await findBrands(directory))
+    if (pathname === '/api/uses') {
+      const [kind, name] = [kindSchema.safeParse(searchParams.get('kind')).data, searchParams.get('name') ?? '']
+      if (!kind || !isName(kind, name)) return sendJson(response, 400, { error: 'It needs a kind and a name.' })
+      return sendJson(response, 200, await queueOf(directory)(() => usesOf(directory, kind, name)))
+    }
     if (pathname === '/api/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' })
       response.write(':\n\n')
@@ -153,7 +168,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (pathname === '/api/images') return handleImage(request, response)
     const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
-    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/values', '/api/brand', '/api/check', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
+    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/values', '/api/brand', '/api/name', '/api/check', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
     if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
     const body = (await readBody(request, MAX_BODY))?.toString('utf8')
     if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
@@ -226,6 +241,18 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
           : data.action === 'use' ? await chooseBrand(directory, data.path)
             : data.action === 'copy' ? await copyFromBrand(directory, data.component)
               : await shareWithBrand(directory, (await loadSite(directory)).sources, data)
+        site = undefined
+        return change
+      })
+    }
+    if (pathname === '/api/name') {
+      const name = nameSchema.safeParse(parseJson(body))
+      if (!name.success) return sendJson(response, 400, { error: z.prettifyError(name.error) })
+      const { data } = name
+      const kind = data.action === 'replace' ? 'value' : data.kind
+      if (!isName(kind, data.name)) return sendJson(response, 400, { error: `"${data.name}" is not a name.` })
+      return answer(kind === 'value' ? VALUES : data.action === 'rename' ? data.to : data.name, async () => {
+        const change = await applyName(directory, data)
         site = undefined
         return change
       })

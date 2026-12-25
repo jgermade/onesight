@@ -41,6 +41,8 @@ export function revisionOf({ html, css, fixtures }: ComponentSource): string {
 /** Whole texts, not only the difference: a step is undone only if nobody touched its files. */
 interface Step {
   readonly component: string
+  /** The name that the component had before, if the step is to rename it. */
+  readonly previous?: string | undefined
   readonly files: ReadonlyMap<string, { readonly before: string | null; readonly after: string | null }>
 }
 
@@ -114,9 +116,9 @@ function placeOf(file: string, { own, brand }: Layers): string {
 }
 
 /** Writes files, and remembers how they were. */
-async function saveStep(directory: string, component: string, files: Step['files']): Promise<void> {
+async function saveStep(directory: string, component: string, files: Step['files'], previous?: string): Promise<void> {
   await writeFiles(directory, new Map([...files].map(([file, { after }]) => [file, after])))
-  remember(directory, { component, files })
+  remember(directory, { component, files, previous })
 }
 
 function remember(directory: string, step: Step): void {
@@ -313,15 +315,16 @@ export async function applyValues(
 }
 
 /** Saves the texts that changed, in one step. */
-async function saveTexts(
+export async function saveTexts(
   directory: string, project: ProjectSource, name: string, before: ReadonlyMap<string, string | null>, after: ReadonlyMap<string, string | null>,
+  previous?: string,
 ): Promise<Change> {
   const written = new Map([...after].flatMap(([file, text]) => {
     const old = before.get(file) ?? null
     return old === text ? [] : [[file, { before: old, after: text }] as const]
   }))
   if (written.size === 0) return { ok: true, project, files: [] }
-  await saveStep(directory, name, written)
+  await saveStep(directory, name, written, previous)
   return { ok: true, project: await loadProject(directory), files: [...written.keys()].map((file) => (isAbsolute(file) ? relative(directory, file) : file)) }
 }
 
@@ -344,7 +347,7 @@ export async function takeStep(directory: string, direction: 'undo' | 'redo'): P
   await writeFiles(directory, new Map([...step.files].map(([file, texts]) => [file, texts[to]])))
   history[direction].pop()
   history[direction === 'undo' ? 'redo' : 'undo'].push(step)
-  return { ok: true, component: step.component }
+  return { ok: true, component: direction === 'undo' ? step.previous ?? step.component : step.component }
 }
 
 /** What the editor needs to show a project and change it. */
@@ -370,7 +373,7 @@ export async function readState(directory: string): Promise<{ state: ProjectStat
 }
 
 const PARTS = ['.html', '.css', '.fixtures.json'] as const
-const partsOf = (name: string, { html, css, fixtures }: ComponentSource): [string, string][] =>
+export const partsOf = (name: string, { html, css, fixtures }: ComponentSource): [string, string][] =>
   PARTS.map((part, index): [string, string] => [`${name}/${name}${part}`, [html, css, fixtures][index]!]).filter(([, text]) => text !== '')
 const NO_BRAND = 'This project has no brand yet.'
 
@@ -427,7 +430,7 @@ export async function shareWithBrand(
   }
   return saveTexts(directory, project, wanted.component ?? VALUES, before, after)
 }
-const variablesIn = (css: string): string[] => [...css.matchAll(/var\(\s*(--[\w-]+)/g)].map(([, name]) => name!)
+export const variablesIn = (css: string): string[] => [...css.matchAll(/var\(\s*(--[\w-]+)/g)].map(([, name]) => name!)
 
 /** Gives the project a copy of its own of a component of the brand. Call it inside the queue of the directory. */
 export async function copyFromBrand(directory: string, component: string): Promise<Change> {

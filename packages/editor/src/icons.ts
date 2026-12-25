@@ -13,6 +13,7 @@ export const ICONS = {
   up: 'M8 13V3M4 7l4-4 4 4',
   down: 'M8 3v10M4 9l4 4 4-4',
   trash: 'M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.7 9h6.6l.7-9',
+  pencil: 'M2.8 13.2l.6-2.9 7.4-7.4a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2l-7.4 7.4zM9.6 4.1l2.3 2.3',
   box: 'M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z',
   section: 'M2 2.5h12v4.5H2zM2 9.5h12v4H2z',
   heading: 'M4 3v10M12 3v10M4 8h8',

@@ -15,6 +15,10 @@ const problem = ref<string>()
 /** What is being named: a brand, or a project of the brand with this path (`null` for none). */
 const naming = ref<{ kind: 'brand' } | { kind: 'project'; brand: string | null }>()
 const isBusy = ref(false)
+/** The path of what is getting another name. */
+const renaming = ref<string>()
+/** What was deleted last, which can come back. */
+const removed = ref<{ id: string; name: string }>()
 
 const brands = computed(() => entries.value?.filter(({ isBrand }) => isBrand) ?? [])
 const groups = computed(() => {
@@ -25,13 +29,15 @@ const groups = computed(() => {
 })
 const isNamingIn = (brand: Entry | undefined): boolean => naming.value?.kind === 'project' && naming.value.brand === (brand?.path ?? null)
 
+const OFFLINE = 'Not connected. Check that the onesight process is running.'
 let last = ''
 async function load(): Promise<void> {
   try {
     const response = await fetch('/api/home')
     if (!response.ok) throw new Error(response.statusText)
     const text = await response.text()
-    problem.value = undefined
+    // Not what an action could not do.
+    if (problem.value === OFFLINE) problem.value = undefined
     if (text === last) return
     last = text
     const found = JSON.parse(text) as { name: string; entries: Entry[] }
@@ -44,17 +50,17 @@ async function load(): Promise<void> {
     }))
   } catch {
     last = ''
-    problem.value = 'Not connected. Check that the onesight process is running.'
+    problem.value = OFFLINE
   }
 }
 
-async function send(path: string, body: unknown): Promise<{ url: string | null } | undefined> {
+async function send<Answer extends object = { url: string | null }>(path: string, body: unknown): Promise<Answer | undefined> {
   if (isBusy.value) return undefined
   isBusy.value = true
   problem.value = undefined
   try {
     const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    const answer = (await response.json()) as { url: string | null } | { error: string }
+    const answer = (await response.json()) as Answer | { error: string }
     if (!('error' in answer)) return answer
     problem.value = answer.error
   } catch {
@@ -76,6 +82,23 @@ async function create(name: string): Promise<void> {
   if (!created) return
   if (created.url) return location.assign(created.url)
   naming.value = undefined
+  await load()
+}
+
+async function rename({ path }: Entry, name: string): Promise<void> {
+  if (!(await send('/api/home/rename', { path, name }))) return
+  renaming.value = undefined
+  await load()
+}
+async function remove({ path, name }: Entry): Promise<void> {
+  const done = await send<{ id: string }>('/api/home/remove', { path })
+  if (!done) return
+  removed.value = { id: done.id, name }
+  await load()
+}
+async function restore(): Promise<void> {
+  if (!removed.value || !(await send('/api/home/restore', { id: removed.value.id }))) return
+  removed.value = undefined
   await load()
 }
 
@@ -107,6 +130,11 @@ onUnmounted(() => {
       <button type="button" class="action" @click="naming = { kind: 'brand' }"><AppIcon name="brand" />New brand</button>
     </header>
     <p v-if="problem" class="alert" role="alert">{{ problem }}</p>
+    <div v-if="removed" class="alert notice dismissible" role="status">
+      <span><b>{{ removed.name }}</b> is in the trash (<code>.onesight/trash</code>).</span>
+      <button type="button" :disabled="isBusy" @click="restore">Undo</button>
+      <button type="button" @click="removed = undefined">Dismiss</button>
+    </div>
     <section v-if="naming?.kind === 'brand'" class="home-new">
       <h2>What is the brand called?</h2>
       <p>Its colors, fonts, logos and components are for all of its projects.</p>
@@ -120,8 +148,13 @@ onUnmounted(() => {
             <img v-if="brand.images[0]" :src="filesOf(brand.path) + brand.images[0]" alt="">
             <AppIcon v-else name="brand" />
           </span>
-          <h2 :style="{ fontFamily: looks.get(brand.path)?.font }">{{ brand.name }}</h2>
+          <EntryForm v-if="renaming === brand.path" :label="`Rename ${brand.name}`" :value="brand.name" action="Rename" @create="rename(brand, $event)" @cancel="renaming = undefined" />
+          <h2 v-else :style="{ fontFamily: looks.get(brand.path)?.font }">{{ brand.name }}</h2>
           <span class="home-colors" aria-hidden="true"><i v-for="color in looks.get(brand.path)?.colors.slice(0, 10)" :key="color" :style="{ background: color }"></i></span>
+          <span class="tools">
+            <button type="button" :aria-label="`Rename ${brand.name}`" title="Rename" @click="renaming = brand.path"><AppIcon name="pencil" /></button>
+            <button type="button" :aria-label="`Delete ${brand.name}`" title="Delete" :disabled="isBusy" @click="remove(brand)"><AppIcon name="trash" /></button>
+          </span>
           <button type="button" class="action" :disabled="isBusy" @click="open(brand)">Edit the brand</button>
         </header>
         <h2 v-else-if="brands.length > 0">Without a brand</h2>
@@ -130,8 +163,13 @@ onUnmounted(() => {
           <li v-for="project in projects" :key="project.path" class="card">
             <EntryThumb v-if="looks.get(project.path)?.main" :main="looks.get(project.path)!.main!" />
             <div v-else class="thumb"><AppIcon name="page" /></div>
-            <button type="button" :title="project.path || folder" :disabled="isBusy" @click="open(project)">{{ project.name }}</button>
+            <EntryForm v-if="renaming === project.path" :label="`Rename ${project.name}`" :value="project.name" action="Rename" @create="rename(project, $event)" @cancel="renaming = undefined" />
+            <button v-else type="button" class="opens" :title="project.path || folder" :disabled="isBusy" @click="open(project)">{{ project.name }}</button>
             <small>{{ count(project.components) }} · {{ ago(project.changed) }}</small>
+            <span class="tools">
+              <button type="button" :aria-label="`Rename ${project.name}`" title="Rename" @click="renaming = project.path"><AppIcon name="pencil" /></button>
+              <button v-if="project.path !== ''" type="button" :aria-label="`Delete ${project.name}`" title="Delete" :disabled="isBusy" @click="remove(project)"><AppIcon name="trash" /></button>
+            </span>
           </li>
           <li class="home-add">
             <EntryForm v-if="isNamingIn(brand)" label="New project" placeholder="Website" @create="create" @cancel="naming = undefined" />

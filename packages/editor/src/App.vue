@@ -8,6 +8,7 @@ import CanvasView from './CanvasView.vue'
 import ContentPanel from './ContentPanel.vue'
 import HandlesLayer from './HandlesLayer.vue'
 import InsertPanel from './InsertPanel.vue'
+import NameChanger from './NameChanger.vue'
 import NameForm from './NameForm.vue'
 import { startOf } from './names'
 import ImagePicker from './ImagePicker.vue'
@@ -31,7 +32,7 @@ import type { PaletteItem } from './palette'
 import { componentItems } from './palette'
 import type { Dragged, Place, Target } from './place'
 import { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, place, targetOf } from './place'
-import type { TextChange, ValueChange } from './project'
+import type { NameChange, TextChange, ValueChange } from './project'
 import { useProject } from './project'
 import type { Rendered } from './rendered'
 import type { Row } from './tree'
@@ -40,7 +41,7 @@ import { classesOf, contains, follow, idOf, nodeOf, rowsOf, textSource } from '.
 import type { ShownValue } from './values'
 import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
 
-const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, designValues, brand, self, setBrand, load, addImage, hasImages, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, load, addImage, hasImages, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', icon: 'phone', value: 375 },
@@ -306,6 +307,23 @@ function change(ops: Operation[]): void {
   if (component.value) void apply(component.value, ops)
 }
 
+/** The component that is getting another name, or going away. */
+const naming = ref<{ name: string; what: 'rename' | 'remove' }>()
+function startNaming(name: string, what: 'rename' | 'remove'): void {
+  const isSame = naming.value?.name === name && naming.value.what === what
+  naming.value = isSame ? undefined : { name, what }
+}
+async function changeName(change: NameChange): Promise<void> {
+  const wasOpen = change.name === component.value
+  if ((await setName(change)) === undefined) return
+  naming.value = undefined
+  if (change.action !== 'rename') {
+    trail.value = trail.value.filter((step) => step.component !== change.name)
+  } else {
+    trail.value = trail.value.map((step) => (step.component === change.name ? { ...step, component: change.to } : step))
+    if (wasOpen) show(change.to)
+  }
+}
 const isNaming = ref(false)
 function toggleNaming(): void {
   isNaming.value = !isNaming.value
@@ -670,11 +688,16 @@ watch([component, html], ([name, after], [previous, before]) => {
         <template v-for="group in groups" :key="group.title">
           <h3 v-if="group.title !== 'Components'" class="subheading">{{ group.title }}</h3>
           <ul class="cards" :aria-label="group.title">
-            <li v-for="name in group.names" :key="name" class="card">
+            <li v-for="name in group.names" :key="name" class="card" :class="{ changing: naming?.name === name }">
               <ComponentThumb :name="name" />
               <button type="button" class="component" :aria-current="name === component" @click="open(name)">
                 <span class="name"><AppIcon v-if="brand?.components.includes(name)" name="brand" />{{ name }}</span><span v-if="failing.has(name)" class="failing">has errors</span>
               </button>
+              <span class="tools">
+                <button type="button" :aria-label="`Rename ${name}`" title="Rename" :aria-expanded="naming?.name === name && naming.what === 'rename'" @click="startNaming(name, 'rename')"><AppIcon name="pencil" /></button>
+                <button type="button" :aria-label="`Delete ${name}`" title="Delete" :aria-expanded="naming?.name === name && naming.what === 'remove'" @click="startNaming(name, 'remove')"><AppIcon name="trash" /></button>
+              </span>
+              <NameChanger v-if="naming?.name === name" :key="naming.what" kind="component" :name="name" :what="naming.what" @change="changeName" @cancel="naming = undefined" />
             </li>
           </ul>
         </template>
@@ -867,7 +890,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         </section>
         <p v-else-if="selectedRow.kind === 'element'" class="note">This example does not show it. Choose another one to edit its styles.</p>
       </template>
-      <DesignPanel v-else-if="source" :values="designValues" :brand="brand" @save="saveValues" @preview="previewValue = $event" @share="setBrand({ action: 'share', values: [$event] })">
+      <DesignPanel v-else-if="source" :values="designValues" :brand="brand" @save="saveValues" @name="setName" @preview="previewValue = $event" @share="setBrand({ action: 'share', values: [$event] })">
         <section v-if="self?.isBrand" class="group brand" aria-label="Brand">
           <div class="title"><h3><AppIcon name="brand" />{{ self.name }}</h3></div>
           <p class="hint">This is the brand: what changes here changes in all of its projects.</p>

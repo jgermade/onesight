@@ -21,8 +21,6 @@ describe('design values', () => {
     await page.keyboard.press('Enter')
     await expect.poll(tokens).toBe(before.replace('--color-accent: #1f5fd0', '--color-accent: green'))
     await expect.poll(() => style('button', 'background-color')).toBe('rgb(0, 128, 0)')
-    // It is in use.
-    expect(await inspector().getByRole('button', { name: 'Remove' }).count()).toBe(0)
     await inspector().getByRole('group', { name: '--color-accent' }).getByLabel('Value', { exact: true }).fill('4px')
     await page.keyboard.press('Enter')
     await inspector().getByRole('alert').waitFor()

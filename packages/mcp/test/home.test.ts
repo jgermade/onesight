@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Entry } from '../src/home.js'
-import { HomeError, createEntry, findEntries, startHome } from '../src/home.js'
+import type { Entry } from '../src/entries.js'
+import { findEntries } from '../src/entries.js'
+import { HomeError, createEntry, removeEntry, renameEntry, restoreEntry, startHome } from '../src/home.js'
 import type { RunningServer } from '../src/index.js'
 import { loadProject } from '../src/files.js'
 
@@ -44,6 +45,55 @@ describe('the first screen', () => {
     await expect(createEntry(folder, 'project', 'web')).rejects.toThrow('There is already something in "web".')
     await expect(createEntry(folder, 'project', '../..')).rejects.toThrow(HomeError)
     await expect(createEntry(folder, 'project', 'b', '../other')).rejects.toThrow('There is no brand')
+  })
+})
+
+describe('what the first screen changes', () => {
+  beforeEach(async () => {
+    await put('brands/acme/brand.json', '{ "name": "Acme", "$note": "a" }')
+    await put('web/onesight.json', '{\n    "margin": 0,\n    "brand": "../brands/acme"\n}\n')
+    await put('web/x-a/x-a.html', component('x-a'))
+    await put('web/public/a.svg', '<svg/>')
+    await put('package.json', '{}')
+  })
+
+  it('has another name, and is in the same place', async () => {
+    await renameEntry(folder, 'web', ' The "$1" web ')
+    expect(await read('web/onesight.json')).toBe('{\n    "name": "The \\"$1\\" web",\n    "margin": 0,\n    "brand": "../brands/acme"\n}\n')
+    await renameEntry(folder, 'web', 'Web')
+    expect(await read('web/onesight.json')).toBe('{\n    "name": "Web",\n    "margin": 0,\n    "brand": "../brands/acme"\n}\n')
+    await renameEntry(folder, 'brands/acme', 'Ácme')
+    expect(await read('brands/acme/brand.json')).toBe('{ "name": "Ácme", "$note": "a" }')
+    // Without settings, it has the name of the directory.
+    await put('shop/x-b/x-b.html', component('x-b'))
+    await renameEntry(folder, 'shop', 'Shop')
+    expect(JSON.parse(await read('shop/onesight.json'))).toEqual({ name: 'Shop' })
+    await expect(renameEntry(folder, 'web', ' ')).rejects.toThrow(HomeError)
+    await expect(renameEntry(folder, '../web', 'a')).rejects.toThrow(HomeError)
+  })
+
+  it('goes to the trash, and comes back', async () => {
+    await expect(removeEntry(folder, 'brands/acme')).rejects.toThrow('"Acme" is the brand of "web".')
+    await mkdir(join(folder, 'web/x-gone'))
+    const id = await removeEntry(folder, 'web')
+    expect(brief(await findEntries(folder))).toEqual([['brands/acme', 'Acme', 'is a brand', 0]])
+    expect(await read('.onesight/.gitignore')).toBe('*\n')
+    const brand = await removeEntry(folder, 'brands/acme')
+    expect(await findEntries(folder)).toEqual([])
+    await restoreEntry(folder, brand)
+    await restoreEntry(folder, id)
+    expect(await read('web/public/a.svg')).toBe('<svg/>')
+    expect(brief(await findEntries(folder))).toEqual([['brands/acme', 'Acme', 'is a brand', 0], ['web', 'web', 'brands/acme', 1]])
+    await expect(restoreEntry(folder, id)).rejects.toThrow('not in the trash')
+    await expect(restoreEntry(folder, '../web')).rejects.toThrow(HomeError)
+  })
+
+  it('stays if it has something else', async () => {
+    await put('web/src/main.ts', 'a')
+    await expect(removeEntry(folder, 'web')).rejects.toThrow('files that are not of the design (src)')
+    await put('x-c/x-c.html', component('x-c'))
+    await expect(removeEntry(folder, '')).rejects.toThrow('cannot be deleted')
+    expect(await read('web/src/main.ts')).toBe('a')
   })
 })
 

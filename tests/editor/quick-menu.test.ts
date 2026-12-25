@@ -345,12 +345,12 @@ describe('quick menu', () => {
     // Its page can still be loading.
     await expect.poll(color).toBe('rgb(31, 95, 208)')
     // It is only a picture, and the card has one name.
-    expect(await card.getByRole('button').count()).toBe(1)
+    expect(await card.locator(':scope > button').count()).toBe(1)
     await writeFile(join(directory, 'app-button/app-button.css'), (await css('app-button')).replace('background: var(--color-accent)', 'background: red'))
     await expect.poll(color).toBe('rgb(255, 0, 0)')
     // A click anywhere on it opens the component.
     await card.click({ position: { x: 20, y: 20 } })
-    await expect.poll(() => card.getByRole('button').getAttribute('aria-current')).toBe('true')
+    await expect.poll(() => card.locator(':scope > button').getAttribute('aria-current')).toBe('true')
   })
 
   it('leaves the handles free', async () => {

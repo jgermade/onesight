@@ -51,7 +51,7 @@ ul { list-style: none; }
 .side { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 8px; min-height: 0; padding: 10px 0 10px 10px; }
 .side h2 { padding: 10px 12px 6px; font-size: 13px; font-weight: 700; }
 .components { max-height: 34dvh; padding-bottom: 6px; overflow: auto; }
-.components .fixed { position: sticky; z-index: 2; top: 0; background: var(--panel); }
+.components .fixed { position: sticky; z-index: 3; top: 0; background: var(--panel); }
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; padding: 2px 12px 6px; }
 .card { position: relative; min-width: 0; scroll-margin: 90px 0 8px; }
 .thumb {
@@ -62,11 +62,11 @@ ul { list-style: none; }
 .thumb.shown iframe { visibility: visible; }
 /* Also over the page inside. */
 .thumb::after { position: absolute; inset: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(128 132 140 / 0.35); content: ''; }
-.card button { display: block; width: 100%; padding: 3px 2px 0; border: 0; background: none; font-size: 12px; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card > button { display: block; width: 100%; padding: 3px 2px 0; border: 0; background: none; font-size: 12px; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The whole card is the button. */
-.card button::after { position: absolute; z-index: 1; inset: 0 0 18px; border-radius: 8px; content: ''; }
-.card button:hover { color: var(--accent); }
-.card button:hover::after { box-shadow: 0 0 0 2px light-dark(#c3c7cf, #5a5f6b); }
+.card > button::after { position: absolute; z-index: 1; inset: 0 0 18px; border-radius: 8px; content: ''; }
+.card > button:hover { color: var(--accent); }
+.card > button:hover::after { box-shadow: 0 0 0 2px light-dark(#c3c7cf, #5a5f6b); }
 .component[aria-current='true'] { color: var(--accent); font-weight: 600; }
 .component[aria-current='true']::after, .component[aria-current='true']:hover::after { box-shadow: 0 0 0 2px var(--accent); }
 .failing { color: var(--accent); font-weight: 400; }
@@ -518,8 +518,8 @@ a.home-link:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
 .home-colors i { width: 24px; height: 24px; margin-left: -6px; border: 2px solid var(--panel); border-radius: 50%; box-shadow: inset 0 0 0 1px rgb(128 132 140 / 0.35); }
 .home-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; margin-top: 16px; }
 .home-cards .thumb { height: 158px; }
-.home-cards .card button { padding: 8px 2px 0; font-size: 14px; font-weight: 600; }
-.home-cards .card button::after { bottom: 46px; }
+.home-cards .card .opens { padding: 8px 2px 0; font-size: 14px; font-weight: 600; }
+.home-cards .card .opens::after { bottom: 46px; }
 .home-cards small { padding: 0 2px; color: var(--muted); font-size: 12px; }
 .home-add { display: grid; min-height: 158px; }
 .home-add > button { display: grid; height: 158px; place-content: center; gap: 6px; border: 1.5px dashed light-dark(#b9bec7, #5a5f6b); border-radius: 8px; background: none; color: var(--muted); font-weight: 500; }
@@ -529,3 +529,25 @@ a.home-link:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
 .home .naming input { grid-column: 1 / -1; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
 .home .naming .action { padding: 7px 14px; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* To rename and delete, next to what has the name. */
+.tools { display: inline-flex; gap: 2px; }
+.tools button { display: grid; width: 26px; height: 26px; padding: 0; place-items: center; border: 0; border-radius: 7px; background: none; color: var(--muted); }
+.tools button:hover, .tools button:is([aria-expanded='true'], [aria-pressed='true']) { background: var(--accent-soft); color: var(--accent); }
+.card .tools { position: absolute; z-index: 2; top: 5px; right: 5px; border-radius: 8px; background: var(--panel); box-shadow: var(--lift); opacity: 0; }
+.card:is(:hover, :focus-within, .changing) .tools { opacity: 1; }
+.card.changing { grid-column: 1 / -1; }
+.titled { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.changer { position: relative; z-index: 2; display: grid; gap: 8px; margin: 4px 0; padding: 10px; border-radius: 9px; background: var(--surface); }
+.changer :is(input, select) { width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+.changer label { display: grid; gap: 4px; }
+.changer .action { background: var(--panel); }
+.changer .action.primary { background: var(--accent); }
+.changer .buttons { display: flex; gap: 6px; }
+.changer p { overflow-wrap: anywhere; }
+.changer .outside { padding: 7px 9px; border-radius: 7px; background: var(--alert); }
+.notice { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; background: var(--panel); }
+.notice span { flex: 1; }
+.home-brand .naming { grid-template-columns: minmax(180px, 1fr) auto auto; }
+.home-brand .naming input { grid-column: auto; }
+.card.changing > button::after { content: none; }

@@ -2,13 +2,16 @@
 import { computed, nextTick, ref, useId, watch } from 'vue'
 import type { ValueGroup, ValueKind } from './design'
 import { isValueName, kindOf, pixelsIn, resolveValue, shortLength, VALUE_GROUPS } from './design'
-import type { Brand, DesignValue, ValueChange } from './project'
+import type { Brand, DesignValue, NameChange, ValueChange } from './project'
 import AppIcon from './AppIcon.vue'
+import NameChanger from './NameChanger.vue'
 import TypedInput from './TypedInput.vue'
 
 const props = defineProps<{ values: readonly DesignValue[]; brand: Brand | undefined }>()
 const emit = defineEmits<{
   save: [changes: ValueChange[]]
+  /** Changes a name everywhere. */
+  name: [change: NameChange]
   /** Gives a value to the brand. */
   share: [name: string]
   /** A value that is not saved yet, or `undefined` to go back. */
@@ -33,6 +36,24 @@ const chosenName = ref<string>()
 const isOnlyHere = ref(false)
 const chosen = computed(() => shown.value.find(({ name }) => name === chosenName.value))
 const wrong = ref<string>()
+/** Whether the chosen one is getting another name, or going away. */
+const naming = ref<'rename' | 'remove'>()
+function startNaming(what: 'rename' | 'remove'): void {
+  naming.value = naming.value === what ? undefined : what
+}
+function setName(change: NameChange): void {
+  // It stays chosen with its new name, if it is saved.
+  if (change.action === 'rename') renamed = change
+  emit('name', change)
+}
+let renamed: { name: string; to: string } | undefined
+watch(() => props.values, (values) => {
+  if (renamed && chosenName.value === renamed.name && values.some(({ name }) => name === renamed!.to)) chosenName.value = renamed.to
+  renamed = undefined
+}, { flush: 'sync' })
+watch(chosenName, () => { naming.value = undefined })
+/** The ones that can take its place. */
+const othersLike = ({ name, kind }: Shown): string[] => shown.value.filter((item) => item.kind === kind && item.name !== name).map((item) => item.name)
 watch([chosenName, () => props.values], () => { wrong.value = undefined })
 function choose(name: string): void {
   chosenName.value = chosenName.value === name ? undefined : name
@@ -166,7 +187,14 @@ const labelOf = (name: string, prefix: string): string => (name.startsWith(prefi
       </form>
 
       <div v-if="chosen && chosen.kind === group.kind" :key="chosen.name" class="editor" role="group" :aria-label="chosen.name">
-        <strong>{{ chosen.name }}</strong>
+        <div class="titled">
+          <strong>{{ chosen.name }}</strong>
+          <span class="tools">
+            <button type="button" aria-label="Rename" title="Rename" :aria-pressed="naming === 'rename'" @click="startNaming('rename')"><AppIcon name="pencil" /></button>
+            <button v-if="chosen.place !== 'project' || chosen.brandValue === undefined" type="button" aria-label="Delete" title="Delete" :aria-pressed="naming === 'remove'" @click="startNaming('remove')"><AppIcon name="trash" /></button>
+          </span>
+        </div>
+        <NameChanger v-if="naming" :key="naming" kind="value" :name="chosen.name" :what="naming" :others="othersLike(chosen)" @change="setName" @cancel="naming = undefined" />
         <div class="value" :class="{ colored: chosen.kind === 'color' }">
           <label :for="`${id}-now`">Value</label>
           <input
@@ -186,7 +214,6 @@ const labelOf = (name: string, prefix: string): string => (name.startsWith(prefi
         <div class="uses">
           <span class="hint">{{ chosen.uses === 0 ? 'Not used yet.' : `Used ${chosen.uses} ${chosen.uses === 1 ? 'time' : 'times'}.` }}</span>
           <button v-if="chosen.place === 'project' && chosen.brandValue !== undefined" type="button" class="action" @click="remove(chosen)">Back to the brand</button>
-          <button v-else-if="chosen.uses === 0 && chosen.place !== 'brand'" type="button" class="action" @click="remove(chosen)">Remove</button>
         </div>
         <label v-if="chosen.place === 'brand'" class="check"><input v-model="isOnlyHere" type="checkbox">Change it only in this project</label>
         <button v-else-if="brand && chosen.place === 'project'" type="button" class="action" @click="emit('share', chosen.name)">Share it with the brand</button>

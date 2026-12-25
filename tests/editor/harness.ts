@@ -60,7 +60,7 @@ export const open = async (component: string): Promise<void> => {
 }
 export const preview = (selector: string) => page.frameLocator('iframe[title="Preview"]').locator(selector)
 export const selectedNode = () => page.getByRole('treeitem', { selected: true })
-export const componentButton = (name: string) => page.getByRole('list', { name: 'Components' }).getByRole('button', { name })
+export const componentButton = (name: string) => page.getByRole('list', { name: 'Components' }).getByRole('button', { name: new RegExp(`^${name}`) })
 export const marks = () => page.locator('.mark.selection')
 
 /** Clicks in the canvas over an element of the design. */

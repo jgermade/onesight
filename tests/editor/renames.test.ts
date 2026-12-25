@@ -1,0 +1,77 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { expect, it } from 'vitest'
+import { allow, directory, file, open, page, style } from './harness.js'
+
+const inspector = () => page.getByLabel('Inspector')
+const changer = (name: string) => page.getByRole('form', { name })
+const chosen = (name: string) => inspector().getByRole('group', { name, exact: true })
+
+it('renames a value where it is used, and tells what it does not change', async () => {
+  await writeFile(join(directory, 'package.json'), '{}')
+  await mkdir(join(directory, 'src'))
+  await writeFile(join(directory, 'src/page.astro'), '<p style="color: var(--color-accent)">a</p>')
+  await open('app-button')
+  const before = await style('button', 'background-color')
+  await inspector().getByRole('button', { name: '--color-accent', exact: true }).click()
+  await chosen('--color-accent').getByRole('button', { name: 'Rename' }).click()
+  await changer('Rename --color-accent').getByText('src/page.astro').waitFor()
+  await page.keyboard.type('color-main')
+  await page.keyboard.press('Enter')
+  // It is still chosen, with its new name.
+  await chosen('--color-main').waitFor()
+  expect(await file('tokens.css')).toContain('--color-main: #1f5fd0')
+  expect(await file('app-button/app-button.css')).not.toContain('--color-accent')
+  expect(await style('button', 'background-color')).toBe(before)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(() => file('app-button/app-button.css')).toContain('var(--color-accent)')
+})
+
+it('deletes a value that is used, with another one in its place', async () => {
+  allow(/422/)
+  await open('app-button')
+  await inspector().getByRole('button', { name: '--color-accent', exact: true }).click()
+  await chosen('--color-accent').getByRole('button', { name: 'Delete' }).click()
+  const form = changer('Delete --color-accent')
+  const go = form.getByRole('button', { name: 'Replace and delete' })
+  await go.waitFor()
+  expect(await go.isDisabled()).toBe(true)
+  await form.getByLabel('Use in its place').selectOption('--color-text')
+  await go.click()
+  await expect.poll(() => file('tokens.css')).not.toContain('--color-accent')
+  expect(await file('app-button/app-button.css')).toContain('var(--color-text)')
+  await expect.poll(() => chosen('--color-accent').count()).toBe(0)
+})
+
+it('renames a component, and the ones that use it follow', async () => {
+  await open('app-button')
+  const button = page.getByRole('button', { name: 'app-button', exact: true })
+  await button.hover()
+  await page.getByRole('button', { name: 'Rename app-button' }).click()
+  await changer('Rename app-button').getByText('Used in').waitFor()
+  await page.keyboard.type('Main')
+  await changer('Rename app-button').getByText('site-main').waitFor()
+  await page.keyboard.type(' button')
+  await page.keyboard.press('Enter')
+  await page.getByRole('heading', { name: 'main-button', level: 1 }).waitFor()
+  expect(await file('main-button/main-button.html')).toContain('component="main-button"')
+  expect(await file('invoice-table/invoice-table.html')).toContain('<main-button')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('heading', { name: 'app-button', level: 1 }).waitFor()
+  expect(await file('invoice-table/invoice-table.html')).toContain('<app-button')
+})
+
+it('deletes a component that nobody uses, and undo brings it back', async () => {
+  await open('user-list')
+  await page.getByRole('button', { name: 'Delete app-button' }).focus()
+  await page.keyboard.press('Enter')
+  await changer('Delete app-button').getByText('Take it out of there first.').waitFor()
+  expect(await changer('Delete app-button').getByRole('button').allTextContents()).toEqual(['Cancel'])
+  await page.getByRole('button', { name: 'Delete user-list' }).focus()
+  await page.keyboard.press('Enter')
+  await changer('Delete user-list').getByText('Nothing uses it.').waitFor()
+  await changer('Delete user-list').getByRole('button', { name: 'Delete' }).click()
+  await expect.poll(() => page.getByRole('button', { name: 'user-list', exact: true }).count()).toBe(0)
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('heading', { name: 'user-list', level: 1 }).waitFor()
+})

@@ -73,6 +73,9 @@ ones after its own, with an MCP server in each). The logo of the editor goes bac
 a directory with `onesight.json` or with components; its name is the `name` in that file or the one of the
 directory. A project only reads inside its repository: with brands and no repository, it
 writes `onesight.workspace.json` in that directory, which says that its projects may reach all of it.
+A new name for a project or a brand does not move its directory. Deleting one moves it to `.onesight/trash`,
+which is not in git, and "Undo" brings it back; a brand with projects, or a directory with
+files that are not of the design, is not deleted.
 
 To see components as they will look in a site, put an `onesight.json` in the components
 directory. All of it is optional, and nothing in it is exported:
@@ -125,7 +128,13 @@ With nothing selected (the "Design" button), the inspector has the values of the
 colors, spaces, corners, text sizes, fonts, shadows and widths, sorted by what they are and what
 their name says. They are the custom properties of `:root` in `tokens.css` and in the site's own
 styles, and change where they are written; new ones go to `tokens.css`, or to the site's file if
-only the site has values. One in use cannot be removed. The menus and the fields offer them.
+only the site has values. The menus and the fields offer them.
+
+Values and components are renamed and deleted with the pencil and the bin next to them. A new name is written
+everywhere: the project, the styles of its site and, if it is of the brand, all of its projects. A value in
+use is deleted by choosing another one for its place; a component that others use is not deleted.
+Code that is not of onesight is not changed: the form lists the files of the package that have the
+name. "Undo" takes back the whole change, in every project.
 
 Projects can share a brand: a directory with `brand.json` (`{ "name": "Acme" }`) and the same files
 as a components directory, plus `images/`. A project names it in `onesight.json` (`"brand":
