@@ -1,7 +1,7 @@
 import { cp, mkdir, rename, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { RunningServer } from '@onesight/mcp'
-import { startHome } from '@onesight/mcp'
+import type { RunningServer } from '../server/rust.js'
+import { startHome } from '../server/rust.js'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { allow, directory, editorDirectory, file, page, root } from './harness.js'
 

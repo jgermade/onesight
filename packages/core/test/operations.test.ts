@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import type { Operation, ProjectSource } from '../src/index.js'
+import type { Operation, ProjectSource } from './rust.js'
 import {
   OperationError, applyEdits, applyOperations, compileProject, invertEdits, outline, printJson, validateProject,
-} from '../src/index.js'
+} from './rust.js'
 import { loadExamples } from './examples.js'
 
 const examples = loadExamples()

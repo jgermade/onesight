@@ -19,6 +19,7 @@ fn kind_of(name: &str) -> Option<&'static str> {
     Some(match extension(name).as_str() {
         ".html" => "text/html; charset=utf-8",
         ".js" => "text/javascript; charset=utf-8",
+        ".wasm" => "application/wasm",
         ".css" => "text/css; charset=utf-8",
         ".svg" => "image/svg+xml",
         ".woff2" => "font/woff2",

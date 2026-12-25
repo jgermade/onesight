@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { validateProject } from '../src/index.js'
+import { validateProject } from './rust.js'
 import { loadExamples } from './examples.js'
 
 const TYPES = `

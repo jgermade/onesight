@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import type { ModelNode, Node } from '../src/index.js'
-import { compileProject, nodeAt, parse } from '../src/index.js'
+import type { ModelNode, Node } from './rust.js'
+import { compileProject, nodeAt, parse } from './rust.js'
 import { loadExamples } from './examples.js'
 
 const examples = loadExamples()

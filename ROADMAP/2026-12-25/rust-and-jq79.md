@@ -1,4 +1,4 @@
-# Rust and jq79: a second stack until it is the only one
+# Rust and jq79: the only stack
 
 Phase 9. The goal after it is to distribute onesight as a binary, a Docker image and a Helm chart,
 with a `setup.sh` that installs, updates and uninstalls, and also as a package of npm or Cargo for
@@ -9,7 +9,8 @@ local development. That needs one program that runs anywhere, and not Node.
 A strangler fig with a parallel run: the new stack grows next to the old one, both get the
 same input, and the old one is deleted when the new one gives the same output.
 
-- The old stack is the reference. Until the change it only gets fixes, in both stacks.
+- The old stack was the reference. Until the change it only got fixes, in both stacks. The code that its exporters
+  wrote stays as the expected one in the tests.
 - What the user sees does not change until 9e, so its tests are the ones that decide.
 - What jq79 lacks is proposed in its repository, and not worked around here.
 
@@ -19,7 +20,7 @@ same input, and the old one is deleted when the new one gives the same output.
 | 9b. Exporters (done) | Vue, React, Svelte, jq79 and Astro | The code of every example, and of the sites used as test bench, is identical |
 | 9c. Server (done) | Files, HTTP, MCP and `--export`, with the editor in Vue on top | The tests of the editor and of the MCP server pass on it |
 | 9d. Editor (done) | First screen, panels and canvas, in jq79 | The tests of the editor pass on it, with either server |
-| 9e. Change | Node and Vue are deleted | One binary does everything that both programs did |
+| 9e. Change (done) | Node and Vue are deleted | One binary does everything that both programs did |
 
 ```mermaid
 gantt
@@ -29,7 +30,7 @@ gantt
     Exporters :done, b, after a, 5d
     Server    :done, c, after b, 14d
     Editor    :done, d, after c, 30d
-    Change    :e, after d, 3d
+    Change    :done, e, after d, 3d
 ```
 
 ## After the change
@@ -43,8 +44,7 @@ These need decisions that are not taken yet:
 
 ## Risks
 
-- Two stacks for a while: a fix has to be made twice.
-- The size of the core in the browser: 262 KB compressed, and 59 KB in TypeScript. It is
+- The core in the browser is 198 KB compressed, and it was 59 KB in TypeScript. It is
   downloaded once, but it matters if something of it goes to a public page.
 - Screenshots and the accessibility check need Chromium, which is not in the binary: an image of
   Docker has to include it, and it is larger than everything else. The program drives it through a

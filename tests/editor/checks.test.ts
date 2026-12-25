@@ -1,7 +1,7 @@
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { beforeAll, expect, it } from 'vitest'
-import { buildPages } from '../../packages/mcp/build-page.js'
+import { buildPages } from '../../packages/render/build-page.js'
 import { directory, file, open, page, pagesDirectory, selectedNode } from './harness.js'
 
 beforeAll(() => buildPages(pagesDirectory), 60_000)

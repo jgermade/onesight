@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ProjectSource } from '../src/index.js'
-import { compileProject, extendToRichText, isSafeAddress, richTextProblem, scopeCss, validateProject } from '../src/index.js'
+import type { ProjectSource } from './rust.js'
+import { compileProject, extendToRichText, isSafeAddress, richTextProblem, scopeCss, validateProject } from './rust.js'
 
 const project = (html: string, props: unknown, types = ''): ProjectSource => ({
   types, tokens: '', components: { 'x-a': { html, css: '', fixtures: JSON.stringify({ default: { props } }) } },

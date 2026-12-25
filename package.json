@@ -5,23 +5,19 @@
   "workspaces": [
     "packages/core",
     "packages/render",
-    "packages/export-vue",
-    "packages/export-react",
-    "packages/export-svelte",
-    "packages/export-jq79",
-    "packages/export-astro",
-    "packages/editor",
-    "packages/mcp"
+    "packages/editor"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
+    "core": "rust/build.sh",
     "check": "npm run check --workspaces && tsc -p tests/tsconfig.json",
     "test": "vitest run",
-    "build": "npm run build --workspaces"
+    "build": "npm run build --workspaces --if-present"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@sveltejs/vite-plugin-svelte": "^7.4.0",
     "@types/node": "^22.20.8",
     "@types/react": "^19.3.4",
@@ -37,6 +33,6 @@
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "vue": "^3.5.48",
-    "vue-tsgo": "0.3.0"
+    "yaml": "^2.9.1"
   }
 }

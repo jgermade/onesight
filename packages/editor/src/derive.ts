@@ -59,3 +59,9 @@ export const derivedIn = (onEnd: (stop: () => void) => unknown) => <T>(get: () =
   return result
 }
 export const derived = derivedIn(() => {})
+
+export function cell<T>(): Cell<T | undefined>
+export function cell<T>(value: T): Cell<T>
+export function cell<T>(value?: T): Cell<T | undefined> {
+  return new Cell(value)
+}

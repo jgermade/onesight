@@ -1,6 +1,6 @@
 import type { CompiledProject, DataPath, ListChange, NodePath, Operation, ProjectDiagnostic, ProjectSource } from '@onesight/core'
 import { compileProject, readContent } from '@onesight/core'
-import { cell, derived } from './state'
+import { cell, derived } from './derive'
 
 /** The site that the components are for. */
 export interface Site {

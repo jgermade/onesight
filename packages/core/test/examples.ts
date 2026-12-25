@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
-import type { ComponentSource, ProjectSource } from '../src/index.js'
+import type { ComponentSource, ProjectSource } from './rust.js'
 
 const root = new URL('../../../examples/', import.meta.url)
 const read = (path: string): string => readFileSync(new URL(path, root), 'utf8')

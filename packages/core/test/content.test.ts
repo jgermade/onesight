@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ProjectSource } from '../src/index.js'
-import { readFixtures, resolveFixture, sourceOf, validateProject } from '../src/index.js'
+import type { ProjectSource } from './rust.js'
+import { readFixtures, resolveFixture, sourceOf, validateProject } from './rust.js'
 
 const facts = [{ label: 'Años', value: '20' }]
 function project(props: unknown, en: unknown = { title: 'Hello', facts }): ProjectSource {

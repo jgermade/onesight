@@ -1,4 +1,4 @@
-//! The protocol itself. What each tool does is in the tests in TypeScript.
+//! The protocol itself. What each tool does is in `tests/server`.
 
 use std::sync::Arc;
 

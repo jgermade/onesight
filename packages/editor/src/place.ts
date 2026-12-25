@@ -1,6 +1,6 @@
 import type { CompiledProject, NodePath } from '@onesight/core'
 import { DEFAULT_SLOT, VOID_ELEMENTS, indexedChildren } from '@onesight/core'
-import { cell } from './state'
+import { cell } from './derive'
 import { contains, nodeOf } from './tree'
 
 /** What is being dragged: a node of the document, or new markup. */

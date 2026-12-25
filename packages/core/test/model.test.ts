@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { ModelNode } from '../src/index.js'
-import { checkCss, compileProject, compileStatic, printAccess, scopeCss, selectorsMatching } from '../src/index.js'
+import type { ModelNode } from './rust.js'
+import { checkCss, compileProject, compileStatic, printAccess, scopeCss, selectorsMatching } from './rust.js'
 import { loadExamples } from './examples.js'
 
 /** Compact notation: text as is, elements as `<name …>`. */

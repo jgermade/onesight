@@ -17,8 +17,7 @@ exports to several frameworks.
 - The format is the single source of truth; export is one-way.
 - Vue and React are the first exporters.
 - Files inside the repository are the source of truth, also with a server.
-- TypeScript monorepo with npm workspaces and Vitest; editor in Vue + Vite. A stack in Rust and
-  jq79 is being built next to it, and this one only gets fixes until then.
+- Core, exporters and server in Rust; editor in jq79. The first stack, in TypeScript and Vue, was replaced.
 
 ## Architecture
 
@@ -44,7 +43,7 @@ The format is specified in [`docs/format.md`](../../docs/format.md).
 | 6. Pages | Sections of an Astro site, with its content: see [`pages.md`](./pages.md) | The home page of `igermade-web` is edited in onesight |
 | 7. Direct editing | Handles, keys and zoom in the canvas: see [`direct-editing.md`](./direct-editing.md) | A box is adjusted without going to the panel |
 | 8. Design system | Values, brands and a first page from nothing: see [`design-system.md`](./design-system.md) | Two sites share the elements of one brand |
-| 9. Rust and jq79 | A second stack next to this one, until it takes its place: see [`rust-and-jq79.md`](./rust-and-jq79.md) | The tests of this stack pass on the other, and Node and Vue are deleted |
+| 9. Rust and jq79 (done) | A second stack that took the place of the first one: see [`rust-and-jq79.md`](./rust-and-jq79.md) | The tests of the first stack pass on it, and Node and Vue are deleted |
 
 The MCP comes before the editor because it is cheaper and exercises the operations.
 
@@ -83,7 +82,7 @@ gantt
     Start from nothing   :done, f8d, after f8c, 1d
     section Rust and jq79
     Core, exporters and server in Rust :done, f9a, after f8d, 22d
-    Editor in jq79, and the change     :f9b, after f9a, 36d
+    Editor in jq79, and the change     :done, f9b, after f9a, 36d
 ```
 
 Durations are indicative and were not re-estimated after composition was added, which

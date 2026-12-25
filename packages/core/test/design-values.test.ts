@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countUses, designValues, setDesignValue } from '../src/index.js'
+import { countUses, designValues, setDesignValue } from './rust.js'
 
 const css = `/* Brand */
 :root {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bundleCss } from '../src/index.js'
+import { bundleCss } from './rust.js'
 
 async function bundle(files: Record<string, string>): Promise<{ css: string; problems: string[] }> {
   const problems: string[] = []

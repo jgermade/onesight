@@ -19,7 +19,7 @@ fn main() -> io::Result<()> {
     }
     code.push_str("];\n");
     for (name, file) in [("PAGE", "page.js"), ("CHECK", "check-page.js")] {
-        let path = packages.join("mcp/dist").join(file);
+        let path = packages.join("render/dist").join(file);
         println!("cargo::rerun-if-changed={}", path.display());
         let text = if path.exists() { format!("include_str!({path:?})") } else { "\"\"".into() };
         let _ = writeln!(code, "pub static {name}: &str = {text};");

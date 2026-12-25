@@ -67,8 +67,3 @@ export const VOID_ELEMENTS: ReadonlySet<string> = new Set([
 export function getAttribute(element: ElementNode, name: string): Attribute | undefined {
   return element.attributes.find((attribute) => attribute.name === name)
 }
-
-/** Whitespace and comments: nothing that the component renders by itself. */
-export function isBlank(node: Node): boolean {
-  return node.type === 'comment' || (node.type === 'text' && /^[ \t\r\n\f\uFEFF]*$/.test(node.value))
-}

@@ -1,5 +1,5 @@
-//! For the tests that are written in TypeScript, which check this server as they checked the
-//! one before it: `js/index.ts` starts this program and calls its functions. Each line of the
+//! For the tests that are written in TypeScript: `tests/server/rust.ts` starts this program and
+//! calls its functions. Each line of the
 //! input is `{ "id", "name", "arguments" }`, and each one of the output `{ "id", "value" }` or
 //! `{ "id", "error": { "name", "message" } }`.
 

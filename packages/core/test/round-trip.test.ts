@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Node } from '../src/index.js'
-import { FormatError, parse, positionAt, serialize } from '../src/index.js'
+import type { Node } from './rust.js'
+import { FormatError, parse, positionAt, serialize } from './rust.js'
 import { loadExamples } from './examples.js'
 
 const examples = Object.entries(loadExamples().components)

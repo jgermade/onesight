@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { extendToRichText, scopeCss } from '../src/index.js'
+import { extendToRichText, scopeCss } from './rust.js'
 
 it.each([
   ['.a .b', '.a .b[data-c-x-y]'],

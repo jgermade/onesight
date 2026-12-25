@@ -16,72 +16,52 @@ The product name is pending; `onesight` is the repository name.
 Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) and 4
 (editor) are complete. Phase 5 (Svelte and jq79 exporters) is done except for one
 thing: in jq79, slots in a table need a version later than 0.9.2, not released yet. Of phase 6 (pages), 6a (site settings)
-and 6b (content) are done.
+and 6b (content) are done. Phase 9 (everything in Rust and jq79) is complete.
 
 ## Stack
 
-TypeScript monorepo with npm workspaces, Vitest for tests, Node 22 or later. The editor
-uses Vue + Vite. Components are files in the repository; there is no remote backend.
+A Cargo workspace in `rust/` (tested with Rust 1.97) and npm workspaces in `packages/` (Node 22 or later, only to
+build and test). The result is one program, `onesight`, with the editor inside. Components are files in the
+repository; there is no remote backend.
 
-`core` has no file system access: callers pass it text. Its only runtime dependencies are
-`postcss` and `postcss-selector-parser`; `render` and the exporters only depend on `core`.
-`mcp` also depends on `@modelcontextprotocol/sdk`, `yaml`, `zod` and `playwright`. The version of
-`playwright` is exact because each one needs its own build of Chromium. Its accessibility
-checks come from `@a11y-checker/sdk`, a project of the same author, bundled in the build.
-`editor` is a static page that `mcp` serves; its dependencies, and the font Onest, are bundled in the build.
-Vue, React, Svelte, jq79, Vite and Playwright are development dependencies of the root.
-
-`rust/` has the stack that will take the place of this one: see `rust-and-jq79.md` in the current
-plan. Until then a fix goes in both. `rust/core` is `core` in Rust, `rust/export` has the exporters,
-`rust/wasm` makes both available to JavaScript, and `rust/server` is `mcp`: one program, `onesight`,
-with the options of the one in Node and the editor inside.
+- `rust/core` has no file system access: callers pass it text. `rust/export` has the exporters, `rust/server` is the
+  program, and `rust/wasm` makes the core available to JavaScript. The dependencies are the ones that
+  [`deploymatic`](https://github.com/jgermade/deploymatic) uses where both need the same.
+- `packages/core` is that core in JavaScript: its types and a thin layer over the WebAssembly. `packages/render` shows a
+  component in a page, and has the scripts that the program runs in Chromium. `packages/editor` is the editor, in
+  jq79 and TypeScript with Vite.
+- The accessibility checks come from `@a11y-checker/sdk`, a project of the same author. It, the font Onest and jq79 are bundled in the build.
+- Vue, React, Svelte and Astro are only in the tests, which run the exported code in each one. The version of
+  `playwright` is exact because each one needs its own build of Chromium.
 
 ## Commands
 
+It needs the target `wasm32-unknown-unknown` and `wasm-bindgen-cli`, of the version in `rust/Cargo.lock`. In this order:
+
 ```sh
 npm install
-npm run check   # type-check every package
-npm test        # all tests
-npm run build   # packages/*/dist
+npm run core                         # rust/build.sh: the core in WebAssembly, which the rest needs
+npm run check                        # type-check every package
+npm run build                        # the editor and the scripts that go in the program
+cd rust && cargo build --examples    # what the tests in JavaScript call
+npm test                             # all tests
+cd rust && cargo build --release     # rust/target/release/onesight
 ```
 
-For the stack in Rust (tested with Rust 1.97, with the target `wasm32-unknown-unknown`, and
-`wasm-bindgen-cli` of the version in `rust/Cargo.lock`), inside `rust/`:
+And inside `rust/`:
 
 ```sh
 cargo clippy --all-targets   # no warnings
 cargo fmt --check
 cargo test
-./build.sh                   # rust/target/js, for the tests in JavaScript
 ```
 
-After `build.sh`, `ONESIGHT_CORE=rust npx vitest run packages tests/parity` runs the same tests on that
-core and its exporters, and `tests/cores` compares both stacks (`SEED` and `ROUNDS` change its input, and
-`PROJECT` is another directory of components for the exporters).
+Without `npm run build` the program compiles anyway, and says what it lacks when it is needed.
+`rust/export/tests/expected` has the code that the exporters must write. After a change on purpose,
+`UPDATE=1 cargo test -p onesight-export` writes it again: read the difference before the commit.
 
-```sh
-npm run build                             # the editor and the scripts that go in the program
-cd rust && cargo build --release          # rust/target/release/onesight
-cd rust && cargo build --examples         # what the tests in JavaScript call
-ONESIGHT_SERVER=rust npx vitest run packages/mcp tests/editor
-```
-
-The last one runs the same tests on the server in Rust. It drives Chromium itself: the one of
-`ONESIGHT_BROWSER`, the one of Playwright or one that is installed. Without `npm run build` it compiles
-anyway, and says what it lacks when it is needed.
-
-The editor is also written in jq79, in `packages/editor` too (`*.html` in `src/`, next to the `*.vue`), and it is
-the one that stays. `ONESIGHT_EDITOR=jq79` builds it in place of the one in Vue, and works for the tests as well. A
-change goes to both until the one in Vue is deleted. `./state` is `state.ts` for Vue and `state.jq79.ts` for jq79; the other modules are shared.
-
-```bash
-ONESIGHT_EDITOR=jq79 npx vitest run tests/editor
-```
-
-Packages declare an `onesight-source` export condition, so checks and tests need no build.
-`vue-tsgo` checks the `.vue` files, because `vue-tsc` does not work with TypeScript 7. It
-does not check assignments inside template events (`@select="selected = 5"`): call a
-function there instead.
+The files `*.html` of the editor are components of jq79. `npm run check` does not see their types yet, because
+`jq79-check` is not published.
 `tests/` needs Chromium: run `npx playwright install chromium` once if it is missing.
 `tests/parity` writes the exported code to `.tmp/parity/`.
 
@@ -89,21 +69,21 @@ To use the MCP server from Claude Code, build it and register it with a componen
 directory:
 
 ```sh
-claude mcp add onesight -- node "$PWD/packages/mcp/dist/cli.js" "$PWD/examples"
+claude mcp add onesight -- "$PWD/rust/target/release/onesight" "$PWD/examples"
 ```
 
 To use the editor, start it and open the address that it prints. The same process has the
 MCP server over HTTP:
 
 ```sh
-node packages/mcp/dist/cli.js examples --editor
+rust/target/release/onesight examples --editor
 claude mcp add --transport http onesight http://127.0.0.1:4310/mcp
 ```
 
 With several projects, start the screen that has them all, from the directory above them:
 
 ```sh
-node packages/mcp/dist/cli.js ~/designs --home
+rust/target/release/onesight ~/designs --home
 ```
 
 It shows each brand with its projects, creates both, and opens each one in its own editor and port (the
@@ -139,7 +119,7 @@ directory. All of it is optional, and nothing in it is exported:
 To write that code once, for example before the build of the site in CI:
 
 ```sh
-node packages/mcp/dist/cli.js examples --export
+rust/target/release/onesight examples --export
 ```
 
 Paths are relative to that directory and cannot leave the repository.
@@ -201,8 +181,8 @@ photo of more than 300 KB is saved as WebP, 800 and 1600 pixels wide at most.
 The border can be changed in one side, and the corners one by one.
 
 "Check" runs the accessibility check of the `check_accessibility` tool with every example, again
-after each change, and a click on a problem goes to its element. It needs the browser of
-Playwright, like the tool.
+after each change, and a click on a problem goes to its element. It needs Chromium,
+like the tool.
 
 The background can also have an image of the site, with how it fills the element and from where,
 or a gradient. In the bar of the gradient, a click adds a color, pulling moves it, and Delete
@@ -243,23 +223,22 @@ the part that decides it at this width changes.
 With the focus on a handle, the arrows change it by 1 and Page Up and Page Down by 10.
 
 With `--out <directory>` the `export` tool writes there; without it, it returns the code.
-`screenshot` and `check_accessibility` need Chromium (`npx playwright install chromium`) and
-have no network access.
+`screenshot` and `check_accessibility` need Chromium: the one of `ONESIGHT_BROWSER`, the one of Playwright or one
+that is installed. The program drives it itself, and the pages have no network access.
 
-The verification commands are `check`, `test` and `build`, and the ones of `rust/` when it changes.
+The verification commands are `check`, `build` and `test`, and the ones of `rust/`.
 
 ## Boundaries
 
 | Package | Responsibility | May depend on |
 |---|---|---|
-| `core` | Parser, AST, validation, serializer, model, scoped CSS, operations | nothing in the repo |
-| `render` | AST + fixtures → DOM | `core` |
-| `export-vue`, `export-react`, `export-svelte`, `export-jq79`, `export-astro` | AST → code | `core` |
-| `editor` | Iframe canvas, selection layer, panels | `core`, `render`, exporters |
-| `mcp` | Tools over `core`, and the only file system access | `core`, `render`, exporters, the built `editor` |
-
-In `rust/`, `core` depends on nothing in the repo, `export` on `core`, and `wasm` and `server` on both. Only `server` has file system access. Its dependencies are the ones
-that [`deploymatic`](https://github.com/jgermade/deploymatic) uses where both need the same.
+| `rust/core` | Parser, AST, validation, serializer, model, scoped CSS, operations | nothing in the repo |
+| `rust/export` | Model → code of each framework | `rust/core` |
+| `rust/wasm` | The core for JavaScript. The exporters only for the tests | `rust/core`, `rust/export` |
+| `rust/server` | Command line, HTTP and MCP, and the only file system access | `rust/core`, `rust/export`, the build of `render` and `editor` |
+| `packages/core` | Types, and calls to `rust/wasm`. No rule of the format is written again here | `rust/wasm` |
+| `packages/render` | Model + fixtures → DOM | `packages/core` |
+| `packages/editor` | Iframe canvas, selection layer, panels | `packages/core`, `packages/render` |
 
 Ask before: adding a dependency, adding syntax to the format, or adding a package.
 

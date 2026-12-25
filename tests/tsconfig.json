@@ -1,11 +1,9 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "noEmit": true,
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "types": ["node"],
-    "customConditions": ["onesight-source"],
     "skipLibCheck": true
   },
-  "include": ["."]
+  "include": [".", "../packages/core/src/wasm/files.d.ts", "../packages/editor/src/*.d.ts"]
 }

@@ -10,7 +10,7 @@
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noUnusedLocals": true,
-    "declaration": true,
+    "noEmit": true,
     "types": []
   }
 }

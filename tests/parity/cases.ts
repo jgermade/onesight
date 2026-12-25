@@ -1,5 +1,5 @@
 import type { ComponentSource, ProjectSource } from '@onesight/core'
-import { printType, validateProject } from '@onesight/core'
+import { printType, validateProject } from '../../packages/core/test/rust.js'
 
 export interface Case {
   readonly title: string

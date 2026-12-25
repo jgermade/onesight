@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { styleRules } from '../src/index.js'
+import { styleRules } from './rust.js'
 
 it('lists the rules that setStyle can change', () => {
   const css = `.a,\n.b { color: red; }

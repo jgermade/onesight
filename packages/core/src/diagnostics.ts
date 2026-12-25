@@ -16,9 +16,3 @@ export class FormatError extends Error {
     this.diagnostic = span ? { code, message, span } : { code, message }
   }
 }
-
-/** One-based line and column of an offset. */
-export function positionAt(source: string, offset: number): { line: number; column: number } {
-  const lines = source.slice(0, offset).split(/\r\n|\r|\n/)
-  return { line: lines.length, column: lines[lines.length - 1]!.length + 1 }
-}

@@ -1,6 +1,6 @@
 [package]
 name = "onesight-wasm"
-description = "The core for JavaScript: the editor, and the tests that both cores share."
+description = "The core for JavaScript: the editor and the tests."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -9,8 +9,8 @@ publish.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-# Only the server exports, so the browser does not download it.
-export = ["dep:onesight-export"]
+# The exporters and what only the server uses, so that the tests in JavaScript reach them.
+tests = ["dep:onesight-export"]
 
 [dependencies]
 onesight-core.workspace = true

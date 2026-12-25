@@ -1,4 +1,4 @@
-//! Places in a file that are easy to get wrong. What each function does is in the tests in TypeScript.
+//! Places in a file that are easy to get wrong. What each function does is in `tests/server`.
 
 use onesight_core::content::ListChange;
 use onesight_server::yaml::{read, replace_item, replace_value};

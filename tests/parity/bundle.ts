@@ -39,7 +39,7 @@ export async function bundle(target: Target, directory: string, entry: string): 
     configFile: false,
     logLevel: 'error',
     plugins: [vue(), ...(target === 'svelte' ? [svelte({ configFile: false, compilerOptions: { dev: true } })] : []), ...(target === 'jq79' ? [jq79()] : [])],
-    resolve: { conditions: ['onesight-source', 'module', 'browser', 'import', 'default'] },
+    resolve: { conditions: ['onesight-inline', 'module', 'browser', 'import', 'default'] },
     // Development builds, so that the frameworks report their warnings.
     mode: 'development',
     define: { 'process.env.NODE_ENV': '"development"' },

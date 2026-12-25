@@ -1,4 +1,4 @@
-//! What only Rust can check. The behavior is in `packages/core/test`, which both cores pass.
+//! What only Rust can check. The behavior is in `packages/core/test`.
 #![allow(clippy::unwrap_used)]
 
 use indexmap::IndexMap;

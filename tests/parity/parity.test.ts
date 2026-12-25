@@ -1,16 +1,11 @@
 import { execFileSync } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { compileProject } from '@onesight/core'
-import { exportAstro } from '@onesight/export-astro'
-import { exportJq79 } from '@onesight/export-jq79'
-import { exportReact } from '@onesight/export-react'
-import { exportSvelte } from '@onesight/export-svelte'
-import { exportVue } from '@onesight/export-vue'
 import type { Browser, Page as BrowserPage } from 'playwright'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadExamples } from '../../packages/core/test/examples.js'
+import { compileProject, exportTo } from '../../packages/core/test/rust.js'
 import type { Target } from './bundle.js'
 import { buildAstro, bundle, jq79Entry, previewEntry, reactEntry, root, svelteEntry, vueEntry, writeFiles } from './bundle.js'
 import { withCases } from './cases.js'
@@ -25,11 +20,11 @@ const { project, cases } = withCases({
 const compiled = compileProject(project)
 if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics, null, 2))
 const events = Object.fromEntries([...compiled.project.components].map(([name, model]) => [name, [...model.events.keys()]]))
-const vue = exportVue(compiled.project)
-const react = exportReact(compiled.project)
-const svelte = exportSvelte(compiled.project)
-const jq79 = exportJq79(compiled.project)
-const astro = exportAstro(compiled.project)
+const vue = exportTo('vue', project)
+const react = exportTo('react', project)
+const svelte = exportTo('svelte', project)
+const jq79 = exportTo('jq79', project)
+const astro = exportTo('astro', project)
 const TARGETS: readonly Target[] = ['preview', 'vue', 'react', 'svelte', 'jq79', 'astro']
 
 /** Slots in a table need a version of jq79 later than 0.9.2. With it, this set can be empty. */
@@ -237,7 +232,7 @@ describe('exported code', () => {
       'x-names: "p:first-child::before" depends on what is next to the component, which in jq79 has a box of its own.',
     ])
     const fixtures = JSON.stringify({ default: { props: {} } })
-    const result = compileProject({
+    const strange = {
       types: '',
       tokens: '',
       components: {
@@ -250,12 +245,11 @@ describe('exported code', () => {
           fixtures,
         },
       },
-    })
-    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
-    expect(exportVue(result.project).warnings).toEqual([
+    }
+    expect(exportTo('vue', strange).warnings).toEqual([
       'x-parent: in Vue, ".c" may also style the root element of x-child.',
     ])
-    expect(exportReact(result.project).warnings).toEqual([
+    expect(exportTo('react', strange).warnings).toEqual([
       'x-parent: React fires "change" on <input> with every keystroke; "a" is called more often.',
       'x-parent: React has no "fullscreenchange" event; "b" is never called from <i>.',
     ])

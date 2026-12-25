@@ -1,5 +1,4 @@
-import { createApp } from 'vue'
-import HomePage from './HomePage.vue'
+import HomePage from './HomePage.html'
 import './style.css'
 
-createApp(HomePage).mount('#app')
+HomePage.mount('#app')

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseProps, parseTypes, printType } from '../src/index.js'
+import { parseProps, parseTypes, printType } from './rust.js'
 
 describe('parseProps', () => {
   it('reads names, types, defaults and optional marks', () => {
