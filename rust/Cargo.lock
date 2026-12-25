@@ -582,6 +582,7 @@ dependencies = [
  "indexmap",
  "onesight-core",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

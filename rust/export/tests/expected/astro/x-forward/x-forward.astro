@@ -1,0 +1,26 @@
+---
+// Generated from x-forward.html. Do not edit.
+import XBox from '../x-box/x-box.astro'
+import XField from '../x-field/x-field.astro'
+import './x-forward.css'
+
+interface Props {
+  event: string
+  value: string
+}
+
+const { event, value } = Astro.props
+---
+
+<div data-c-x-forward=""
+  ><XBox>
+    <Fragment slot="icon"
+      ><slot name="icon">{event}</slot
+    ></Fragment>
+    <Fragment
+      ><slot></slot
+    ></Fragment>
+  </XBox
+  ><XField value={value} text="plain"
+  /><input type="text" value={value} data-c-x-forward=""
+/></div>

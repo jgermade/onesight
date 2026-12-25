@@ -1,0 +1,23 @@
+---
+// Generated from x-blocks.html. Do not edit.
+import type { RichBlocks, RichText } from '../types'
+import './x-blocks.css'
+
+interface Props {
+  body: RichBlocks
+  title: RichText
+  more?: RichBlocks
+}
+
+const { body, title, more } = Astro.props
+---
+
+<article data-c-x-blocks=""
+  ><h2 data-c-x-blocks="rich" set:html={title}
+  /><div class="body" data-c-x-blocks="blocks" set:html={body}
+  /><section data-c-x-blocks="blocks" set:html={more ?? ''}
+  /><p data-c-x-blocks="">own{' '}<em data-c-x-blocks="">em</em></p
+  ><ul data-c-x-blocks=""
+    ><li data-c-x-blocks="">own</li
+  ></ul
+></article>

@@ -1,4 +1,4 @@
-//! The code itself is compared with the one of the exporters in TypeScript, in `tests/cores`.
+//! The names of the files and of the markup. The code itself is in `code.rs`.
 #![allow(clippy::unwrap_used)]
 
 use indexmap::IndexMap;

@@ -1,0 +1,60 @@
+---
+// Generated from x-compose.html. Do not edit.
+import type { Person } from '../types'
+import XBox from '../x-box/x-box.astro'
+import './x-compose.css'
+
+interface Props {
+  people: Person[]
+  show: boolean
+  label?: string
+}
+
+const { people, show, label } = Astro.props
+---
+
+<div class="compose" data-c-x-compose=""
+  ><XBox
+  /><XBox>
+    <Fragment
+      >{show ? <Fragment>shown</Fragment> : null
+    }</Fragment>
+  </XBox
+  ><XBox>
+    <Fragment>{label}</Fragment>
+  </XBox
+  ><XBox>
+    <Fragment slot="icon"></Fragment>
+  </XBox
+  ><XBox>
+    <Fragment slot="icon"
+      >{show ? <i data-c-x-compose="">mine</i> : null
+    }</Fragment>
+  </XBox
+  ><XBox>
+    <Fragment
+      ><slot name="inner"></slot
+    ></Fragment>
+  </XBox
+  ><XBox>
+    <Fragment
+      ><slot>own fallback</slot
+    ></Fragment>
+  </XBox
+  ><XBox open={true} count={7} tone="b">
+    <Fragment slot="icon"><i data-c-x-compose="">mine</i>{' '}and text</Fragment>
+    <Fragment>{' '}Some{' '}<i data-c-x-compose="">content</i></Fragment>
+  </XBox
+  >{people.map((person) => (
+    <Fragment
+      ><XBox open={show}>
+        <Fragment>{person.name}</Fragment>
+      </XBox
+      >{person.tags?.map((tag) => (
+        <XBox>
+          <Fragment>{tag}</Fragment>
+        </XBox>
+      ))
+    }</Fragment>
+  ))
+}</div>

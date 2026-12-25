@@ -1,0 +1,43 @@
+<!-- Generated from tab-bar.html. Do not edit. -->
+
+<script :setup="{ label, tabs, orientation = 'horizontal' }"></script>
+
+<nav class="tabs" :aria-label="label" :data-orientation="orientation" data-c-tab-bar=""
+  ><button
+    :each="tab in tabs"
+    :key="tab.id"
+    type="button"
+    class="tab"
+    :aria-pressed="tab.active"
+    @click="$emit('select', tab.id)"
+    data-c-tab-bar=""
+  >{{ tab.label }} <span :if="tab.badge" class="badge" data-c-tab-bar="">{{ tab.badge }}</span></button
+  ><slot.actions></slot.actions
+></nav>
+
+<style>
+.tabs[data-c-tab-bar] {
+  display: flex;
+  gap: var(--space-1);
+  font-family: var(--font);
+}
+.tabs[data-orientation='vertical'][data-c-tab-bar] {
+  flex-direction: column;
+}
+.tab[data-c-tab-bar] {
+  border: 0;
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tab[aria-pressed='true'][data-c-tab-bar] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.badge[data-c-tab-bar] {
+  font-size: 0.8em;
+}
+</style>

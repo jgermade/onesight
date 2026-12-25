@@ -1,0 +1,18 @@
+<!-- Generated from x-forward.html. Do not edit. -->
+
+<script :setup="{ event, value }">
+  const XBox = await import('../x-box/x-box.html')
+  const XField = await import('../x-field/x-field.html')
+</script>
+
+<div data-c-x-forward=""
+  ><XBox @toggle.stop="$emit('open', value)"><template :slot.icon
+      ><slot.icon>{{ event }}</slot.icon
+    ></template><slot></slot></XBox
+  ><XField :props="{ value: value, text: 'plain' }" @page-change.stop="$emit('open', $event.detail)"></XField
+  ><input
+    type="text"
+    :value="value"
+    @input="$emit('typed', $event.currentTarget.value)"
+    data-c-x-forward=""
+></div>

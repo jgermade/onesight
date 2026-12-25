@@ -1,0 +1,20 @@
+<!-- Generated from x-text.html. Do not edit. -->
+
+<script :setup="{ person, zero, empty, missing }"></script>
+
+<div data-c-x-text=""><p data-c-x-text="">{{ person.name }} <b data-c-x-text="">bold</b><i data-c-x-text="">italic</i> <u data-c-x-text="">under</u> tail </p
+  ><p data-c-x-text="">a b&nbsp;&nbsp;c {x} {{ '{\{' }} y &lt;z> &amp;amp; "q" 'r' \n</p
+  ><p title="&quot;a&quot; &amp;lt; {b} \ 'c'" data-c-x-text="">[{{ zero }}][{{ empty }}][{{ missing }}][{{ missing?.length }}]</p
+  ><p data-c-x-text="">{{ person.boss?.name }} {{ person.boss?.boss?.name }} {{ person.boss?.tags?.length }}</p
+  ><pre data-c-x-text="">  kept   as
+    written {{ person.name }}
+  <b data-c-x-text=""> in  bold </b>
+</pre
+  ><b :if="zero" data-c-x-text="">never</b
+  >{{ !zero ? 'text only ' : '' }}{{ !zero ? zero : '' }}<b :if="missing?.length" data-c-x-text="">never</b
+  ><b :each="tag in person.tags" :key="tag" data-c-x-text="">{{ tag }}</b
+  >{{ (person.boss?.tags ?? []).map((tag) => `${tag ?? ''}, `).join('') }}</div>
+
+<style>
+pre[data-c-x-text] { background: #eee } p b[data-c-x-text] { color: blue }
+</style>

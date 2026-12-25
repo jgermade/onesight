@@ -1,0 +1,2 @@
+/* Generated from x-terms.css. Do not edit. */
+dt:is([data-c-x-terms], [data-c-x-terms='blocks'] *) { color: red } dd > a:is([data-c-x-terms], [data-c-x-terms='blocks'] *) { color: teal }

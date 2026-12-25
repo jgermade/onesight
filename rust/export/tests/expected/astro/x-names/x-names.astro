@@ -1,0 +1,19 @@
+---
+// Generated from x-names.html. Do not edit.
+import type { XBox as XBoxType } from '../types'
+import XBox from '../x-box/x-box.astro'
+import './x-names.css'
+
+interface Props {
+  box: XBoxType
+  quote?: 'it' | 'a b'
+}
+
+const { box, quote = 'a b' } = Astro.props
+---
+
+<p data-quote={quote} data-c-x-names=""
+  ><XBox>
+    <Fragment>{box.id}</Fragment>
+  </XBox
+></p>

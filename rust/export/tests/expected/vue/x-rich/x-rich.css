@@ -1,0 +1,1 @@
+.rich em, :global(.rich em:is([data-c-x-rich='rich'] *)) { color: red } .title > strong, h3 a:hover, .rich a, :global(.title > strong:is([data-c-x-rich='rich'] *)), :global(h3 a:is([data-c-x-rich='rich'] *):hover), :global(.rich a:is([data-c-x-rich='rich'] *)) { color: green; letter-spacing: 2px } em::after, :global(em:is([data-c-x-rich='rich'] *)::after) { content: '!' }

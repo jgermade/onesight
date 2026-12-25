@@ -1,0 +1,20 @@
+/* Generated from text-field.css. Do not edit. */
+.field[data-c-text-field] {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--color-text);
+  font-family: var(--font);
+}
+.field input[data-c-text-field] {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-2);
+  font: inherit;
+}
+.mark[data-c-text-field] {
+  color: var(--color-muted);
+}
+.error[data-c-text-field] {
+  margin: 0;
+  color: var(--color-danger);
+}

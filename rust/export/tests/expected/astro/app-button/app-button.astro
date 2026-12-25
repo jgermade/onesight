@@ -1,0 +1,22 @@
+---
+// Generated from app-button.html. Do not edit.
+import './app-button.css'
+
+interface Props {
+  variant?: 'primary' | 'secondary'
+  size?: 'sm' | 'md'
+  disabled?: boolean
+}
+
+const { variant = 'primary', size = 'md', disabled = false } = Astro.props
+---
+
+<button
+  type="button"
+  class="button"
+  data-variant={variant}
+  data-size={size}
+  disabled={disabled}
+  data-c-app-button=""
+  ><slot>Button</slot
+></button>

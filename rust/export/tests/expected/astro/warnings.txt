@@ -1,0 +1,11 @@
+app-button: Astro has no events; "press" needs a script of the page.
+invoice-table: Astro has no events; "remove" needs a script of the page.
+tab-bar: Astro has no events; "select" needs a script of the page.
+text-field: Astro has no events; "change", "leave" needs a script of the page.
+user-list: Astro has no events; "select" needs a script of the page.
+x-box: Astro has no events; "toggle", "step" needs a script of the page.
+x-attributes: Astro has no events; "a", "b", "c" needs a script of the page.
+x-form: Astro has no events; "save", "typed", "enter", "exit", "check", "choose", "note2" needs a script of the page.
+x-compose: Astro has no events; "toggled", "stepped", "picked" needs a script of the page.
+x-field: Astro has no events; "pageChange" needs a script of the page.
+x-forward: Astro has no events; "open", "typed" needs a script of the page.

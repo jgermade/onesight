@@ -1,0 +1,25 @@
+---
+// Generated from x-rich.html. Do not edit.
+import type { RichText, Writer } from '../types'
+import './x-rich.css'
+
+interface Props {
+  title: RichText
+  note?: RichText
+  people: Writer[]
+  label?: RichText
+}
+
+const { title, note, people, label = 'a <em>b</em>' } = Astro.props
+---
+
+<div class="rich" data-c-x-rich=""
+  ><h3 class="title" data-c-x-rich="rich" set:html={title}
+  /><p data-c-x-rich="rich" set:html={note ?? ''}
+  />{note ? <p data-c-x-rich="rich" set:html={note ?? ''} /> : null
+  }{people.map((person) => <li data-c-x-rich="rich" set:html={person.bio} />)
+  }<p data-c-x-rich=""><b data-c-x-rich="rich" set:html={label} />{' '}plain{' '}<em data-c-x-rich="">own</em></p
+  ><section data-c-x-rich=""
+    ><slot>none</slot
+  ></section
+></div>

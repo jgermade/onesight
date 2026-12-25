@@ -1,0 +1,34 @@
+<!-- Generated from x-form.html. Do not edit. -->
+
+<script :setup="{ value, checked, choice, note }"></script>
+
+<form @submit.prevent="$emit('save', value)" data-c-x-form=""
+  ><input
+    type="text"
+    :value="value"
+    @input="$emit('typed', $event.currentTarget.value)"
+    @focus="$emit('enter')"
+    @blur="$emit('exit')"
+    data-c-x-form=""
+  ><input type="text" value="initial &amp; static" data-c-x-form=""
+  ><input type="number" :value="value.length" data-c-x-form=""
+  ><input
+    type="checkbox"
+    value="v"
+    :checked="checked"
+    @change="$emit('check', $event.currentTarget.checked)"
+    data-c-x-form=""
+  ><input type="checkbox" checked data-c-x-form=""
+  ><input type="checkbox" :checked="checked" data-c-x-form=""
+  ><select :value="choice" @change="$emit('choose', $event.currentTarget.value)" data-c-x-form=""
+    ><option value="a" data-c-x-form="">A</option
+    ><option value="b" data-c-x-form="">B</option
+  ></select
+  ><textarea :value="note" rows="2" @input="$emit('note2', $event.currentTarget.value)" data-c-x-form=""></textarea
+  ><textarea data-c-x-form="">static</textarea
+  ><button type="submit" data-c-x-form="">go</button
+></form>
+
+<style>
+input[data-c-x-form] { border: 1px solid blue }
+</style>

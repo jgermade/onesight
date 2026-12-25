@@ -1,0 +1,25 @@
+---
+// Generated from text-field.html. Do not edit.
+import './text-field.css'
+
+interface Props {
+  id: string
+  label: string
+  value: string
+  error?: string
+  required?: boolean
+}
+
+const { id, label, value, error, required = false } = Astro.props
+---
+
+<div class="field" data-c-text-field=""
+  ><label for={id} data-c-text-field="">{label}{' '}{required ? <span class="mark" data-c-text-field="">(required)</span> : null}</label
+  ><input id={id} type="text" value={value} required={required} data-c-text-field=""
+  />{error ? <p class="error" role="alert" data-c-text-field="">{error}</p> : null
+  }{!error ? (
+    <Fragment
+      ><slot name="hint"></slot
+    ></Fragment>
+  ) : null
+}</div>

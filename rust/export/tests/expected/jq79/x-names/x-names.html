@@ -1,0 +1,13 @@
+<!-- Generated from x-names.html. Do not edit. -->
+
+<script :setup="{ box, quote = 'a b' }">
+  const XBox = await import('../x-box/x-box.html')
+</script>
+
+<p :data-quote="quote" data-c-x-names=""
+  ><XBox>{{ box.id }}</XBox
+></p>
+
+<style>
+@keyframes blink-x-names { from { opacity: 1 } to { opacity: 1 } } p[data-c-x-names] { animation: blink-x-names 1s; color: teal } p[data-c-x-names]:first-child::before { content: '>' }
+</style>

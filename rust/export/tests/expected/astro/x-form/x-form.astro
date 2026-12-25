@@ -1,0 +1,29 @@
+---
+// Generated from x-form.html. Do not edit.
+import './x-form.css'
+
+interface Props {
+  value: string
+  checked: boolean
+  choice: string
+  note?: string
+}
+
+const { value, checked, choice, note } = Astro.props
+---
+
+<form data-c-x-form=""
+  ><input type="text" value={value} data-c-x-form=""
+  /><input type="text" value={"initial & static"} data-c-x-form=""
+  /><input type="number" value={value.length} data-c-x-form=""
+  /><input type="checkbox" value="v" checked={checked} data-c-x-form=""
+  /><input type="checkbox" checked data-c-x-form=""
+  /><input type="checkbox" checked={checked} data-c-x-form=""
+  /><select data-c-x-form=""
+    ><option value="a" data-c-x-form="" selected={String(choice) === String("a")}>A</option
+    ><option value="b" data-c-x-form="" selected={String(choice) === String("b")}>B</option
+  ></select
+  ><textarea rows="2" data-c-x-form="">{note}</textarea
+  ><textarea data-c-x-form="">{"static"}</textarea
+  ><button type="submit" data-c-x-form="">go</button
+></form>

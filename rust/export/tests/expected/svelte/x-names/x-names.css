@@ -1,0 +1,2 @@
+/* Generated from x-names.css. Do not edit. */
+@keyframes blink-x-names { from { opacity: 1 } to { opacity: 1 } } p[data-c-x-names] { animation: blink-x-names 1s; color: teal } p[data-c-x-names]:first-child::before { content: '>' }

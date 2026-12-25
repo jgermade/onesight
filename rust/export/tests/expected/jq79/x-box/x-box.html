@@ -1,0 +1,16 @@
+<!-- Generated from x-box.html. Do not edit. -->
+
+<script :setup="{ tone = 'a', open, count = 0 }"></script>
+
+<span class="box" :data-tone="tone" :data-open="open" :data-count="count" data-c-x-box=""
+  ><slot.icon
+    ><i data-c-x-box="">fallback icon</i
+  ></slot.icon
+  ><slot>fallback text</slot
+  ><button type="button" @click="$emit('toggle', open)" data-c-x-box="">toggle</button
+  ><button type="button" @click="$emit('step', count)" data-c-x-box="">step</button
+></span>
+
+<style>
+.box[data-c-x-box] { padding: 2px; border: 1px solid green } .box i[data-c-x-box] { color: red } .box[data-open='true'][data-c-x-box] { background: yellow }
+</style>
