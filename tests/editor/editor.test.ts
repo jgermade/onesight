@@ -50,9 +50,9 @@ afterEach(async () => {
 
 const open = async (component: string): Promise<void> => {
   await page.goto(`${server.url}#${component}`)
-  await page.frameLocator('iframe').locator('body > *').first().waitFor()
+  await page.frameLocator('iframe[title="Preview"]').locator('body > *').first().waitFor()
 }
-const preview = (selector: string) => page.frameLocator('iframe').locator(selector)
+const preview = (selector: string) => page.frameLocator('iframe[title="Preview"]').locator(selector)
 const selectedNode = () => page.getByRole('treeitem', { selected: true })
 const componentButton = (name: string) => page.getByRole('list', { name: 'Components' }).getByRole('button', { name })
 const marks = () => page.locator('.mark.selection')
@@ -483,7 +483,7 @@ describe('canvas', () => {
   it('changes the viewport width', async () => {
     await open('text-field')
     await page.getByRole('button', { name: 'Phone' }).click()
-    await expect.poll(async () => (await page.locator('iframe').boundingBox())!.width).toBe(375)
+    await expect.poll(async () => (await page.locator('iframe[title="Preview"]').boundingBox())!.width).toBe(375)
   })
 
   it('shows what is changed through the MCP of the same process, and keeps the selection', async () => {
@@ -1149,7 +1149,7 @@ describe('quick menu', () => {
     expect(await scope.count()).toBe(0)
     await page.getByRole('button', { name: 'Phone' }).click()
     await pick('h2')
-    await menu().getByRole('button', { name: 'Text', exact: true }).click()
+    await menu().getByRole('button', { name: 'Type' }).click()
     await menu().getByRole('button', { name: 'Center' }).click()
     await expect.poll(() => css('user-list')).toBe(`${before}@media (max-width: 767px) {\n  .list h2 {\n    text-align: center;\n  }\n}\n`)
     await expect.poll(() => style('h2', 'text-align')).toBe('center')
@@ -1202,6 +1202,20 @@ describe('quick menu', () => {
     await menu().getByRole('button', { name: 'Remove', exact: true }).click()
     await expect.poll(() => css('user-list')).not.toContain('background-color')
     expect(await css('user-list')).toContain('linear-gradient')
+  })
+
+  it('keeps the color that is being typed when something else changes', async () => {
+    await open('app-button')
+    await pick('button')
+    await menu().getByRole('button', { name: 'Background' }).click()
+    const value = menu().getByRole('textbox', { name: 'Value: Background' })
+    await value.fill('gol')
+    await writeFile(join(directory, 'app-button/app-button.css'), `${await css('app-button')}\n.button { opacity: 0.9 }\n`)
+    await expect.poll(() => style('button', 'opacity')).toBe('0.9')
+    expect(await value.inputValue()).toBe('gol')
+    await value.pressSequentially('d')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => style('button', 'background-color')).toBe('rgb(255, 215, 0)')
   })
 
   it('makes a gradient, with its colors in a bar', async () => {
@@ -1295,7 +1309,7 @@ describe('quick menu', () => {
     await after.click()
     await expect.poll(outline).toBe('none')
     // There is no text in it.
-    expect(await menu().getByRole('button', { name: 'Text', exact: true }).count()).toBe(0)
+    expect(await menu().getByRole('button', { name: 'Color', exact: true }).count()).toBe(0)
     await menu().getByRole('button', { name: 'Background' }).click()
     expect(await menu().getByRole('textbox', { name: 'Value: Background' }).inputValue()).toBe('red')
     await menu().getByRole('textbox', { name: 'Value: Background' }).fill('blue')
@@ -1321,16 +1335,23 @@ describe('quick menu', () => {
     await menu().getByRole('button', { name: '--color-danger' }).click()
     await expect.poll(() => css('app-button')).toContain('border: 1px solid var(--color-danger);')
 
-    await menu().getByRole('button', { name: 'Text', exact: true }).click()
+    await menu().getByRole('button', { name: 'Type' }).click()
     await menu().getByRole('button', { name: 'Bold', exact: true }).click()
     await expect.poll(() => css('app-button')).toContain('font-weight: 700')
     await menu().getByRole('slider', { name: 'Size' }).fill('24')
     await expect.poll(() => style('button', 'font-size')).toBe('24px')
 
-    await menu().getByRole('button', { name: 'Effects' }).click()
+    await menu().getByRole('button', { name: 'Shadow' }).click()
     await menu().getByRole('button', { name: 'Medium' }).click()
+    await menu().getByRole('button', { name: 'Opacity' }).click()
     await menu().getByRole('slider', { name: 'Opacity' }).fill('50')
     await expect.poll(() => css('app-button')).toMatch(/box-shadow: 0 4px 12px[^;]+;[^}]*opacity: 0\.5/)
+
+    await menu().getByRole('button', { name: 'Corners' }).click()
+    await menu().getByRole('button', { name: 'Round', exact: true }).click()
+    await expect.poll(() => css('app-button')).toContain('border-radius: 999px')
+    await menu().getByRole('slider', { name: 'Radius' }).fill('12')
+    await expect.poll(() => style('button', 'border-top-left-radius')).toBe('12px')
   })
 
   it('places the children', async () => {
@@ -1360,7 +1381,7 @@ describe('quick menu', () => {
     await writeFile(join(directory, 'tab-bar/tab-bar.fixtures.json'), '{ "default": { "props": {} } }\n')
     await open('tab-bar')
     await pick('b:nth-child(2)')
-    await menu().getByRole('button', { name: 'Text', exact: true }).click()
+    await menu().getByRole('button', { name: 'Color', exact: true }).click()
     await menu().getByText('.tab · changes 2 nodes').waitFor()
     await menu().getByRole('button', { name: 'Only this one' }).click()
     await expect.poll(() => file('tab-bar/tab-bar.html')).toContain('<b class="tab b">Two</b>')
@@ -1374,12 +1395,28 @@ describe('quick menu', () => {
     await writeFile(join(directory, 'app-button/app-button.css'),
       `${await css('app-button')}\n.button { animation: rise 60s both; transition: all 60s }\n@keyframes rise { from { transform: translateY(80px) } }\n`)
     await open('app-button')
-    const [button, frame] = [(await preview('button').boundingBox())!, (await page.locator('iframe').boundingBox())!]
+    const [button, frame] = [(await preview('button').boundingBox())!, (await page.locator('iframe[title="Preview"]').boundingBox())!]
     expect(button.y - frame.y).toBeLessThan(40)
     await pick('button')
     await menu().getByRole('button', { name: 'Background' }).click()
     await menu().getByRole('button', { name: '--color-danger' }).hover()
     await expect.poll(() => style('button', 'background-color')).toBe('rgb(179, 38, 30)')
+  })
+
+  it('shows each component in its miniature', async () => {
+    await open('user-list')
+    const card = page.getByRole('list').getByRole('listitem').filter({ hasText: 'app-button' })
+    await card.locator('.thumb.shown').waitFor()
+    const root = card.frameLocator('iframe').locator('button')
+    const color = (): Promise<string> => root.evaluate((element) => getComputedStyle(element).backgroundColor)
+    expect(await color()).toBe('rgb(31, 95, 208)')
+    // It is only a picture, and the card has one name.
+    expect(await card.getByRole('button').count()).toBe(1)
+    await writeFile(join(directory, 'app-button/app-button.css'), (await css('app-button')).replace('background: var(--color-accent)', 'background: red'))
+    await expect.poll(color).toBe('rgb(255, 0, 0)')
+    // A click anywhere on it opens the component.
+    await card.click({ position: { x: 20, y: 20 } })
+    await expect.poll(() => card.getByRole('button').getAttribute('aria-current')).toBe('true')
   })
 
   it('leaves the handles free', async () => {

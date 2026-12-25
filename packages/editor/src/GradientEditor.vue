@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import type { Gradient } from './gradient'
+import TypedInput from './TypedInput.vue'
 import { addStop, angleOf, moveStop, parseGradient, positionsOf, removeStop, writeGradient } from './gradient'
 
 const props = defineProps<{
@@ -160,7 +161,7 @@ const valueOf = (event: Event): string => (event.currentTarget as HTMLInputEleme
     </div>
     <div class="custom">
       <input type="color" aria-label="Pick: gradient color" :value="hex" @input="show(withColor(valueOf($event)))" @change="save(withColor(valueOf($event)))">
-      <input type="text" aria-label="Value: gradient color" :value="color" :aria-invalid="wrong" autocomplete="off" spellcheck="false" @change="typeColor(valueOf($event))">
+      <TypedInput :key="current" aria-label="Value: gradient color" :value="color" :aria-invalid="wrong" @commit="typeColor" />
       <button type="button" :disabled="stops.length < 3" aria-label="Remove the color" @click="remove(current)">Remove</button>
     </div>
     <small v-if="wrong" role="alert">Not a color.</small>

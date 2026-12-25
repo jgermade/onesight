@@ -28,7 +28,7 @@ uses Vue + Vite. Components are files in the repository; there is no remote back
 `mcp` also depends on `@modelcontextprotocol/sdk`, `yaml`, `zod` and `playwright`. The version of
 `playwright` is exact because each one needs its own build of Chromium. Its accessibility
 checks come from `@a11y-checker/sdk`, a project of the same author, bundled in the build.
-`editor` is a static page that `mcp` serves; its dependencies are bundled in the build.
+`editor` is a static page that `mcp` serves; its dependencies, and the font Onest, are bundled in the build.
 Vue, React, Svelte, jq79, Vite and Playwright are development dependencies of the root.
 
 ## Commands
@@ -106,8 +106,9 @@ Double click a text of the site to change it in place, also when it is inside th
 a page. In a `RichText`, Ctrl+B, Ctrl+I and
 Ctrl+K (or the tools above it) set strong, emphasis and link, and Shift+Enter breaks the line.
 
-A quick menu next to the element (`W` opens it) has its background, text, border, effects and,
-if it has children, how they are placed: rows, columns, a grid and their alignment.
+A light bar next to the selected element (`W` opens it) has one button for each thing:
+background, color, type, border, corners, shadow, opacity and, if it has children, how they are
+placed: rows, columns, a grid and their alignment.
 Each icon shows what the element has now. Pointing at an option previews it and a click saves
 it; the colors and shadows offered are the custom properties of the project and the site.
 "Only this one" gives the element a class of its own when its rule is shared.

@@ -2,8 +2,8 @@
 import type { DataPath, ListChange, NodePath, Operation } from '@onesight/core'
 import { readFixtures, resolveFixture, serialize, widthLimit } from '@onesight/core'
 import type { Items } from '@onesight/render'
-import { placeIn } from '@onesight/render'
-import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { placeIn, renderStyles } from '@onesight/render'
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch } from 'vue'
 import CanvasView from './CanvasView.vue'
 import ContentPanel from './ContentPanel.vue'
 import HandlesLayer from './HandlesLayer.vue'
@@ -13,6 +13,9 @@ import ImagePicker from './ImagePicker.vue'
 import type { Choice } from './images'
 import { changesFor, choiceOf, filesFor, markupOf, sizeOf } from './images'
 import AppIcon from './AppIcon.vue'
+import ComponentThumb from './ComponentThumb.vue'
+import type { Thumbs } from './thumbs'
+import { THUMBS } from './thumbs'
 import { iconOfRow } from './icons'
 import NodeTools from './NodeTools.vue'
 import NodeTree from './NodeTree.vue'
@@ -93,6 +96,21 @@ const view = computed(() => {
   const current = Object.hasOwn(fixtures, fixtureName.value) ? fixtureName.value : 'default'
   return { project: compiled.value.project, component: name, source, fixtures, current, fixture: resolveFixture(source, fixtures[current]!, language.value) }
 })
+/* The miniatures show what is saved, in the language of the canvas. */
+const thumbs = computed((): Thumbs | undefined => {
+  if (!compiled.value) return undefined
+  const { source, project } = compiled.value
+  const lang = language.value
+  return {
+    project, siteStyles: siteStyles.value, styles: renderStyles(project),
+    fixtureOf: (name) => {
+      if (!project.components.has(name)) return undefined
+      const fixture = readFixtures(source, name).default
+      return fixture && resolveFixture(source, fixture, lang)
+    },
+  }
+})
+provide(THUMBS, thumbs)
 const failing = computed(() => new Set(diagnostics.value.map(({ file }) => file.split('/')[0])))
 
 /** The components that the user went through to reach this one, and what was selected there. */
@@ -606,10 +624,11 @@ watch([component, html], ([name, after], [previous, before]) => {
         </div>
         <template v-for="group in groups" :key="group.title">
           <h3 v-if="group.title !== 'Components'" class="subheading">{{ group.title }}</h3>
-          <ul :aria-label="group.title">
-            <li v-for="name in group.names" :key="name">
+          <ul class="cards" :aria-label="group.title">
+            <li v-for="name in group.names" :key="name" class="card">
+              <ComponentThumb :name="name" />
               <button type="button" class="component" :aria-current="name === component" @click="open(name)">
-                <AppIcon :name="group.title === 'Components' && name.startsWith('page-') ? 'page' : 'component'" /><span class="name">{{ name }}</span><span v-if="failing.has(name)" class="failing">has errors</span>
+                <span class="name">{{ name }}</span><span v-if="failing.has(name)" class="failing">has errors</span>
               </button>
             </li>
           </ul>

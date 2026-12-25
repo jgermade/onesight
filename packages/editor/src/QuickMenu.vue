@@ -2,6 +2,7 @@
 import type { Node, Operation } from '@onesight/core'
 import { setStyle } from '@onesight/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
+import AppIcon from './AppIcon.vue'
 import { lengthOf, splitValue } from './box-values'
 import { fluidTo, measureOn, splitArguments } from './fluid'
 import GradientEditor from './GradientEditor.vue'
@@ -14,6 +15,7 @@ import { aroundImage, background, backgroundImage, border, imageShade, single } 
 import { lightOf } from './shade'
 import ShadeEditor from './ShadeEditor.vue'
 import { colorsOf, shadowsOf } from './styles'
+import TypedInput from './TypedInput.vue'
 
 const props = defineProps<{
   node: Node & { type: 'element' }
@@ -59,6 +61,7 @@ interface Field {
   /** Where the browser tells the value. */
   readonly shown: string
   readonly options?: readonly Option[]
+  readonly min?: number
   readonly max?: number
 }
 interface Item {
@@ -98,21 +101,33 @@ const backgroundOf = (style: CSSStyleDeclaration): Item => ({
     ...isPhoto(style) ? PHOTO : [],
   ],
 })
-const TEXT: Item = {
-  name: 'Text',
+const COLOR: Item = { name: 'Color', fields: [{ name: 'Text color', kind: 'color', setting: single('color'), shown: 'color' }] }
+const WEIGHT: Field = {
+  name: 'Weight', kind: 'options', setting: single('font-weight'), shown: 'font-weight',
+  options: options([['400', 'Regular'], ['500', 'Medium'], ['600', 'Semibold'], ['700', 'Bold']], (value) => ({ 'font-weight': value })),
+}
+const TYPE: Item = {
+  name: 'Type',
   fields: [
-    { name: 'Text color', kind: 'color', setting: single('color'), shown: 'color' },
-    { name: 'Size', kind: 'range', setting: single('font-size'), shown: 'font-size', max: 96 },
-    {
-      name: 'Weight', kind: 'options', setting: single('font-weight'), shown: 'font-weight',
-      options: options([['400', 'Regular'], ['500', 'Medium'], ['600', 'Semibold'], ['700', 'Bold']], (value) => ({ 'font-weight': value })),
-    },
+    { name: 'Size', kind: 'range', setting: single('font-size'), shown: 'font-size', min: 8, max: 96 },
+    WEIGHT,
     {
       name: 'Align', kind: 'options', setting: single('text-align'), shown: 'text-align',
       options: options([['start', 'Start'], ['center', 'Center'], ['end', 'End']], (value) => ({ 'justify-items': value })),
     },
   ],
 }
+const CORNERS: Item = {
+  name: 'Corners',
+  fields: [
+    {
+      name: 'Shape', kind: 'options', setting: single('border-radius'), shown: 'border-top-left-radius',
+      options: options([['0px', 'Square'], ['4px', 'Small'], ['8px', 'Medium'], ['16px', 'Large'], ['999px', 'Round']], (value) => ({ 'border-top-left-radius': value })),
+    },
+    { name: 'Radius', kind: 'range', setting: single('border-radius'), shown: 'border-top-left-radius', min: 0, max: 64 },
+  ],
+}
+const OPACITY: Item = { name: 'Opacity', fields: [{ name: 'Opacity', kind: 'range', setting: single('opacity'), shown: 'opacity', min: 0, max: 100 }] }
 const BORDER: Item = {
   name: 'Border',
   fields: [
@@ -151,11 +166,11 @@ function showBox(name: Pseudo): void {
   emit('preview', setStyle(props.css, selector, undefined, { outline: '3px dashed #e8490f !important', 'outline-offset': '-3px !important' }))
 }
 
-const effects = computed<Item>(() => {
+const shadow = computed<Item>(() => {
   void props.layout
   const own = shadowsOf(props.tokens, styleNow())
   return {
-    name: 'Effects',
+    name: 'Shadow',
     fields: [
       {
         name: 'Shadow', kind: 'options', setting: single('box-shadow'), shown: 'box-shadow',
@@ -166,7 +181,6 @@ const effects = computed<Item>(() => {
             : SHADOWS.map(([value, label]) => ({ value, label, look: { 'box-shadow': value } })),
         ],
       },
-      { name: 'Opacity', kind: 'range', setting: single('opacity'), shown: 'opacity', max: 100 },
     ],
   }
 })
@@ -205,11 +219,11 @@ const items = computed(() => {
   // Another component sets its own styles.
   if (props.node.name.includes('-')) return []
   if (pseudo.value) {
-    const text = { ...TEXT, fields: TEXT.fields.filter(({ name }) => name === 'Text color' || name === 'Weight') }
-    return [backgroundOf(styleNow()), ...styleNow().content === '""' ? [] : [text], BORDER, effects.value]
+    const text = styleNow().content === '""' ? [] : [COLOR, { ...TYPE, fields: [WEIGHT] }]
+    return [backgroundOf(styleNow()), ...text, BORDER, CORNERS, shadow.value, OPACITY]
   }
   const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
-  return [backgroundOf(styleNow()), ...hasText ? [TEXT] : [], BORDER, effects.value, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
+  return [backgroundOf(styleNow()), ...hasText ? [COLOR, TYPE] : [], BORDER, CORNERS, shadow.value, OPACITY, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
 })
 /** `var(--name)` without the function. */
 const nameOf = (reference: string): string => reference.slice(4, -1)
@@ -232,7 +246,8 @@ const shown = computed(() => {
   const read = (property: string): string => style.getPropertyValue(property)
   return {
     of: new Map(items.value.flatMap(({ fields }) => fields.map((field) => [field.name, /^background-(?:size|position)$/.test(field.shown) ? splitArguments(read(field.shown))?.at(-1) ?? '' : read(field.shown)]))),
-    background: read('background'), color: read('color'), shadow: read('box-shadow'), opacity: read('opacity'),
+    background: read('background'), color: read('color'), weight: read('font-weight'),
+    hasBorder: read('border-top-style') !== 'none' && read('border-top-width') !== '0px' && read('border-top-color') !== 'rgba(0, 0, 0, 0)',
     layout: looksLike(style),
     border: `${Math.min(4, Number.parseFloat(read('border-top-width')))}px ${read('border-top-style')} ${read('border-top-color')}`,
   }
@@ -313,7 +328,8 @@ function amountFor(field: Field, amount: string): string {
   const view = props.element.ownerDocument.defaultView!
   const sizeOf = (element: Element): number => Number.parseFloat(view.getComputedStyle(element).fontSize)
   // The `em` of a font size is the one of the parent.
-  const sizes = { root: sizeOf(props.element.ownerDocument.documentElement), own: sizeOf(props.element.parentElement ?? props.element) }
+  const from = field.shown === 'font-size' ? props.element.parentElement ?? props.element : props.element
+  const sizes = { root: sizeOf(props.element.ownerDocument.documentElement), own: sizeOf(from) }
   const { written } = states.value.get(field.name)!
   return fluidTo(written, Number(amount), {
     measure: measureOn(props.element, field.shown), write: (pixels, before) => lengthOf(pixels, before, sizes),
@@ -359,11 +375,13 @@ const box = shallowRef<Box>({ left: 0, top: 0, right: 0, bottom: 0 })
 /** The part of the design in view. */
 const view = shallowRef<Box>(box.value)
 const panelHeight = ref(0)
+const barWidth = ref(350)
 
 function look(): void {
   const canvas = menu.value?.closest('.canvas')
   const sheet = menu.value?.closest('.sheet')
   if (!canvas || !sheet) return
+  barWidth.value = menu.value!.querySelector<HTMLElement>('.quick-bar')!.offsetWidth
   const [outer, inner] = [canvas.getBoundingClientRect(), sheet.getBoundingClientRect()]
   const [left, top] = [outer.left - inner.left, outer.top - inner.top]
   view.value = { left, top, right: left + canvas.clientWidth, bottom: top + canvas.clientHeight }
@@ -376,7 +394,6 @@ watch(() => [props.layout, props.element, props.zoom], look, { flush: 'post' })
 
 const BAR = 36
 const PANEL = 264
-const BAR_WIDTH = 310
 /** Room for the handles around the element. */
 const AROUND = 28
 /** Under a small one, the handle of its height is further. */
@@ -388,7 +405,7 @@ const bar = computed(() => {
   const below = bottom + UNDER
   const isBelow = above < view.value.top && below + BAR <= view.value.bottom
   const inside = Math.max(top, view.value.top) + 8
-  const x = Math.max(view.value.left + 4, Math.min(left, view.value.right - BAR_WIDTH - boxes.value.length * 62 - 4))
+  const x = Math.max(view.value.left + 4, Math.min(left, view.value.right - barWidth.value - 4))
   return { x, y: above >= view.value.top ? above : isBelow ? below : inside, isBelow }
 })
 /** Next to the bar, and off the element if there is room: what changes has to be seen. */
@@ -484,13 +501,16 @@ onUnmounted(() => {
     <div class="quick-bar" :style="at(bar)">
       <button
         v-for="(item, index) in items" :key="item.name" type="button" :data-item="item.name" :aria-label="item.name"
-        :aria-expanded="open === item" :title="index === 0 ? `${item.name} (W)` : item.name" @click="toggle(item.name)"
+        :aria-expanded="open === item" :aria-keyshortcuts="index === 0 ? 'W' : undefined" :data-tip="index === 0 ? `${item.name} (W)` : item.name" @click="toggle(item.name)"
       >
         <span v-if="item.name === 'Background'" class="tool checks"><i :style="{ background: shown.background }"></i></span>
-        <span v-else-if="item.name === 'Text'" class="letter" :style="{ '--color': shown.color }">A</span>
-        <span v-else-if="item.name === 'Border'" class="tool line" :style="{ border: shown.border }"></span>
+        <span v-else-if="item.name === 'Color'" class="letter" :style="{ '--color': shown.color }">A</span>
+        <span v-else-if="item.name === 'Border'" class="tool line" :class="{ has: shown.hasBorder }" :style="shown.hasBorder ? { border: shown.border } : {}"></span>
+        <span v-else-if="item.name === 'Type'" :style="{ fontWeight: shown.weight }">Aa</span>
         <span v-else-if="item.name === 'Layout'" class="flow" :style="shown.layout"><i></i><i></i><i></i></span>
-        <span v-else class="tool card"><i :style="{ boxShadow: shown.shadow, opacity: shown.opacity }"></i></span>
+        <AppIcon v-else-if="item.name === 'Corners'" name="corners" />
+        <AppIcon v-else-if="item.name === 'Opacity'" name="opacity" />
+        <span v-else class="tool card"></span>
       </button>
       <button
         v-for="name in boxes" :key="name" type="button" class="box" :aria-pressed="pseudo === name" :title="`Change ${name} and not the element`"
@@ -514,10 +534,10 @@ onUnmounted(() => {
               type="color" :aria-label="`Pick: ${field.name}`" :value="hexOf(field)"
               @input="preview(field, valueOf($event))" @change="pick(field, valueOf($event))"
             >
-            <input
-              type="text" :aria-label="`Value: ${field.name}`" :value="states.get(field.name)!.written" :aria-invalid="wrong === field.name"
-              :placeholder="shown.of.get(field.name)" autocomplete="off" spellcheck="false" @change="pick(field, valueOf($event))"
-            >
+            <TypedInput
+              :aria-label="`Value: ${field.name}`" :value="states.get(field.name)!.written" :aria-invalid="wrong === field.name"
+              :placeholder="shown.of.get(field.name)" @commit="pick(field, $event)"
+            />
             <button type="button" :disabled="!states.get(field.name)!.canRemove" @click="pick(field, '')">Remove</button>
           </div>
           <small v-if="wrong === field.name" role="alert">Not a value for {{ field.setting.property }}.</small>
@@ -546,6 +566,7 @@ onUnmounted(() => {
           >
             <span v-if="field.name === 'Weight'" :style="option.look">Ag</span>
             <span v-else-if="field.name === 'Align'" class="lines" :style="option.look"><i></i><i></i><i></i></span>
+            <span v-else-if="field.name === 'Shape'" class="corner" :style="option.look"></span>
             <span v-else-if="field.name === 'Fit'" class="photo"><i :style="option.look"></i></span>
             <span v-else-if="field.name === 'Position'" class="dot"></span>
             <span v-else-if="open.name === 'Layout'" class="flow" :style="option.look"><i></i><i></i><i></i><i v-if="field.name === 'Columns'"></i></span>
@@ -554,7 +575,7 @@ onUnmounted(() => {
         </div>
         <label v-else class="range">
           <input
-            type="range" :aria-label="field.name" :min="isOpacity(field) ? 0 : 8" :max="Math.max(field.max!, amountOf(field))" :value="amountOf(field)"
+            type="range" :aria-label="field.name" :min="field.min!" :max="Math.max(field.max!, amountOf(field))" :value="amountOf(field)"
             @input="preview(field, amountFor(field, valueOf($event)))" @change="pick(field, amountFor(field, valueOf($event)))"
           >
           <output>{{ amountOf(field) }}{{ isOpacity(field) ? '%' : 'px' }}</output>
