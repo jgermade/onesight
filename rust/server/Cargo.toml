@@ -1,0 +1,31 @@
+[package]
+name = "onesight-server"
+description = "The server of the editor and of MCP, over the files of a project."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "onesight"
+path = "src/main.rs"
+
+[dependencies]
+onesight-core.workspace = true
+onesight-export.workspace = true
+axum.workspace = true
+base64.workspace = true
+hex.workspace = true
+http-body.workspace = true
+indexmap.workspace = true
+notify.workspace = true
+regex.workspace = true
+saphyr-parser.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

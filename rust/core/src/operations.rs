@@ -60,6 +60,7 @@ pub enum Operation {
     SetAttr {
         node: NodePath,
         name: String,
+        #[serde(deserialize_with = "Option::deserialize")]
         value: Option<NewValue>,
     },
     /// Replaces a text or expression node, or the whole text of an element.
@@ -96,6 +97,7 @@ pub enum Operation {
     /// Creates or replaces a fixture case; `None` removes it.
     SetFixture {
         name: String,
+        #[serde(deserialize_with = "Option::deserialize")]
         fixture: Option<NewFixture>,
     },
     /// Creates or replaces a shared type. A member name ending in `?` is optional.
@@ -103,6 +105,25 @@ pub enum Operation {
         name: String,
         members: IndexMap<String, String>,
     },
+}
+
+impl Operation {
+    /// As it is in `op`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "create",
+            Self::Insert { .. } => "insert",
+            Self::Move { .. } => "move",
+            Self::Remove { .. } => "remove",
+            Self::SetAttr { .. } => "setAttr",
+            Self::SetText { .. } => "setText",
+            Self::SetStyle { .. } => "setStyle",
+            Self::AddProp { .. } => "addProp",
+            Self::AddVariant { .. } => "addVariant",
+            Self::SetFixture { .. } => "setFixture",
+            Self::SetType { .. } => "setType",
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]

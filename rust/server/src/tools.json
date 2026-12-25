@@ -1,0 +1,773 @@
+[
+  {
+    "name": "list_components",
+    "title": "List components",
+    "description": "List the components with their props, slots and events, plus the shared types, the design tokens and what the site gives.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "read_component",
+    "title": "Read a component",
+    "description": "Read the source of a component, the path of each node and its revision, which apply_ops needs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "description": "Name, such as \"user-list\"."
+        }
+      },
+      "required": [
+        "component"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "get_selection",
+    "title": "See what the user selected",
+    "description": "Get the component that the user has open in the editor and the node they have selected, with its path, plus what read_component returns. Call it when they refer to something without naming it, such as \"this\" or \"the selected one\". Call it again each time: they may have selected something else.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "apply_ops",
+    "title": "Change a component",
+    "description": "Create or change one component with a list of operations, applied in order. Paths refer to the document as the previous operations left it. Either all are saved or, if one fails or leaves an error, none is.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string",
+          "description": "Name. With \"create\", the name of the new component."
+        },
+        "revision": {
+          "description": "From read_component or the last apply_ops. Omit it only with \"create\".",
+          "type": "string"
+        },
+        "ops": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "create"
+                  },
+                  "html": {
+                    "type": "string",
+                    "description": "The root element of the new component, with its content."
+                  }
+                },
+                "required": [
+                  "op",
+                  "html"
+                ],
+                "description": "Create the component. It must be the first operation."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "insert"
+                  },
+                  "parent": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "index": {
+                    "description": "Position among the children. Last if omitted.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "html": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "parent",
+                  "html"
+                ],
+                "description": "Insert markup."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "move"
+                  },
+                  "node": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "parent": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "index": {
+                    "description": "Position among the children. Last if omitted.",
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "op",
+                  "node",
+                  "parent"
+                ],
+                "description": "Move a node. parent and index refer to the document before the move."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "remove"
+                  },
+                  "node": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "node"
+                ],
+                "description": "Remove a node and its content."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setAttr"
+                  },
+                  "node": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "boolean",
+                        "const": true
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Text, or \"{path}\" to bind a value; true writes the name alone; null removes it."
+                  }
+                },
+                "required": [
+                  "op",
+                  "node",
+                  "name",
+                  "value"
+                ],
+                "description": "Set an attribute, a prop of an instance, or an event (name \"on-click\", value \"select(user.id)\")."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setText"
+                  },
+                  "node": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "Text that may contain {paths}, without markup."
+                  }
+                },
+                "required": [
+                  "op",
+                  "node",
+                  "text"
+                ],
+                "description": "Replace a text node, or all the text of an element."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setStyle"
+                  },
+                  "selector": {
+                    "type": "string"
+                  },
+                  "media": {
+                    "description": "Media query, such as \"(width < 600px)\".",
+                    "type": "string"
+                  },
+                  "declarations": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "description": "CSS properties; null removes one."
+                  }
+                },
+                "required": [
+                  "op",
+                  "selector",
+                  "declarations"
+                ],
+                "description": "Set declarations of a CSS rule of the component, creating the rule if needed."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "addProp"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "description": "string, number, boolean, 'a' | 'b', a type of types.ts, or one of them followed by []."
+                  },
+                  "optional": {
+                    "type": "boolean"
+                  },
+                  "default": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  },
+                  "fixture": {
+                    "description": "Value for the existing fixtures. Needed when the prop is required."
+                  }
+                },
+                "required": [
+                  "op",
+                  "name",
+                  "type"
+                ],
+                "description": "Declare a prop."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "addVariant"
+                  },
+                  "prop": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "default": {
+                    "description": "Default value. Needed to create the prop.",
+                    "type": "string"
+                  },
+                  "node": {
+                    "description": "Element that carries the data-* attribute. The root if omitted.",
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "declarations": {
+                    "description": "CSS of the variant.",
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "prop",
+                  "value"
+                ],
+                "description": "Add a value to a variant prop, with its data-* attribute and its CSS rule."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setFixture"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "fixture": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "props": {
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
+                          },
+                          "slots": {
+                            "description": "Static HTML by slot; \"default\" is the unnamed one.",
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "props"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "name",
+                  "fixture"
+                ],
+                "description": "Create or replace a case of example data; null removes it. \"default\" is required."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setType"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "members": {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "description": "Type of each member. A name ending in \"?\" is optional."
+                  }
+                },
+                "required": [
+                  "op",
+                  "name",
+                  "members"
+                ],
+                "description": "Create or replace a data type shared by all components."
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "component",
+        "ops"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "read_content",
+    "title": "Read texts of the site",
+    "description": "Read a file with texts of the site, in one language. list_components names the files.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file",
+        "language"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "set_content",
+    "title": "Change a text of the site",
+    "description": "Change one value in a file with texts of the site, in one language, and nothing else in it. The other languages stay as they are: say so to the user, or change them too.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string"
+        },
+        "language": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string",
+          "description": "Such as \"buttons.contact\" or \"facts.0.label\"."
+        },
+        "before": {
+          "description": "The value it has now.",
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "required": [
+        "file",
+        "language",
+        "key",
+        "before",
+        "value"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "set_values",
+    "title": "Change the values of the design system",
+    "description": "Create, change or remove custom properties of the whole document, such as --color-accent or --space-2: all or none. list_components gives the ones there are. Every component that uses one changes with it. One in use cannot be removed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "values": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Such as \"--color-accent\"."
+              },
+              "before": {
+                "description": "The value it has now, or null for a new one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "value": {
+                "description": "CSS, or null to remove it.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "here": {
+                "description": "Only for this project, if the value is of a brand that other projects share.",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "name",
+              "before",
+              "value"
+            ]
+          }
+        }
+      },
+      "required": [
+        "values"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "screenshot",
+    "title": "See a component",
+    "description": "Render a component with its fixtures and return one image per case. Use it to check a design.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "fixtures": {
+          "description": "Cases to show. If omitted, all of them, up to 8.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "width": {
+          "description": "Viewport width in pixels. 800 if omitted.",
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 2000
+        },
+        "language": {
+          "description": "Of the texts of the site. The first one if omitted.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "check_accessibility",
+    "title": "Check accessibility",
+    "description": "Check a component against WCAG 2.2 with all its fixtures, or some. Gives the node of each problem. Automatic checks find only part of the problems: hover and focus styles, for example, are not checked.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "fixtures": {
+          "description": "Cases to check. All of them if omitted.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "level": {
+          "description": "AA if omitted.",
+          "type": "string",
+          "enum": [
+            "A",
+            "AA",
+            "AAA"
+          ]
+        },
+        "width": {
+          "description": "Viewport width in pixels. 800 if omitted.",
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 2000
+        },
+        "language": {
+          "description": "Of the texts of the site. The first one if omitted.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "export",
+    "title": "Export to a framework",
+    "description": "Return the code of a component for Vue, React, Svelte, jq79 or Astro. Never edit exported code by hand.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": [
+            "vue",
+            "react",
+            "svelte",
+            "jq79",
+            "astro"
+          ]
+        },
+        "component": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target",
+        "component"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "export",
+    "title": "Export to a framework",
+    "description": "Write all components as Vue, React, Svelte, jq79 or Astro code to the output directory. Never edit exported code by hand.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": [
+            "vue",
+            "react",
+            "svelte",
+            "jq79",
+            "astro"
+          ]
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  }
+]

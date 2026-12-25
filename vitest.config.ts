@@ -15,8 +15,19 @@ const useRustCore = {
   },
 }
 
+/** With `ONESIGHT_SERVER=rust`, the tests of the server and of the editor run on the one in Rust. Build it first with `cargo build --examples`. */
+const rustServer = fileURLToPath(new URL('rust/server/js/index.ts', import.meta.url))
+const useRustServer = {
+  name: 'rust-server',
+  enforce: 'pre' as const,
+  resolveId(id: string, importer?: string) {
+    const isOwnTest = id.startsWith('../src/') && importer?.includes('/packages/mcp/test/')
+    return id === '@onesight/mcp' || isOwnTest ? rustServer : undefined
+  },
+}
+
 export default defineConfig({
-  plugins: process.env.ONESIGHT_CORE === 'rust' ? [useRustCore] : [],
+  plugins: [...(process.env.ONESIGHT_CORE === 'rust' ? [useRustCore] : []), ...(process.env.ONESIGHT_SERVER === 'rust' ? [useRustServer] : [])],
   resolve: { conditions },
   ssr: { resolve: { conditions } },
   test: {
