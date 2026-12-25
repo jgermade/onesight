@@ -1,4 +1,4 @@
-//! What several projects share.
+//! What several apps share.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ use crate::settings::{SETTINGS, load_settings};
 use crate::values::{Place, Sources, TOKENS, VALUES, known_values, variables_in};
 use crate::workspace::{Outcome, Reason, Session, parts_of, refuse, refuse_with};
 
-const NO_BRAND: &str = "This project has no brand yet.";
+const NO_BRAND: &str = "This app has no brand yet.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FoundBrand {
@@ -74,7 +74,7 @@ impl Session<'_> {
         let mut at = 0;
         while let Some(name) = names.get_index(at).cloned() {
             let Some(source) = own.components.get(&name) else {
-                return refuse(Reason::Missing, &project, format!("\"{name}\" is not a component of this project."));
+                return refuse(Reason::Missing, &project, format!("\"{name}\" is not a component of this app."));
             };
             names.extend(own.components.keys().filter(|other| has_tag(&source.html, other)).cloned());
             at += 1;
@@ -97,7 +97,7 @@ impl Session<'_> {
                 Place::Site => {
                     let file = relative(self.directory, &value.file);
                     let message =
-                        format!("\"{name}\" is in the styles of the site ({file}), which other projects do not have. Create it in the design values first.");
+                        format!("\"{name}\" is in the styles of the site ({file}), which other apps do not have. Create it in the design values first.");
                     return refuse(Reason::Invalid, &project, message);
                 }
                 Place::Project => {}
@@ -181,7 +181,7 @@ impl Session<'_> {
             return refuse(Reason::Invalid, &project, problem);
         }
         if let Some(brand) = &loaded.settings.brand {
-            return refuse(Reason::Invalid, &project, format!("This project already has a brand, \"{brand}\"."));
+            return refuse(Reason::Invalid, &project, format!("This app already has a brand, \"{brand}\"."));
         }
         let entry = format!("\"brand\": {}", quote(path));
         let changed = match text.as_deref().filter(|_| !loaded.is_empty).and_then(|text| Some((text, START.captures(text)?))) {

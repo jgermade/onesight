@@ -92,7 +92,7 @@ it('has its values changed for all, or only here', async () => {
   const change = async (name: string, before: string | null, value: string | null, here?: boolean) => applyValues(design, await sources(), [{ name, before, value, here }])
   expect(await change('--ink', '#111', 'black')).toMatchObject({ ok: true })
   expect(await read('brands/acme/tokens.css')).toContain('--ink: black;')
-  expect(await change('--ink', 'black', null)).toMatchObject({ ok: false, message: '"--ink" is of the brand, and other projects can use it.' })
+  expect(await change('--ink', 'black', null)).toMatchObject({ ok: false, message: '"--ink" is of the brand, and other apps can use it.' })
   expect(await change('--ink', 'black', 'red', true)).toMatchObject({ ok: true })
   expect(await read('one/design/tokens.css')).toContain('--ink: red;')
   expect(await read('brands/acme/tokens.css')).toContain('--ink: black;')
@@ -101,8 +101,8 @@ it('has its values changed for all, or only here', async () => {
   expect(knownValues(await loadLayers(design), new Map()).find(({ name }) => name === '--ink')).toMatchObject({ value: 'black', place: 'brand' })
 })
 
-it('does not take what other projects would miss', async () => {
-  expect(await shareWithBrand(design, new Map(), { component: 'app-card' })).toMatchObject({ ok: false, message: 'This project has no brand yet.' })
+it('does not take what other apps would miss', async () => {
+  expect(await shareWithBrand(design, new Map(), { component: 'app-card' })).toMatchObject({ ok: false, message: 'This app has no brand yet.' })
   await createBrand(design, 'Acme')
   await write('one/site.css', ':root { --site: red }')
   await write('one/design/onesight.json', '{ "brand": "../../brands/acme", "styles": ["../site.css"] }')
@@ -114,7 +114,7 @@ it('does not take what other projects would miss', async () => {
   expect(await shareWithBrand(design, await sources(), { component: 'app-user' })).toMatchObject({ ok: false, message: 'It needs something that the brand does not have.' })
 })
 
-it('has images for its projects', async () => {
+it('has images for its apps', async () => {
   await createBrand(design, 'Acme')
   const logo = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')
   expect(await saveBrandImage(await loadSite(design), 'Logo.svg', logo)).toBe('/@brand/images/logo.svg')

@@ -1,5 +1,5 @@
-//! The first screen, with every project and brand under a directory, and the editor of each
-//! project that is opened from it.
+//! The first screen, with the projects under a directory, their brands and their apps, and the
+//! editor of each one that is opened from it.
 
 use std::collections::HashMap;
 use std::io;
@@ -38,7 +38,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Serves the first screen, to this machine only. `any_port` is whether its projects can be in any port too.
+/// Serves the first screen, to this machine only. `any_port` is whether the editors can be in any port too.
 pub async fn start_home(folder: &Path, listener: TcpListener, any_port: bool, options: Options) -> io::Result<Running> {
     let root = folder.canonicalize()?;
     read_entries(&root)?;
@@ -49,10 +49,16 @@ pub async fn start_home(folder: &Path, listener: TcpListener, any_port: bool, op
     serve(listener, Arc::new(screen))
 }
 
-const PROJECT_FILES: &str = "/@project/";
+const FILES: &str = "/@files/";
 
 #[derive(Deserialize)]
 struct PathBody {
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct RemoveBody {
+    kind: EntryKind,
     path: String,
 }
 
@@ -61,11 +67,14 @@ struct CreateBody {
     kind: EntryKind,
     name: String,
     #[serde(default)]
+    project: String,
+    #[serde(default)]
     brand: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct RenameBody {
+    kind: EntryKind,
     path: String,
     name: String,
 }
@@ -91,7 +100,7 @@ fn check_name(name: &str) -> Result<(), Problem> {
 impl FirstScreen {
     /// Only what the screen shows can be read or opened.
     fn find(&self, path: &str) -> io::Result<Option<Entry>> {
-        Ok(find_entries(&self.root, DEPTH)?.into_iter().find(|entry| entry.path == path))
+        Ok(find_entries(&self.root, DEPTH)?.entries.into_iter().find(|entry| entry.path == path))
     }
 
     fn site(&self, path: &str) -> io::Result<Arc<Site>> {
@@ -107,29 +116,30 @@ impl FirstScreen {
         match request.path() {
             "/api/home" => {
                 lock(&self.sites).clear();
+                let found = read_entries(&self.root)?;
                 let mut entries = Vec::new();
-                for entry in read_entries(&self.root)? {
+                for entry in found.entries {
                     let images = if entry.is_brand { list_brand_images(&*self.site(&entry.path)?)? } else { Vec::new() };
                     let mut shown = serde_json::to_value(&entry).map_err(io::Error::from)?;
                     shown["images"] = images.into_iter().map(|image| image.url).collect::<Vec<_>>().into();
                     entries.push(shown);
                 }
                 let name = self.root.file_name().unwrap_or_default().to_string_lossy();
-                send_json(200, &json!({ "name": name, "entries": entries }))
+                send_json(200, &json!({ "name": name, "projects": found.projects, "entries": entries }))
             }
-            "/api/home/project" => {
+            "/api/home/design" => {
                 let Some(entry) = self.find(&request.query("path").unwrap_or_default())? else { return Ok(not_found()) };
                 let project = load_project(&self.root.join(&entry.path))?;
                 send_json(200, &json!({ "project": project, "styles": self.site(&entry.path)?.styles }))
             }
-            path if path.starts_with(PROJECT_FILES) => {
-                let rest = &path[PROJECT_FILES.len()..];
-                let Some((project, address)) = rest.find('/').and_then(|at| Some((decode(&rest[..at])?, &rest[at..]))) else { return Ok(not_found()) };
-                let is_known = lock(&self.sites).contains_key(&project);
-                if !is_known && self.find(&project)?.is_none() {
+            path if path.starts_with(FILES) => {
+                let rest = &path[FILES.len()..];
+                let Some((entry, address)) = rest.find('/').and_then(|at| Some((decode(&rest[..at])?, &rest[at..]))) else { return Ok(not_found()) };
+                let is_known = lock(&self.sites).contains_key(&entry);
+                if !is_known && self.find(&entry)?.is_none() {
                     return Ok(not_found());
                 }
-                Ok(send_asset(self.site(&project)?.read_file(address)))
+                Ok(send_asset(self.site(&entry)?.read_file(address)))
             }
             path => Ok(send_asset(self.options.assets.get(if path == "/" { "/home.html" } else { path }).cloned())),
         }
@@ -138,9 +148,9 @@ impl FirstScreen {
     fn act(&self, request: &Request) -> Answer {
         match request.path() {
             "/api/home/rename" => {
-                let RenameBody { path, name } = read_json(request)?;
+                let RenameBody { kind, path, name } = read_json(request)?;
                 check_name(&name)?;
-                rename_entry(&self.root, &path, &name)?;
+                rename_entry(&self.root, kind, &path, &name)?;
                 send_json(200, &json!({}))
             }
             "/api/home/restore" => {
@@ -149,8 +159,8 @@ impl FirstScreen {
                 send_json(200, &json!({}))
             }
             "/api/home/remove" => {
-                let PathBody { path } = read_json(request)?;
-                let id = remove_entry(&self.root, &path)?;
+                let RemoveBody { kind, path } = read_json(request)?;
+                let id = remove_entry(&self.root, kind, &path)?;
                 let opened = lock(&self.running).remove(&path);
                 if let Some(opened) = opened {
                     self.handle.block_on(opened.close());
@@ -158,11 +168,11 @@ impl FirstScreen {
                 send_json(200, &json!({ "id": id }))
             }
             "/api/home/create" => {
-                let CreateBody { kind, name, brand } = read_json(request)?;
+                let CreateBody { kind, name, project, brand } = read_json(request)?;
                 check_name(&name)?;
-                let path = create_entry(&self.root, kind, &name, brand.as_deref())?;
-                // The screen shows a new brand, to make projects of it.
-                let url = if kind == EntryKind::Brand { None } else { Some(self.open(&path)?) };
+                let path = create_entry(&self.root, kind, &name, &project, brand.as_deref())?;
+                // The screen shows a new project or brand, to make apps in it.
+                let url = if kind == EntryKind::App { Some(self.open(&path)?) } else { None };
                 send_json(200, &json!({ "path": path, "url": url }))
             }
             "/api/home/open" => {
@@ -176,7 +186,7 @@ impl FirstScreen {
         }
     }
 
-    /// The address of the editor of a project, which is opened once.
+    /// The address of the editor of an app or a brand, which is opened once.
     fn open(&self, path: &str) -> io::Result<String> {
         let mut running = lock(&self.running);
         if let Some(opened) = running.get(path) {

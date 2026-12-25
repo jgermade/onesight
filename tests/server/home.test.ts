@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { Entry, RunningServer } from './rust.js'
+import type { Found, RunningServer } from './rust.js'
 import { HomeError, createEntry, findEntries, loadProject, removeEntry, renameEntry, restoreEntry, startHome } from './rust.js'
 
 let folder: string
@@ -14,10 +14,10 @@ const put = async (path: string, text: string): Promise<void> => {
 }
 const read = (path: string): Promise<string> => readFile(join(folder, path), 'utf8')
 const component = (name: string): string => `<template component="${name}"><p>a</p></template>`
-const brief = (entries: readonly Entry[]): unknown[] => entries.map(({ path, name, brand, isBrand, components }) => [path, name, isBrand ? 'is a brand' : brand, components])
+const brief = ({ entries }: Found): unknown[] => entries.map(({ path, name, brand, isBrand, components }) => [path, name, isBrand ? 'is a brand' : brand, components])
 
 describe('the first screen', () => {
-  it('finds projects and brands, and not what is exported or installed', async () => {
+  it('finds apps and brands, and not what is exported or installed', async () => {
     await put('brands/acme/brand.json', '{ "name": "Acme" }')
     await put('web/design/onesight.json', '{ "brand": "../../brands/acme" }')
     await put('web/design/x-a/x-a.html', component('x-a'))
@@ -29,19 +29,74 @@ describe('the first screen', () => {
     expect(brief(await findEntries(folder))).toEqual([['brands/acme', 'Acme', 'is a brand', 0], ['shop', 'shop', null, 1], ['web/design', 'web', 'brands/acme', 1]])
   })
 
-  it('creates a brand and a project that uses it, where there is no repository', async () => {
+  it('creates a brand and an app that uses it, where there is no repository', async () => {
     const brand = await createEntry(folder, 'brand', ' Café Ñandú ')
     expect(brand).toBe('brands/cafe-nandu')
-    const project = await createEntry(folder, 'project', 'Web', brand)
-    expect(JSON.parse(await read('web/onesight.json'))).toEqual({ name: 'Web', public: 'public', brand: '../brands/cafe-nandu' })
-    expect(await read('onesight.workspace.json')).toBe('{}\n')
+    const app = await createEntry(folder, 'app', 'Web', '', brand)
+    expect(JSON.parse(await read('apps/web/onesight.json'))).toEqual({ name: 'Web', public: 'public', brand: '../../brands/cafe-nandu' })
+    expect(await read('onesight.project.json')).toBe('{}\n')
     await put('brands/cafe-nandu/tokens.css', ':root { --color-a: red; }')
-    expect((await loadProject(join(folder, project))).tokens).toContain('--color-a')
-    expect(brief(await findEntries(folder))).toEqual([[brand, 'Café Ñandú', 'is a brand', 0], ['web', 'Web', brand, 0]])
+    expect((await loadProject(join(folder, app))).tokens).toContain('--color-a')
+    expect(brief(await findEntries(folder))).toEqual([[brand, 'Café Ñandú', 'is a brand', 0], ['apps/web', 'Web', brand, 0]])
 
-    await expect(createEntry(folder, 'project', 'web')).rejects.toThrow('There is already something in "web".')
-    await expect(createEntry(folder, 'project', '../..')).rejects.toThrow(HomeError)
-    await expect(createEntry(folder, 'project', 'b', '../other')).rejects.toThrow('There is no brand')
+    await expect(createEntry(folder, 'app', 'web')).rejects.toThrow('There is already something in "apps/web".')
+    await expect(createEntry(folder, 'app', '../..')).rejects.toThrow(HomeError)
+    await expect(createEntry(folder, 'app', 'b', '', '../other')).rejects.toThrow('The project has no brand')
+  })
+})
+
+describe('projects', () => {
+  const projects = async (): Promise<unknown[]> => (await findEntries(folder)).projects.map(({ path, name }) => [path, name])
+  const inside = async (): Promise<unknown[]> => (await findEntries(folder)).entries.map(({ path, project }) => [path, project])
+
+  it('have several brands and several apps, and do not reach each other', async () => {
+    const acme = await createEntry(folder, 'project', 'Acme & co')
+    const other = await createEntry(folder, 'project', 'Other')
+    expect([acme, await read('acme-co/onesight.project.json')]).toEqual(['acme-co', '{\n  "name": "Acme & co"\n}\n'])
+    const [main, kids] = [await createEntry(folder, 'brand', 'Main', acme), await createEntry(folder, 'brand', 'Kids', acme)]
+    for (const [name, brand] of [['Web', main], ['Shop', main], ['Games', kids]] as const) await createEntry(folder, 'app', name, acme, brand)
+    expect(await projects()).toEqual([['acme-co', 'Acme & co'], ['other', 'Other']])
+    expect(brief(await findEntries(folder))).toEqual([
+      ['acme-co/apps/games', 'Games', 'acme-co/brands/kids', 0], ['acme-co/brands/kids', 'Kids', 'is a brand', 0], ['acme-co/brands/main', 'Main', 'is a brand', 0],
+      ['acme-co/apps/shop', 'Shop', 'acme-co/brands/main', 0], ['acme-co/apps/web', 'Web', 'acme-co/brands/main', 0],
+    ])
+
+    await expect(createEntry(folder, 'app', 'Web', other, main)).rejects.toThrow('The project has no brand in "acme-co/brands/main".')
+    await expect(createEntry(folder, 'app', 'Web', 'nothing')).rejects.toThrow('There is no project in "nothing".')
+    await put('other/apps/web/onesight.json', '{ "brand": "../../../acme-co/brands/main" }')
+    await put('acme-co/brands/main/tokens.css', ':root { --color-a: red; }')
+    expect((await loadProject(join(folder, 'acme-co/apps/web'))).tokens).toContain('--color-a')
+    expect((await loadProject(join(folder, 'other/apps/web'))).tokens).not.toContain('--color-a')
+  })
+
+  it('are the repositories with a design, and the directory itself for what is in none', async () => {
+    await put('site/.git/HEAD', 'a')
+    await put('site/onesight.json', '{}')
+    await put('site/brands/acme/brand.json', '{ "name": "Acme" }')
+    await put('code/.git/HEAD', 'a')
+    await put('code/main.ts', 'a')
+    expect(await projects()).toEqual([['site', 'site']])
+    await put('loose/onesight.json', '{}')
+    expect(await projects()).toEqual(expect.arrayContaining([['', folder.split('/').at(-1)], ['site', 'site']]))
+    expect(await inside()).toEqual([['site/brands/acme', 'site'], ['loose', ''], ['site', 'site']])
+    // The app and the project are in the same directory, and each one has its name.
+    await renameEntry(folder, 'project', 'site', 'Acme')
+    await renameEntry(folder, 'app', 'site', 'Web')
+    expect([await read('site/onesight.project.json'), JSON.parse(await read('site/onesight.json'))]).toEqual(['{\n  "name": "Acme"\n}\n', { name: 'Web' }])
+  })
+
+  it('are deleted when nothing is left in them', async () => {
+    const path = await createEntry(folder, 'project', 'Acme')
+    const app = await createEntry(folder, 'app', 'Web', path)
+    await expect(removeEntry(folder, 'project', path)).rejects.toThrow('"Acme" has "Web". Delete those first.')
+    await removeEntry(folder, 'app', app)
+    await put('acme/notes.md', 'a')
+    await expect(removeEntry(folder, 'project', path)).rejects.toThrow('files that are not of the design (notes.md)')
+    await rm(join(folder, 'acme/notes.md'))
+    const id = await removeEntry(folder, 'project', path)
+    expect(await projects()).toEqual([])
+    await restoreEntry(folder, id)
+    expect(await projects()).toEqual([['acme', 'Acme']])
   })
 })
 
@@ -55,28 +110,28 @@ describe('what the first screen changes', () => {
   })
 
   it('has another name, and is in the same place', async () => {
-    await renameEntry(folder, 'web', ' The "$1" web ')
+    await renameEntry(folder, 'app', 'web', ' The "$1" web ')
     expect(await read('web/onesight.json')).toBe('{\n    "name": "The \\"$1\\" web",\n    "margin": 0,\n    "brand": "../brands/acme"\n}\n')
-    await renameEntry(folder, 'web', 'Web')
+    await renameEntry(folder, 'app', 'web', 'Web')
     expect(await read('web/onesight.json')).toBe('{\n    "name": "Web",\n    "margin": 0,\n    "brand": "../brands/acme"\n}\n')
-    await renameEntry(folder, 'brands/acme', 'Ácme')
+    await renameEntry(folder, 'brand', 'brands/acme', 'Ácme')
     expect(await read('brands/acme/brand.json')).toBe('{ "name": "Ácme", "$note": "a" }')
     // Without settings, it has the name of the directory.
     await put('shop/x-b/x-b.html', component('x-b'))
-    await renameEntry(folder, 'shop', 'Shop')
+    await renameEntry(folder, 'app', 'shop', 'Shop')
     expect(JSON.parse(await read('shop/onesight.json'))).toEqual({ name: 'Shop' })
-    await expect(renameEntry(folder, 'web', ' ')).rejects.toThrow(HomeError)
-    await expect(renameEntry(folder, '../web', 'a')).rejects.toThrow(HomeError)
+    await expect(renameEntry(folder, 'app', 'web', ' ')).rejects.toThrow(HomeError)
+    await expect(renameEntry(folder, 'app', '../web', 'a')).rejects.toThrow(HomeError)
   })
 
   it('goes to the trash, and comes back', async () => {
-    await expect(removeEntry(folder, 'brands/acme')).rejects.toThrow('"Acme" is the brand of "web".')
+    await expect(removeEntry(folder, 'brand', 'brands/acme')).rejects.toThrow('"Acme" is the brand of "web".')
     await mkdir(join(folder, 'web/x-gone'))
-    const id = await removeEntry(folder, 'web')
+    const id = await removeEntry(folder, 'app', 'web')
     expect(brief(await findEntries(folder))).toEqual([['brands/acme', 'Acme', 'is a brand', 0]])
     expect(await read('.onesight/.gitignore')).toBe('*\n')
-    const brand = await removeEntry(folder, 'brands/acme')
-    expect(await findEntries(folder)).toEqual([])
+    const brand = await removeEntry(folder, 'brand', 'brands/acme')
+    expect((await findEntries(folder)).entries).toEqual([])
     await restoreEntry(folder, brand)
     await restoreEntry(folder, id)
     expect(await read('web/public/a.svg')).toBe('<svg/>')
@@ -87,9 +142,9 @@ describe('what the first screen changes', () => {
 
   it('stays if it has something else', async () => {
     await put('web/src/main.ts', 'a')
-    await expect(removeEntry(folder, 'web')).rejects.toThrow('files that are not of the design (src)')
+    await expect(removeEntry(folder, 'app', 'web')).rejects.toThrow('files that are not of the design (src)')
     await put('x-c/x-c.html', component('x-c'))
-    await expect(removeEntry(folder, '')).rejects.toThrow('cannot be deleted')
+    await expect(removeEntry(folder, 'app', '')).rejects.toThrow('cannot be deleted')
     expect(await read('web/src/main.ts')).toBe('a')
   })
 })
@@ -109,7 +164,7 @@ describe('its server', () => {
   const post = (path: string, body: unknown, headers = {}): Promise<Response> =>
     fetch(server.url + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
 
-  it('opens each project in a server of its own, once', async () => {
+  it('opens each app in a server of its own, once', async () => {
     expect(await (await fetch(server.url)).text()).toBe('the screen')
     const first = (await (await post('api/home/open', { path: 'web' })).json()) as { url: string }
     expect(await (await post('api/home/open', { path: 'web' })).json()).toEqual(first)
@@ -119,22 +174,22 @@ describe('its server', () => {
     expect(state.self).toEqual({ name: 'web', isBrand: false, home: server.url })
   })
 
-  it('lets the projects of a directory without a repository reach their brand', async () => {
+  it('lets the apps of a directory without a repository reach their brand', async () => {
     await put('plain/brands/acme/brand.json', '{ "name": "Acme" }')
     await put('plain/web/onesight.json', '{ "brand": "../brands/acme" }')
     await (await startHome(join(folder, 'plain'), { port: 0, editorDirectory: join(folder, 'editor') })).close()
     expect(brief(await findEntries(join(folder, 'plain')))).toEqual([['brands/acme', 'Acme', 'is a brand', 0], ['web', 'web', 'brands/acme', 0]])
   })
 
-  it('gives only what is of a project', async () => {
-    expect((await fetch(`${server.url}@project/web/a.svg`)).status).toBe(200)
+  it('gives only what is of an app', async () => {
+    expect((await fetch(`${server.url}@files/web/a.svg`)).status).toBe(200)
     for (const path of ['secret/b.svg', 'web%2F..%2Fsecret/b.svg', 'web/%2e%2e%2f%2e%2e%2fsecret%2fb.svg', '..%2Feditor/home.html']) {
-      expect((await fetch(`${server.url}@project/${path}`)).status, path).toBe(404)
+      expect((await fetch(`${server.url}@files/${path}`)).status, path).toBe(404)
     }
-    expect((await fetch(`${server.url}api/home/project?path=secret`)).status).toBe(404)
+    expect((await fetch(`${server.url}api/home/design?path=secret`)).status).toBe(404)
     expect((await post('api/home/open', { path: 'secret' })).status).toBe(404)
     expect((await post('api/home/open', { path: 'web' }, { Origin: 'http://example.com' })).status).toBe(403)
-    expect((await post('api/home/create', { kind: 'project', name: 'a' }, { 'Content-Type': 'text/plain' })).status).toBe(415)
+    expect((await post('api/home/create', { kind: 'app', name: 'a' }, { 'Content-Type': 'text/plain' })).status).toBe(415)
     expect((await post('api/home/create', { kind: 'project', name: 'web' })).status).toBe(422)
   })
 })

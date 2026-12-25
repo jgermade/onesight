@@ -18,7 +18,7 @@
   const reachOf = (found: Uses | undefined): string => {
     if (!found) return ''
     const { count, components, projects, isCopy } = found
-    if (isCopy && what === 'remove') return 'It is the one of this project. The one of the brand comes back.'
+    if (isCopy && what === 'remove') return 'It is the one of this app. The one of the brand comes back.'
     const where = kind === 'component' ? `Used in ${list(components)}` : `Used ${times(count)}`
     return count === 0 ? 'Nothing uses it.' : `${where}${projects.length > 1 ? `. It is shared by ${list(projects)}` : ''}.`
   }

@@ -62,11 +62,19 @@ export interface Entry {
   readonly path: string
   readonly name: string
   readonly isBrand: boolean
-  /** The path of the brand that a project uses. */
+  /** The path of its project. */
+  readonly project: string
+  /** The path of the brand that an app uses. */
   readonly brand: string | null
   readonly components: number
   /** When something in it changed for the last time. */
   readonly changed: number
+}
+
+export type EntryKind = 'project' | 'brand' | 'app'
+export interface Found {
+  readonly projects: readonly { readonly path: string; readonly name: string }[]
+  readonly entries: readonly Entry[]
 }
 
 export interface Exported {
@@ -114,7 +122,7 @@ export interface ValueChange {
   readonly before: string | null
   /** `null` takes it away. */
   readonly value: string | null
-  /** Gives a value of the brand another one only in this project. */
+  /** Gives a value of the brand another one only in this app. */
   readonly here?: boolean | undefined
 }
 
@@ -242,10 +250,10 @@ export const takeStep = (directory: string, direction: 'undo' | 'redo'): Promise
 export const usesOf = (directory: string, kind: NamedKind, name: string): Promise<Uses> => callRust('usesOf', directory, kind, name)
 export const applyName = (directory: string, change: NameChange): Promise<Change> => callRust('applyName', directory, change)
 export const exportToSite = (directory: string): Promise<Exported> => callRust('exportToSite', directory)
-export const findEntries = (folder: string, levels?: number): Promise<Entry[]> => callRust('findEntries', folder, levels)
-export const createEntry = (folder: string, kind: 'project' | 'brand', typed: string, brand?: string): Promise<string> => callRust('createEntry', folder, kind, typed, brand)
-export const renameEntry = (folder: string, path: string, typed: string): Promise<void> => callRust('renameEntry', folder, path, typed)
-export const removeEntry = (folder: string, path: string): Promise<string> => callRust('removeEntry', folder, path)
+export const findEntries = (folder: string, levels?: number): Promise<Found> => callRust('findEntries', folder, levels)
+export const createEntry = (folder: string, kind: EntryKind, typed: string, project = '', brand?: string): Promise<string> => callRust('createEntry', folder, kind, typed, project, brand)
+export const renameEntry = (folder: string, kind: EntryKind, path: string, typed: string): Promise<void> => callRust('renameEntry', folder, kind, path, typed)
+export const removeEntry = (folder: string, kind: EntryKind, path: string): Promise<string> => callRust('removeEntry', folder, kind, path)
 export const restoreEntry = (folder: string, id: string): Promise<void> => callRust('restoreEntry', folder, id)
 
 async function serve(name: 'startHttp' | 'startHome', directory: string, { port, editorDirectory, scripts }: ServerOptions): Promise<RunningServer> {

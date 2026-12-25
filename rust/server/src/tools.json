@@ -582,7 +582,7 @@
                 ]
               },
               "here": {
-                "description": "Only for this project, if the value is of a brand that other projects share.",
+                "description": "Only for this app, if the value is of a brand that other apps share.",
                 "type": "boolean"
               }
             },

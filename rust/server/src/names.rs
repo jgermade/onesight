@@ -119,7 +119,7 @@ fn members_for(directory: &Path, kind: NamedKind, name: &str) -> io::Result<Vec<
 
 /// The projects and brands of a repository.
 fn projects_in(root: &Path) -> io::Result<Vec<PathBuf>> {
-    Ok(find_entries(root, 6)?.into_iter().map(|entry| resolve(root, entry.path)).collect())
+    Ok(find_entries(root, 6)?.entries.into_iter().map(|entry| resolve(root, entry.path)).collect())
 }
 
 /// The texts of the members, by their path.

@@ -127,7 +127,7 @@ impl Session<'_> {
             }
             if let (None, Some(current)) = (value, current) {
                 if current.place == Place::Brand {
-                    return refuse(Reason::Invalid, &project, format!("\"{name}\" is of the brand, and other projects can use it."));
+                    return refuse(Reason::Invalid, &project, format!("\"{name}\" is of the brand, and other apps can use it."));
                 }
                 // Without it, the one of the brand is back.
                 if current.uses > 0 && current.brand_value.is_none() {

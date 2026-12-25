@@ -96,7 +96,7 @@ pub fn load_brand(directory: &Path) -> io::Result<(Option<Brand>, Option<String>
         Err(problem) => return Ok((None, Some(problem))),
     };
     if found == directory.canonicalize()? {
-        return Ok((None, Some(format!("{SETTINGS}: a project cannot be its own brand."))));
+        return Ok((None, Some(format!("{SETTINGS}: an app cannot be its own brand."))));
     }
     let Some(name) = read_brand_name(&found) else {
         return Ok((None, Some(format!("{SETTINGS}: \"{path}\" has no {BRAND} with a \"name\"."))));

@@ -217,7 +217,7 @@ impl Tools {
         if let Some(brand) = &layers.brand {
             let shared: Vec<&str> = brand.files.components.keys().filter(|name| !layers.own.components.contains_key(*name)).map(String::as_str).collect();
             let shared = if shared.is_empty() { "no components yet".into() } else { shared.join(", ") };
-            parts.push(section("brand", &format!("{}. A change in these components, or in its values, is for all of its projects: {shared}", brand.name)));
+            parts.push(section("brand", &format!("{}. A change in these components, or in its values, is for all of its apps: {shared}", brand.name)));
         }
         parts.extend([section("types.ts", &project.types), section("tokens.css", &project.tokens)]);
         parts.extend(describe_site(&site));

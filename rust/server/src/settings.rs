@@ -8,13 +8,13 @@ use serde_json::Value;
 use crate::paths::{read_optional, resolve, within};
 
 pub const SETTINGS: &str = "onesight.json";
-/// Marks a directory whose projects share brands, when they are not in one repository.
-pub const WORKSPACE: &str = "onesight.workspace.json";
+/// Marks a project, which has brands and apps, and gives its name. A repository is one without it.
+pub const PROJECT: &str = "onesight.project.json";
 const LANGUAGE: &str = "{language}";
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Settings {
-    /// How people call the project.
+    /// How people call the app.
     pub name: Option<String>,
     pub public: Option<String>,
     #[serde(default)]
@@ -180,24 +180,24 @@ fn expected(kind: &str, value: &Value) -> String {
     format!("Invalid input: expected {kind}, received {received}")
 }
 
-const MARKS: [&str; 3] = [WORKSPACE, ".git", "package.json"];
+const MARKS: [&str; 3] = [PROJECT, ".git", "package.json"];
 
-/// Whether something says how far a project in this directory may reach.
+/// Whether something says how far an app in this directory may reach.
 pub fn has_root(directory: &Path) -> std::io::Result<bool> {
     Ok(MARKS.iter().any(|mark| directory.join(mark).exists()) || repository_of(directory)? != directory.canonicalize()?)
 }
 
-/// The closest directory above with a workspace, a repository or a package: what the settings can reach.
+/// The closest directory above with a project, a repository or a package: what the settings can reach.
 fn repository_of(directory: &Path) -> std::io::Result<PathBuf> {
     let start = directory.canonicalize()?;
     let found = MARKS.iter().find_map(|mark| start.ancestors().find(|path| path.join(mark).exists()));
     Ok(found.unwrap_or(&start).into())
 }
 
-/// Directories that say what is in them, and not of what project it is.
+/// Directories that say what is in them, and not of what app it is.
 const PLAIN_NAMES: [&str; 5] = ["design", "components", "onesight", "src", "ui"];
 
-/// The name of a project: its own, or the one of its directory.
+/// The name of an app: its own, or the one of its directory.
 pub fn name_of(directory: &Path) -> std::io::Result<String> {
     if let Some(name) = load_settings(directory)?.settings.name {
         return Ok(name);

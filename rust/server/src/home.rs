@@ -1,4 +1,4 @@
-//! Creates, renames and deletes projects and brands under a directory.
+//! Creates, renames and deletes projects, brands and apps under a directory.
 
 use std::collections::HashSet;
 use std::io;
@@ -11,10 +11,10 @@ use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use crate::entries::{DEPTH, Entry, components_in, find_entries};
+use crate::entries::{DEPTH, Found, components_in, find_entries};
 use crate::files::{BRAND, Texts, write, write_files};
 use crate::paths::{children, folder_for, read_optional, relative, resolve};
-use crate::settings::{SETTINGS, WORKSPACE, has_root, load_settings};
+use crate::settings::{PROJECT, SETTINGS, has_root, load_settings};
 
 /// Why something was not done.
 #[derive(Debug)]
@@ -38,30 +38,57 @@ fn refuse<T>(message: impl Into<String>) -> Result<T, HomeError> {
 pub enum EntryKind {
     Project,
     Brand,
+    App,
 }
 
-/// Creates an empty project or brand, and gives its path.
-pub fn create_entry(folder: &Path, kind: EntryKind, typed: &str, brand: Option<&str>) -> Result<String, HomeError> {
+impl EntryKind {
+    fn word(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::Brand => "brand",
+            Self::App => "app",
+        }
+    }
+
+    fn settings(self) -> &'static str {
+        match self {
+            Self::Project => PROJECT,
+            Self::Brand => BRAND,
+            Self::App => SETTINGS,
+        }
+    }
+}
+
+/// Creates an empty project, or a brand or an app in one, and gives its path.
+pub fn create_entry(folder: &Path, kind: EntryKind, typed: &str, project: &str, brand: Option<&str>) -> Result<String, HomeError> {
     let root = folder.canonicalize()?;
     let name = typed.trim();
     let directory = folder_for(name);
     if directory.is_empty() {
-        return refuse(format!("Give the {} a name.", if kind == EntryKind::Brand { "brand" } else { "project" }));
+        return refuse(format!("Give the {} a name.", kind.word()));
     }
-    let path = if kind == EntryKind::Brand { format!("brands/{directory}") } else { directory };
+    let found = find_entries(&root, DEPTH)?;
+    // The directory of the screen is a project as soon as it has something.
+    if !project.is_empty() && !found.projects.iter().any(|other| other.path == project) {
+        return refuse(format!("There is no project in \"{project}\"."));
+    }
+    let within = |place: &str| if project.is_empty() { format!("{place}/{directory}") } else { format!("{project}/{place}/{directory}") };
+    let path = match kind {
+        EntryKind::Project => directory,
+        EntryKind::Brand => within("brands"),
+        EntryKind::App => within("apps"),
+    };
     if root.join(&path).exists() {
         return refuse(format!("There is already something in \"{path}\"."));
     }
     if let Some(brand) = brand
-        && !find_entries(&root, DEPTH)?.iter().any(|entry| entry.is_brand && entry.path == brand)
+        && !found.entries.iter().any(|entry| entry.is_brand && entry.path == brand && entry.project == project)
     {
-        return refuse(format!("There is no brand in \"{brand}\"."));
+        return refuse(format!("The project has no brand in \"{brand}\"."));
     }
     let mut files = Texts::new();
     let mut add = |file: String, text: String| files.insert(file.into(), Some(text));
-    if kind == EntryKind::Brand {
-        add(format!("{path}/{BRAND}"), format!("{:#}\n", json!({ "name": name })));
-    } else {
+    if kind == EntryKind::App {
         let mut settings = json!({ "name": name, "public": "public" });
         if let Some(brand) = brand {
             settings["brand"] = relative(&root.join(&path), &root.join(brand)).into();
@@ -69,37 +96,39 @@ pub fn create_entry(folder: &Path, kind: EntryKind, typed: &str, brand: Option<&
         add(format!("{path}/{SETTINGS}"), format!("{settings:#}\n"));
         // So that the directory is also in git.
         add(format!("{path}/public/.gitkeep"), String::new());
+    } else {
+        add(format!("{path}/{}", kind.settings()), format!("{:#}\n", json!({ "name": name })));
     }
-    if !has_root(&root)? {
-        add(WORKSPACE.into(), "{}\n".into());
+    if kind != EntryKind::Project && project.is_empty() && !has_root(&root)? {
+        add(PROJECT.into(), "{}\n".into());
     }
     write_files(&root, files.iter().map(|(file, text)| (file, text.as_deref())))?;
     Ok(path)
 }
 
-/// Without a repository, a project that names a brand would not reach it: this makes sure that it does.
-pub fn read_entries(root: &Path) -> io::Result<Vec<Entry>> {
-    let entries = find_entries(root, DEPTH)?;
-    if !entries.iter().any(|entry| entry.is_brand) || has_root(root)? {
-        return Ok(entries);
+/// Without a repository, an app that names a brand would not reach it: this makes sure that it does.
+pub fn read_entries(root: &Path) -> io::Result<Found> {
+    let found = find_entries(root, DEPTH)?;
+    if !found.entries.iter().any(|entry| entry.is_brand && entry.project.is_empty()) || has_root(root)? {
+        return Ok(found);
     }
-    write(&root.join(WORKSPACE), "{}\n")?;
+    write(&root.join(PROJECT), "{}\n")?;
     find_entries(root, DEPTH)
 }
 
-/// Gives another name to a project or a brand. Its directory stays, because others point to it.
-pub fn rename_entry(folder: &Path, path: &str, typed: &str) -> Result<(), HomeError> {
+/// Gives another name to a project, a brand or an app. Its directory stays, because others point to it.
+pub fn rename_entry(folder: &Path, kind: EntryKind, path: &str, typed: &str) -> Result<(), HomeError> {
     let (root, name) = (folder.canonicalize()?, typed.trim());
-    let entry = entry_at(&root, path)?;
+    let old = name_at(&find_entries(&root, DEPTH)?, kind, path)?;
     if name.is_empty() {
         return refuse("It needs a name.");
     }
-    if name == entry.name {
+    if name == old {
         return Ok(());
     }
-    let file = root.join(path).join(if entry.is_brand { BRAND } else { SETTINGS });
+    let file = root.join(path).join(kind.settings());
     let text = read_optional(&file)?.unwrap_or_else(|| "{}".into());
-    if let Some(problem) = load_settings(&root.join(path))?.problems.first().filter(|_| !entry.is_brand) {
+    if let Some(problem) = load_settings(&root.join(path))?.problems.first().filter(|_| kind == EntryKind::App) {
         return refuse(problem);
     }
     let Ok(old) = serde_json::from_str::<Map<String, Value>>(&text) else { return refuse("Its settings cannot be read.") };
@@ -132,25 +161,37 @@ fn with_name(text: &str, old: &Map<String, Value>, name: &str) -> String {
     format!("{:#}\n", Value::Object(wanted))
 }
 
-fn entry_at(root: &Path, path: &str) -> Result<Entry, HomeError> {
-    find_entries(root, DEPTH)?.into_iter().find(|entry| entry.path == path).map_or_else(|| refuse("It is not there any more."), Ok)
+/// The name of something that is there. A project and an app can be in the same directory.
+fn name_at(found: &Found, kind: EntryKind, path: &str) -> Result<String, HomeError> {
+    let name = if kind == EntryKind::Project {
+        found.projects.iter().find(|project| project.path == path).map(|project| &project.name)
+    } else {
+        found.entries.iter().find(|entry| entry.path == path && entry.is_brand == (kind == EntryKind::Brand)).map(|entry| &entry.name)
+    };
+    name.cloned().map_or_else(|| refuse("It is not there any more."), Ok)
 }
 
 const TRASH: &str = ".onesight/trash";
-/// What a project or a brand can have at its root, with its components.
+/// What an app or a brand can have at its root, with its components.
 const KNOWN_FILES: [&str; 8] = [SETTINGS, BRAND, "tokens.css", "types.ts", "public", "images", ".gitkeep", ".DS_Store"];
 
-/// Moves a project or a brand to the trash of the folder, and gives what brings it back.
-pub fn remove_entry(folder: &Path, path: &str) -> Result<String, HomeError> {
+/// Moves a project, a brand or an app to the trash of the folder, and gives what brings it back.
+pub fn remove_entry(folder: &Path, kind: EntryKind, path: &str) -> Result<String, HomeError> {
     let root = folder.canonicalize()?;
-    let entry = entry_at(&root, path)?;
+    let found = find_entries(&root, DEPTH)?;
+    let name = name_at(&found, kind, path)?;
     if path.is_empty() {
         return refuse("It is the directory that this screen shows, so it cannot be deleted from it.");
     }
-    let users = find_entries(&root, DEPTH)?.into_iter().filter(|other| entry.is_brand && other.brand.as_deref() == Some(path));
-    let users = users.map(|user| format!("\"{}\"", user.name)).collect::<Vec<_>>().join(", ");
-    if !users.is_empty() {
-        return refuse(format!("\"{}\" is the brand of {users}. Delete those first.", entry.name));
+    let others = found.entries.iter().filter(|other| match kind {
+        EntryKind::Project => other.project == path,
+        EntryKind::Brand => other.brand.as_deref() == Some(path),
+        EntryKind::App => false,
+    });
+    let others = others.map(|other| format!("\"{}\"", other.name)).collect::<Vec<_>>().join(", ");
+    if !others.is_empty() {
+        let relation = if kind == EntryKind::Project { "has" } else { "is the brand of" };
+        return refuse(format!("\"{name}\" {relation} {others}. Delete those first."));
     }
     let directory = root.join(path);
     let inside = children(&directory)?;
@@ -159,7 +200,10 @@ pub fn remove_entry(folder: &Path, path: &str) -> Result<String, HomeError> {
     let mut unknown = Vec::new();
     for child in &inside {
         // An empty directory is what is left of a component that was deleted or renamed.
-        let is_known = KNOWN_FILES.contains(&child.name.as_str()) || components.contains(&child.name);
+        let is_known = match kind {
+            EntryKind::Project => child.name == PROJECT,
+            _ => KNOWN_FILES.contains(&child.name.as_str()) || components.contains(&child.name),
+        };
         if !is_known && !(child.is_directory && children(&child.path)?.is_empty()) {
             unknown.push(child.name.as_str());
         }
@@ -169,7 +213,7 @@ pub fn remove_entry(folder: &Path, path: &str) -> Result<String, HomeError> {
         let more = if unknown.len() > 4 { "…" } else { "" };
         return refuse(format!("\"{path}\" also has files that are not of the design ({shown}{more}), so it was not deleted."));
     }
-    let name = Some(folder_for(&entry.name)).filter(|name| !name.is_empty()).unwrap_or_else(|| "project".into());
+    let name = Some(folder_for(&name)).filter(|name| !name.is_empty()).unwrap_or_else(|| kind.word().into());
     let id = format!("{}-{name}", timestamp());
     let trash = root.join(TRASH);
     // It is for this machine, and not for the repository.

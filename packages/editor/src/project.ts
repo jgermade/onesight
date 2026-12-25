@@ -60,7 +60,7 @@ export interface ValueChange {
   readonly before: string | null
   /** `null` takes it away. */
   readonly value: string | null
-  /** Gives a value of the brand another one only in this project. */
+  /** Gives a value of the brand another one only in this app. */
   readonly here?: boolean
 }
 

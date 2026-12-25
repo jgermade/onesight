@@ -190,7 +190,7 @@ impl Session<'_> {
             }
             let of_brand = layers.brand.as_ref().map_or("", |brand| &brand.files.types);
             let Some((under, over)) = split_layers(&result.project.types, of_brand, &layers.own.types) else {
-                return refuse(Reason::Invalid, project, "Change the types of the brand and the ones of the project apart.");
+                return refuse(Reason::Invalid, project, "Change the types of the brand and the ones of the app apart.");
             };
             if over != layers.own.types {
                 changes.insert(TYPES.into(), Change { before: Some(layers.own.types.clone()), after: Some(over) });

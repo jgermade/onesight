@@ -21,7 +21,7 @@ const USAGE: &str = "Usage:
       Editor in the browser and MCP server over HTTP, in one process. It exports the code after
       every change to the directories of \"export\" in onesight.json.
   onesight <directory> --home [--port <port>]
-      The brands and projects under a directory: creates them, and opens each one in the editor.
+      The projects under a directory, with their brands and apps: creates them, and opens each one in the editor.
   onesight <components directory> --export
       Exports to those directories once, for a build. Fails if the project has errors.";
 

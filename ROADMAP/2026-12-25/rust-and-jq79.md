@@ -37,9 +37,7 @@ gantt
 
 These need decisions that are not taken yet:
 
-- Entities: a project with one or several brands and one or several apps, and users with a role in each.
-- Whether the files of a project, in git, stay as the source of truth with a server. The proposal
-  is yes, with a database only for users and sessions.
+- Entities and users: see [`entities.md`](./entities.md).
 - The order of the ways to install it.
 
 ## Risks

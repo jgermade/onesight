@@ -24,7 +24,7 @@
     .filter(({ kind, items }) => items.length > 0 || !['width', 'other'].includes(kind)))
 
   let chosenName: string | undefined
-  /** Whether a value of the brand is changed only in this project. */
+  /** Whether a value of the brand is changed only in this app. */
   let isOnlyHere = false
   let wrong: string | undefined
   /** Whether the chosen one is getting another name, or going away. */
@@ -218,7 +218,7 @@
         <span class="hint">{{ chosen.uses === 0 ? 'Not used yet.' : `Used ${chosen.uses} ${chosen.uses === 1 ? 'time' : 'times'}.` }}</span>
         <button :if="chosen.place === 'project' && chosen.brandValue !== undefined" type="button" class="action" @click="remove(chosen)">Back to the brand</button>
       </div>
-      <label :if="chosen.place === 'brand'" class="check"><input type="checkbox" :checked="isOnlyHere" @change="isOnlyHere = $event.target.checked">Change it only in this project</label>
+      <label :if="chosen.place === 'brand'" class="check"><input type="checkbox" :checked="isOnlyHere" @change="isOnlyHere = $event.target.checked">Change it only in this app</label>
       <button :elseif="brand && chosen.place === 'project'" type="button" class="action" @click="$emit('share', chosen.name)">Share it with the brand</button>
     </div>
   </section>

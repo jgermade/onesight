@@ -714,8 +714,8 @@
 
   <main class="main">
     <header class="bar">
-      <a :if="self.value?.home" class="home-link" :href="self.value.home" title="All the brands and projects">
-        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="All the brands and projects"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+      <a :if="self.value?.home" class="home-link" :href="self.value.home" title="All the projects">
+        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="All the projects"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
       </a>
       <span :else class="home-link">
         <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
@@ -764,7 +764,7 @@
       <button type="button" @click="problem.value = undefined">Dismiss</button>
     </div>
     <div :if="diagnostics.value.length > 0" class="alert" role="alert">
-      <strong>The project has errors.</strong> The canvas shows the last version without them.
+      <strong>The design has errors.</strong> The canvas shows the last version without them.
       <ul>
         <li :each="diagnostic, index in diagnostics.value" :key="index"><code>{{ diagnostic.file }}</code> {{ diagnostic.message }}</li>
       </ul>
@@ -884,7 +884,7 @@
     >
       <section :if="self.value?.isBrand" class="group brand" aria-label="Brand">
         <div class="title"><h3><AppIcon name="brand" />{{ self.value.name }}</h3></div>
-        <p class="hint">This is the brand: what changes here changes in all of its projects.</p>
+        <p class="hint">This is the brand: what changes here changes in all of its apps.</p>
       </section>
       <BrandPanel :else :brand="brand.value" :component="component.value" :isBusy="isAdding" @act="setBrand($event.detail)" @logo="addLogo($event.detail)" />
     </DesignPanel>

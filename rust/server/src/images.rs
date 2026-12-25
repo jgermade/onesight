@@ -71,7 +71,7 @@ fn refuse<T>(message: impl Into<String>) -> Result<T, ImageError> {
 }
 
 pub fn save_brand_image(site: &Site, name: &str, content: &[u8]) -> Result<String, ImageError> {
-    let Some(brand) = &site.brand else { return refuse("This project has no brand yet.") };
+    let Some(brand) = &site.brand else { return refuse("This app has no brand yet.") };
     save_image(Some(&brand.directory), name, None, content).map(|url| format!("{BRAND_FILES}{url}"))
 }
 

@@ -17,7 +17,7 @@ const fixtures = '{ "default": { "props": {} } }\n'
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'onesight-names-')))
   web = join(root, 'web/design')
-  await put('onesight.workspace.json', '{}')
+  await put('onesight.project.json', '{}')
   await put('brands/acme/brand.json', '{ "name": "Acme" }')
   await put('brands/acme/tokens.css', ':root {\n  --ink: #111;\n  --ink-soft: var(--ink);\n}\n')
   await put('brands/acme/app-badge/app-badge.html', component('app-badge', '<b>New</b>'))
@@ -44,7 +44,7 @@ beforeEach(async () => {
 afterEach(() => rm(root, { recursive: true }))
 
 describe('a value', () => {
-  it('of a brand has another name in all of its projects, and back', async () => {
+  it('of a brand has another name in all of its apps, and back', async () => {
     expect(await usesOf(web, 'value', '--ink')).toEqual({ count: 5, components: [], isCopy: false, projects: ['Web', 'Acme', 'Shop'], outside: ['web/src/page.astro'] })
     expect(await applyName(web, { action: 'rename', kind: 'value', name: '--ink', to: '--color-ink' })).toMatchObject({ ok: true })
     expect(await read('brands/acme/tokens.css')).toBe(':root {\n  --color-ink: #111;\n  --ink-soft: var(--color-ink);\n}\n')
@@ -91,7 +91,7 @@ describe('a value', () => {
 })
 
 describe('a component', () => {
-  it('of a brand has another name in all of its projects, and back', async () => {
+  it('of a brand has another name in all of its apps, and back', async () => {
     expect(await usesOf(web, 'component', 'app-badge')).toEqual({ count: 2, components: ['app-card', 'shop-top'], isCopy: false, projects: ['Web', 'Acme', 'Shop'], outside: ['web/src/page.astro'] })
     expect(await applyName(web, { action: 'rename', kind: 'component', name: 'app-badge', to: 'app-tag' })).toMatchObject({ ok: true })
     expect(await read('brands/acme/app-badge/app-badge.html')).toBeUndefined()

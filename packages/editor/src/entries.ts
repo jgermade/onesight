@@ -4,11 +4,21 @@ import { renderStyles } from '@onesight/render'
 import { kindOf, resolveValue } from './design'
 import type { Thumbs } from './thumbs'
 
-/** A project or a brand in the first screen. */
+/** What has brands and apps. */
+export interface Project {
+  /** Empty for the directory of the screen. */
+  readonly path: string
+  readonly name: string
+}
+
+/** An app or a brand in the first screen. */
 export interface Entry {
   readonly path: string
   readonly name: string
   readonly isBrand: boolean
+  /** The path of its project. */
+  readonly project: string
+  /** The path of the brand that an app uses. */
   readonly brand: string | null
   readonly components: number
   readonly changed: number
@@ -24,11 +34,11 @@ export interface Look {
   readonly main: { readonly name: string; readonly thumbs: Thumbs } | undefined
 }
 
-/** Where the screen has the files that a project serves from `/`. */
-export const filesOf = (path: string): string => `/@project/${encodeURIComponent(path)}`
+/** Where the screen has the files that an app serves from `/`. */
+export const filesOf = (path: string): string => `/@files/${encodeURIComponent(path)}`
 
 export async function lookOf({ path }: Entry): Promise<Look | undefined> {
-  const response = await fetch(`/api/home/project?${new URLSearchParams({ path })}`).catch(() => undefined)
+  const response = await fetch(`/api/home/design?${new URLSearchParams({ path })}`).catch(() => undefined)
   if (!response?.ok) return undefined
   const { project: source, styles } = (await response.json()) as { project: ProjectSource; styles: string }
   const values = valuesIn(`${styles}\n${source.tokens}`)

@@ -169,10 +169,14 @@ impl Calls {
                 json!({ "changed": found.changed, "warnings": found.warnings, "problems": found.problems, "errors": found.errors })
             }
             "createEntry" => {
-                create_entry(&path()?, given.get(1)?, &given.get::<String>(2)?, given.get::<Option<String>>(3)?.as_deref()).map_err(home_error)?.into()
+                create_entry(&path()?, given.get(1)?, &given.get::<String>(2)?, &given.get::<String>(3)?, given.get::<Option<String>>(4)?.as_deref())
+                    .map_err(home_error)?
+                    .into()
             }
-            "renameEntry" => rename_entry(&path()?, &given.get::<String>(1)?, &given.get::<String>(2)?).map_err(home_error).map(|()| Value::Null)?,
-            "removeEntry" => remove_entry(&path()?, &given.get::<String>(1)?).map_err(home_error)?.into(),
+            "renameEntry" => {
+                rename_entry(&path()?, given.get(1)?, &given.get::<String>(2)?, &given.get::<String>(3)?).map_err(home_error).map(|()| Value::Null)?
+            }
+            "removeEntry" => remove_entry(&path()?, given.get(1)?, &given.get::<String>(2)?).map_err(home_error)?.into(),
             "restoreEntry" => restore_entry(&path()?, &given.get::<String>(1)?).map_err(home_error).map(|()| Value::Null)?,
             "mcp" => {
                 let directory = path()?;

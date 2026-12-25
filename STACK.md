@@ -16,7 +16,8 @@ The product name is pending; `onesight` is the repository name.
 Phases 0 (format), 1 (core), 2 (preview, Vue and React), 3 (operations and MCP) and 4
 (editor) are complete. Phase 5 (Svelte and jq79 exporters) is done except for one
 thing: in jq79, slots in a table need a version later than 0.9.2, not released yet. Of phase 6 (pages), 6a (site settings)
-and 6b (content) are done. Phase 9 (everything in Rust and jq79) is complete.
+and 6b (content) are done. Phase 9 (everything in Rust and jq79) is complete, and so is
+10a (projects with brands and apps).
 
 ## Stack
 
@@ -80,20 +81,25 @@ rust/target/release/onesight examples --editor
 claude mcp add --transport http onesight http://127.0.0.1:4310/mcp
 ```
 
-With several projects, start the screen that has them all, from the directory above them:
+With several apps, start the screen that has them all, from the directory above them:
 
 ```sh
 rust/target/release/onesight ~/designs --home
 ```
 
-It shows each brand with its projects, creates both, and opens each one in its own editor and port (the
-ones after its own, with an MCP server in each). The logo of the editor goes back to it. A project is
-a directory with `onesight.json` or with components; its name is the `name` in that file or the one of the
-directory. A project only reads inside its repository: with brands and no repository, it
-writes `onesight.workspace.json` in that directory, which says that its projects may reach all of it.
-A new name for a project or a brand does not move its directory. Deleting one moves it to `.onesight/trash`,
-which is not in git, and "Undo" brings it back; a brand with projects, or a directory with
-files that are not of the design, is not deleted.
+- A **project** has one or more brands and one or more apps. It is a directory with `onesight.project.json`
+  (`{ "name": "Acme" }`), or a repository with a design in it. Nothing in a project reads or uses what is
+  outside it. What is in no project is shown as one with the name of the directory of the screen.
+- A **brand** is a directory with `brand.json`. New ones go to `brands/` in the project.
+- An **app** is a components directory: one with `onesight.json` or with components. New ones go to `apps/`. Its name is the
+  `name` in that file or the one of the directory.
+
+The screen creates the three, and opens each app and brand in its own editor and port (the ones after its own, with an MCP
+server in each). The logo of the editor goes back to it. A new name does not move the directory. Deleting moves it to
+`.onesight/trash`, which is not in git, and "Undo" brings it back; a brand with apps, a project with
+anything in it, or a directory with files that are not of the design, is not deleted.
+
+In the code and in the MCP tools, `project` is what the core works with: one app with what it takes from its brand.
 
 To see components as they will look in a site, put an `onesight.json` in the components
 directory. All of it is optional, and nothing in it is exported:
@@ -122,7 +128,7 @@ To write that code once, for example before the build of the site in CI:
 rust/target/release/onesight examples --export
 ```
 
-Paths are relative to that directory and cannot leave the repository.
+Paths are relative to that directory and cannot leave the project.
 
 In the editor, the selected element has handles for its radius, its padding, the gap between
 its children, its width and height (the bars on the edges), and its font size (the A) and line
@@ -149,17 +155,17 @@ styles, and change where they are written; new ones go to `tokens.css`, or to th
 only the site has values. The menus and the fields offer them.
 
 Values and components are renamed and deleted with the pencil and the bin next to them. A new name is written
-everywhere: the project, the styles of its site and, if it is of the brand, all of its projects. A value in
+everywhere: the app, the styles of its site and, if it is of the brand, all of its apps. A value in
 use is deleted by choosing another one for its place; a component that others use is not deleted.
 Code that is not of onesight is not changed: the form lists the files of the package that have the
-name. "Undo" takes back the whole change, in every project.
+name. "Undo" takes back the whole change, in every app.
 
-Projects can share a brand: a directory with `brand.json` (`{ "name": "Acme" }`) and the same files
-as a components directory, plus `images/`. A project names it in `onesight.json` (`"brand":
-"../../brands/acme"`), or creates one or chooses one of the repository in the "Design" panel. The
-project goes over its brand: a value or a component with the same name wins, only there. What is of
-the brand is written in the brand, so it changes in all of its projects. Sharing a component takes
-with it the values and components that it needs. The exported code of each project has everything,
+Apps can share a brand: a directory with `brand.json` (`{ "name": "Acme" }`) and the same files
+as a components directory, plus `images/`. An app names it in `onesight.json` (`"brand":
+"../../brands/acme"`), or creates one or chooses one of its project in the "Design" panel. The
+app goes over its brand: a value or a component with the same name wins, only there. What is of
+the brand is written in the brand, so it changes in all of its apps. Sharing a component takes
+with it the values and components that it needs. The exported code of each app has everything,
 and an image of the brand is copied to the site when it is used.
 
 A light bar next to the selected element (`W` opens it) has one button for each thing:
