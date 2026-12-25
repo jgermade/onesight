@@ -342,7 +342,8 @@ describe('quick menu', () => {
     await card.locator('.thumb.shown').waitFor()
     const root = card.frameLocator('iframe').locator('button')
     const color = (): Promise<string> => root.evaluate((element) => getComputedStyle(element).backgroundColor)
-    expect(await color()).toBe('rgb(31, 95, 208)')
+    // Its page can still be loading.
+    await expect.poll(color).toBe('rgb(31, 95, 208)')
     // It is only a picture, and the card has one name.
     expect(await card.getByRole('button').count()).toBe(1)
     await writeFile(join(directory, 'app-button/app-button.css'), (await css('app-button')).replace('background: var(--color-accent)', 'background: red'))

@@ -113,9 +113,8 @@ function add(kind: ValueKind): void {
     emit('save', [{ name, before: null, value }])
   }
 }
-function addScale({ prefix, scale }: ValueGroup): void {
-  emit('save', scale!.filter(([name]) => !texts.value.has(prefix + name)).map(([name, value]) => ({ name: prefix + name, before: null, value })))
-}
+const scaleOf = ({ prefix, scale = [] }: ValueGroup): ValueChange[] =>
+  scale.filter(([name]) => !texts.value.has(prefix + name)).map(([name, value]) => ({ name: prefix + name, before: null, value }))
 
 /** How a value is seen in its tile. */
 function lookOf({ kind, resolved }: Shown): Record<string, string> {
@@ -134,6 +133,7 @@ const labelOf = (name: string, prefix: string): string => (name.startsWith(prefi
     <header><h2>Design values</h2></header>
     <slot></slot>
     <p class="note">Every component that uses one changes with it. The menus offer them.</p>
+    <div v-if="values.length === 0" class="group"><button type="button" class="action primary" @click="emit('save', VALUE_GROUPS.flatMap(scaleOf))">Start with usual values of every kind</button></div>
     <section v-for="group in groups" :key="group.kind" class="group" :aria-label="group.title">
       <div class="title">
         <h3>{{ group.title }}</h3>
@@ -152,7 +152,7 @@ const labelOf = (name: string, prefix: string): string => (name.startsWith(prefi
           <span class="name"><AppIcon v-if="item.place === 'brand'" name="brand" />{{ labelOf(item.name, group.prefix) }}</span>
         </button>
       </div>
-      <button v-else-if="group.scale && adding !== group.kind" type="button" class="action" @click="addScale(group)">Start with a usual set</button>
+      <button v-else-if="group.scale && adding !== group.kind" type="button" class="action" @click="emit('save', scaleOf(group))">Start with a usual set</button>
 
       <form v-if="adding === group.kind" class="editor" :aria-label="`New in ${group.title}`" @submit.prevent="add(group.kind)">
         <div class="value"><label :for="`${id}-name`">Name</label><input :id="`${id}-name`" ref="nameField" v-model="newName" autocomplete="off" spellcheck="false"></div>

@@ -110,6 +110,28 @@ describe('editing', () => {
     expect(await file('user-list/user-list.html')).toBe(before.replace('<h2>{title}</h2>', '<h2>{title} &lt;3 &amp; more</h2>'))
   })
 
+  it('types over a text that is written in the component', async () => {
+    await open('tab-bar')
+    await writeFile(join(directory, 'user-list/user-list.html'), (await file('user-list/user-list.html')).replace('<h2>{title}</h2>', '<h2>Our <em>good</em> team</h2>'))
+    await open('user-list')
+    await expect.poll(() => preview('h2').textContent()).toBe('Our good team')
+    const box = (await preview('h2 em').boundingBox())!
+    await page.mouse.dblclick(box.x + 5, box.y + box.height / 2)
+    await preview('h2 em [contenteditable]').waitFor()
+    await page.keyboard.type('best & <3')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => file('user-list/user-list.html')).toContain('<h2>Our <em>best &amp; &lt;3</em> team</h2>')
+    // The spaces around the others stay, also from the keyboard.
+    await expect.poll(() => preview('h2').textContent()).toBe('Our best & <3 team')
+    await page.locator('.crumbs').getByRole('button', { name: 'h2' }).click()
+    await page.locator('.crumbs').getByRole('button', { name: 'h2' }).evaluate((element: HTMLElement) => element.blur())
+    await page.keyboard.press('Enter')
+    await preview('h2 > [contenteditable]').waitFor()
+    await page.keyboard.type('The')
+    await page.keyboard.press('Enter')
+    await expect.poll(() => file('user-list/user-list.html')).toContain('<h2>The <em>best &amp; &lt;3</em> team</h2>')
+  })
+
   it('sets, adds and removes attributes, and the props of an instance', async () => {
     await open('user-list')
     await row('0.1.0.0.0').click()
@@ -328,11 +350,11 @@ describe('structure', () => {
     await expect.poll(() => style('.card', 'background-color')).toBe('rgba(0, 0, 0, 0)')
 
     expect(await htmlOf('price-card')).toBe(`<template component="price-card" props="variant: 'default' | 'featured' = 'default'">
-  <div class="card" data-variant="{variant}">
+  <article class="card" data-variant="{variant}">
     <h2>Heading</h2>
     <p>Text</p>
     <app-button>App button</app-button>
-  </div>
+  </article>
 </template>
 `)
   })

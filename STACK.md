@@ -102,8 +102,8 @@ height. Pull one, or click it (or focus it and type) to write any CSS value:
 | Ctrl or Cmd | with Shift, also the opposite corner | also the opposite side | |
 | Alt | any size, without snapping to the custom properties | same | same |
 
-Double click a text of the site to change it in place, also when it is inside the sections of
-a page. In a `RichText`, Ctrl+B, Ctrl+I and
+Double click a text to change it in place, or press Enter with its element selected: one that is
+written in the component, or one of the site, also when it is inside the sections of a page. In a `RichText`, Ctrl+B, Ctrl+I and
 Ctrl+K (or the tools above it) set strong, emphasis and link, and Shift+Enter breaks the line.
 
 With nothing selected (the "Design" button), the inspector has the values of the design system:

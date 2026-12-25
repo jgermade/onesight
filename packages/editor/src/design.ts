@@ -26,7 +26,7 @@ export const VALUE_GROUPS: readonly ValueGroup[] = [
     kind: 'size', title: 'Text sizes', prefix: '--text-', initial: '1rem',
     scale: [['sm', '0.875rem'], ['md', '1rem'], ['lg', '1.25rem'], ['xl', '1.75rem'], ['2xl', '2.5rem']],
   },
-  { kind: 'font', title: 'Fonts', prefix: '--font-', initial: 'system-ui, sans-serif' },
+  { kind: 'font', title: 'Fonts', prefix: '--font-', initial: 'system-ui, sans-serif', scale: [['body', 'system-ui, sans-serif']] },
   {
     kind: 'shadow', title: 'Shadows', prefix: '--shadow-', initial: '0 4px 12px rgb(0 0 0 / 0.2)',
     scale: [['sm', '0 1px 2px rgb(0 0 0 / 0.12)'], ['md', '0 4px 12px rgb(0 0 0 / 0.16)'], ['lg', '0 16px 40px rgb(0 0 0 / 0.2)']],

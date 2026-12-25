@@ -37,6 +37,13 @@ const sizes = (): { root: number; own: number } => {
   return { root: Number.parseFloat(view.getComputedStyle(props.element.ownerDocument.documentElement).fontSize), own: Number.parseFloat(style.value.fontSize) }
 }
 
+/** Where the next value goes. */
+const focused = ref<{ kind: Space; part: number }>()
+/** The name of a value has no room here: its size is shown. The name is in the title and under the drawing. */
+function short(kind: Space, part: number): string {
+  const value = written.value[kind]![part] ?? ''
+  return value.startsWith('var(') ? shown(FAMILIES[kind].parts[part]!) : value
+}
 /** The keys that were held when the value was given, as with the handles of the canvas. */
 const held = ref({ shift: false, ctrl: false })
 
@@ -56,8 +63,11 @@ function set(kind: Space, part: number, text: string): void {
   emit('change', target, changeOf(kind, declarations, parts, value))
 }
 
-/** Where the next value goes. */
-const focused = ref<{ kind: Space; part: number }>()
+/** What is typed takes the place of what was there. */
+function onFocus(event: FocusEvent, kind: Space, part: number): void {
+  focused.value = { kind, part }
+  ;(event.currentTarget as HTMLInputElement).select()
+}
 function pick(reference: string): void {
   if (focused.value) set(focused.value.kind, focused.value.part, reference)
 }
@@ -74,7 +84,8 @@ function onKeydown(event: KeyboardEvent, kind: Space, part: number): void {
     // Without a change there would be no event, and the other sides can still need it.
     if (held.value.shift || held.value.ctrl) {
       event.preventDefault()
-      set(kind, part, input.value.trim() || input.placeholder)
+      const text = input.value.trim() || input.placeholder
+      set(kind, part, text === short(kind, part) ? written.value[kind]![part] ?? text : text)
     }
   } else if (step !== undefined) {
     event.preventDefault()
@@ -93,9 +104,9 @@ function onKeydown(event: KeyboardEvent, kind: Space, part: number): void {
     <template v-for="kind in KINDS" :key="kind">
       <span class="ring" :class="kind">{{ kind }}</span>
       <TypedInput
-        v-for="(side, index) in SIDES" :key="`${kind} ${side}`" :class="[kind, side, { has: written[kind]![index] !== undefined }]" :value="written[kind]![index] ?? ''"
+        v-for="(side, index) in SIDES" :key="`${kind} ${side}`" :class="[kind, side, { has: written[kind]![index] !== undefined }]" :value="short(kind, index)"
         :placeholder="shown(`${kind}-${side}`)" :aria-label="`${kind === 'margin' ? 'Margin' : 'Padding'} ${side}`" :title="written[kind]![index]"
-        @commit="set(kind, index, $event)" @keydown="onKeydown($event, kind, index)" @focus="focused = { kind, part: index }" @blur="focused = undefined"
+        @commit="set(kind, index, $event)" @keydown="onKeydown($event, kind, index)" @focus="onFocus($event, kind, index)" @blur="focused = undefined"
       />
     </template>
     <span class="core">{{ size }}</span>

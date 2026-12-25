@@ -41,6 +41,9 @@ const props = defineProps<{
   /** The text of the site at a place of the props, if it can be changed in the canvas. */
   textAt: (place: DataPath) => string | undefined
   saveText: (place: DataPath, text: string) => Promise<void>
+  /** The text that is written in the component itself. */
+  literalAt: (path: NodePath) => string | undefined
+  saveLiteral: (path: NodePath, text: string) => Promise<void>
 }>()
 const emit = defineEmits<{ select: [id: string | undefined, items: Items | undefined]; hover: [id: string | undefined]; edit: []; place: [place: Place | undefined]; drop: []; file: [file: File, over: { id: string; items: Items | undefined } | undefined]; zoom: [zoom: number]; rendered: [rendered: Rendered] }>()
 
@@ -186,6 +189,8 @@ function elementUnder(event: MouseEvent): { element: Element; at: NodePath } | u
 }
 
 function onClick(event: MouseEvent): void {
+  // The keys are for the element now, and not for the button that was pressed before.
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   const found = event.shiftKey ? containerUnder(event) : elementUnder(event)
   emit('select', found && idOf(found.at), found && itemsOf.get(found.element))
 }
@@ -334,12 +339,26 @@ function richHolder(node: Node): Element | undefined {
   return undefined
 }
 
-/** The text of the site under the pointer, also inside other components. */
+/** A text that can be changed in place, and how: of the site, or written in the component. */
+function editable(node: Node): { readonly before: string; readonly save: (text: string) => Promise<void> } | undefined {
+  const place = places.get(node)
+  if (place) {
+    const before = props.textAt(place)
+    return before === undefined ? undefined : { before, save: (text) => props.saveText(place, text) }
+  }
+  const at = origins.get(node)
+  const isText = node.nodeType === Node.TEXT_NODE
+  if (!at || !isText || props.literalAt(at) === undefined) return undefined
+  // The spaces around it are of the document, next to other nodes.
+  return { before: node.nodeValue ?? '', save: (text) => props.saveLiteral(at, text.trim()) }
+}
+
+/** The text under the pointer that can be changed, also inside other components. */
 function textUnder(event: MouseEvent): Text | undefined {
   const { offsetX: x, offsetY: y } = event
   const element = frame.value?.contentDocument?.elementFromPoint(x, y)
   if (!element) return undefined
-  const texts = [...places].filter(([node, place]) => element.contains(node) && props.textAt(place) !== undefined).map(([node]) => node as Text)
+  const texts = [...new Set([...places.keys(), ...origins.keys()])].filter((node) => element.contains(node) && editable(node) !== undefined) as Text[]
   const isUnder = (node: Text): boolean => {
     const range = node.ownerDocument.createRange()
     range.selectNode(node)
@@ -347,6 +366,16 @@ function textUnder(event: MouseEvent): Text | undefined {
   }
   return texts.find(isUnder) ?? texts.find((node) => (richHolder(node) ?? node.parentElement) === element)
 }
+
+defineExpose({
+  /** Types over the first text of the selected element. */
+  editSelected(): void {
+    const element = props.selectedElement
+    const node = element && [...places.keys(), ...origins.keys()].find((candidate) => element.contains(candidate) && editable(candidate) !== undefined)
+    if (node) editInPlace(node as Text)
+    else emit('edit')
+  },
+})
 
 function onDblclick(event: MouseEvent): void {
   const node = textUnder(event)
@@ -362,8 +391,7 @@ const linkAddress = ref<string>()
 /** Lets the user type over the text itself, with its own font and space. */
 function editInPlace(node: Text): void {
   const page = node.ownerDocument
-  const place = places.get(node)!
-  const before = props.textAt(place)!
+  const { before, save } = editable(node)!
   const holder = richHolder(node)
   const isRich = holder !== undefined
   const field = page.createElement('span')
@@ -427,7 +455,7 @@ function editInPlace(node: Text): void {
     linkAddress.value = undefined
     const text = isRich ? richTextFrom(field) : (field.textContent ?? '').replace(/\s*\n\s*/g, ' ')
     // The text stays in view until its answer arrives.
-    if (isSaved && text !== initial) await props.saveText(place, text)
+    if (isSaved && text !== initial) await save(text)
     isEditing.value = false
     render()
   }

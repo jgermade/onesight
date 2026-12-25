@@ -3,12 +3,13 @@ import type { DataPath, ListChange, NodePath, Operation } from '@onesight/core'
 import { readFixtures, resolveFixture, serialize, widthLimit } from '@onesight/core'
 import type { Items } from '@onesight/render'
 import { placeIn, renderStyles } from '@onesight/render'
-import { computed, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import CanvasView from './CanvasView.vue'
 import ContentPanel from './ContentPanel.vue'
 import HandlesLayer from './HandlesLayer.vue'
 import InsertPanel from './InsertPanel.vue'
 import NameForm from './NameForm.vue'
+import { startOf } from './names'
 import ImagePicker from './ImagePicker.vue'
 import type { Choice } from './images'
 import { changesFor, choiceOf, filesFor, markupOf, sizeOf } from './images'
@@ -35,7 +36,7 @@ import { useProject } from './project'
 import type { Rendered } from './rendered'
 import type { Row } from './tree'
 import { freeClass, keyOf, queryFor } from './rules'
-import { classesOf, contains, follow, idOf, nodeOf, rowsOf } from './tree'
+import { classesOf, contains, follow, idOf, nodeOf, rowsOf, textSource } from './tree'
 import type { ShownValue } from './values'
 import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
 
@@ -258,6 +259,13 @@ async function saveText(place: DataPath, text: string): Promise<void> {
   const shown = siteTextAt(place)
   if (shown) await setValue(shown, text)
 }
+function literalAt(path: NodePath): string | undefined {
+  const node = nodeOf(html.value, path)
+  return node?.type === 'text' && node.value.trim() !== '' ? node.value : undefined
+}
+async function saveLiteral(path: NodePath, text: string): Promise<void> {
+  if (component.value) await apply(component.value, [{ op: 'setText', node: path, text: textSource(text) }])
+}
 function hover(id: string | undefined): void {
   hovered.value = id
 }
@@ -302,8 +310,13 @@ function toggleNaming(): void {
   isNaming.value = !isNaming.value
 }
 async function create(name: string): Promise<void> {
-  const className = name.split('-').at(-1)
-  if (!(await apply(name, [{ op: 'create', html: `<div class="${className}"></div>` }]))) return
+  // With the font and the color of the design, if it has them, and not the ones of the browser.
+  const known = designValues.value.map((value) => value.name)
+  const pick = (property: string, pattern: RegExp): [string, string][] => known.filter((value) => pattern.test(value)).slice(0, 1).map((value) => [property, `var(${value})`])
+  const declarations = Object.fromEntries([...pick('font-family', /^--font(?:-(?:body|sans|text|base))?$/), ...pick('color', /^--color-text$/)])
+  const isStyled = siteStyles.value === '' && Object.keys(declarations).length > 0
+  const styled: Operation[] = isStyled ? [{ op: 'setStyle', selector: `.${name.split('-').at(-1)}`, declarations }] : []
+  if (!(await apply(name, [{ op: 'create', html: startOf(name) }, ...styled]))) return
   isNaming.value = false
   open(name)
   select('0')
@@ -454,6 +467,7 @@ async function step(direction: 'undo' | 'redo'): Promise<void> {
 /** Who asked for an image, while one is being chosen. */
 const picking = shallowRef<{ current: string | undefined; use: (choice: Choice) => void | Promise<void> }>()
 const isAdding = ref(false)
+const canvasView = useTemplateRef<{ editSelected: () => void }>('canvasView')
 /** Whether the accessibility is checked after each change. */
 const isChecking = ref(false)
 const isImage = computed(() => {
@@ -568,7 +582,10 @@ function onShortcut(event: KeyboardEvent): void {
   const isTyping = (event.target as Element).closest?.('input, textarea, select') !== null
   if (!isTyping && !event.ctrlKey && !event.metaKey) {
     const direction = event.altKey && event.key === 'ArrowUp' ? -1 : event.altKey && event.key === 'ArrowDown' ? 1 : undefined
-    if (direction) {
+    if (event.key === 'Enter' && selectedElement.value && (event.target as Element).closest?.('button, a, [role="treeitem"], summary') == null) {
+      event.preventDefault()
+      canvasView.value?.editSelected()
+    } else if (direction) {
       event.preventDefault()
       moveSelected(direction)
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
@@ -739,6 +756,7 @@ watch([component, html], ([name, after], [previous, before]) => {
       </div>
 
       <CanvasView
+        ref="canvasView"
         v-if="view"
         :project="view.project"
         :component="view.component"
@@ -759,6 +777,8 @@ watch([component, html], ([name, after], [previous, before]) => {
         :label-of="labelOf"
         :text-at="textAt"
         :save-text="saveText"
+        :literal-at="literalAt"
+        :save-literal="saveLiteral"
         @select="select"
         @hover="hover"
         @edit="editText"
@@ -786,7 +806,13 @@ watch([component, html], ([name, after], [previous, before]) => {
           </QuickMenu>
         </template>
       </CanvasView>
-      <div v-else class="canvas"></div>
+      <div v-else class="canvas">
+        <div v-if="source && names.length === 0" class="welcome">
+          <h2>What do you want to design first?</h2>
+          <p>A component can be a small thing, such as a button, or a whole section or page made of others.</p>
+          <NameForm :suggestions="['Hero', 'Header', 'Card', 'Page']" @create="create" />
+        </div>
+      </div>
 
       <CheckPanel
         v-if="isChecking && component" :component="component" :revision="revisions[component]" :width="width ?? 1280" :language="language" :selected="selectedRow?.path" :label-of="checkedName"

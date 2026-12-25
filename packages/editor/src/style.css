@@ -147,6 +147,18 @@ ul { list-style: none; }
 .inspector > header + .group { border-top: 0; }
 .value { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: center; }
 .value.stacked { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.new small { grid-column: 1 / -1; color: var(--muted); }
+.welcome { width: min(420px, 90%); margin: 12vh auto; padding: 24px; border-radius: 14px; background: var(--panel); box-shadow: var(--lift); }
+.welcome h2 { margin: 0; font-size: 18px; }
+.welcome p { color: var(--muted); }
+.action.primary { background: var(--accent); color: #fff; }
+.welcome .new { padding: 0; }
+.welcome p { margin: 6px 0 14px; }
+.new .suggestions button { background: var(--surface); color: var(--text); }
+.new .suggestions button:hover { background: var(--accent-soft); color: var(--accent); }
+.suggestions { display: flex; grid-column: 1 / -1; gap: 6px; }
+.suggestions button { flex: 1; }
+
 /* The values of the design system. */
 .design { display: grid; }
 .inspector .design > header { position: sticky; z-index: 2; top: 0; display: flex; align-items: center; height: 46px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
