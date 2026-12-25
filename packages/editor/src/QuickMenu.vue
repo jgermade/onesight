@@ -148,7 +148,7 @@ function setBox(name: Pseudo | undefined): void {
 /** Draws a line around a box, which the canvas cannot select. */
 function showBox(name: Pseudo): void {
   const selector = activeRules(props.css, props.element, name).at(-1)?.selector ?? ownSelector(props.node, props.root) + name
-  emit('preview', setStyle(props.css, selector, undefined, { outline: '3px dashed #0b8f80 !important', 'outline-offset': '-3px !important' }))
+  emit('preview', setStyle(props.css, selector, undefined, { outline: '3px dashed #e8490f !important', 'outline-offset': '-3px !important' }))
 }
 
 const effects = computed<Item>(() => {

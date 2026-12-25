@@ -1,0 +1,46 @@
+import type { Row } from './tree'
+
+/** Drawn with a line, in a square of 16. */
+export const ICONS = {
+  undo: 'M6 3 2.5 6.5 6 10M3 6.5h6.2a3.6 3.6 0 0 1 0 7.2H7',
+  redo: 'M10 3l3.5 3.5L10 10M13 6.5H6.8a3.6 3.6 0 0 0 0 7.2H9',
+  phone: 'M5.5 1.5h5a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM7.3 12.4h1.4',
+  tablet: 'M3.5 1.5h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM7 12.4h2',
+  desktop: 'M2.5 2.5h11a1 1 0 0 1 1 1V10a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1zM5.5 14h5M8 11v3',
+  fill: 'M1.5 8h13M4.5 5l-3 3 3 3M11.5 5l3 3-3 3',
+  plus: 'M8 3v10M3 8h10',
+  minus: 'M3 8h10',
+  up: 'M8 13V3M4 7l4-4 4 4',
+  down: 'M8 3v10M4 9l4 4 4-4',
+  trash: 'M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.7 9h6.6l.7-9',
+  box: 'M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1z',
+  section: 'M2 2.5h12v4.5H2zM2 9.5h12v4H2z',
+  heading: 'M4 3v10M12 3v10M4 8h8',
+  text: 'M3 4.5V3h10v1.5M8 3v10M6.2 13h3.6',
+  button: 'M4.5 5h7a3 3 0 0 1 0 6h-7a3 3 0 0 1 0-6zM6 8h4',
+  link: 'M6.5 9.5l3-3M7.2 4.6l1.3-1.3a3 3 0 0 1 4.2 4.2l-1.3 1.3M8.8 11.4l-1.3 1.3a3 3 0 0 1-4.2-4.2l1.3-1.3',
+  list: 'M6 4h8M6 8h8M6 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01',
+  field: 'M2.5 4.5h11a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM4.2 6.8v2.4',
+  image: 'M3 2.5h10a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM2.2 11.2 5.8 7.6l3 3 1.7-1.7 3.3 3.2M10.8 5.6h.01',
+  component: 'M8 1.8 14.2 8 8 14.2 1.8 8z',
+  page: 'M4 1.5h5.5L12.5 4.5v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM9.3 1.7v3h3',
+  control: 'M6 2.5c-3 0-1 5-3.2 5.5C5 8.5 3 13.5 6 13.5M10 2.5c3 0 1 5 3.2 5.5C11 8.5 13 13.5 10 13.5',
+  slot: 'M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3',
+  comment: 'M2.5 3h11v7.5H8L5 13v-2.5H2.5z',
+} as const
+export type IconName = keyof typeof ICONS
+
+const TAGS: Readonly<Record<string, IconName>> = {
+  section: 'section', header: 'section', footer: 'section', main: 'section', nav: 'section', article: 'section', aside: 'section',
+  h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
+  p: 'text', span: 'text', strong: 'text', em: 'text', small: 'text', blockquote: 'text', figcaption: 'text', time: 'text',
+  button: 'button', a: 'link', ul: 'list', ol: 'list', dl: 'list', table: 'list',
+  label: 'field', input: 'field', select: 'field', textarea: 'field', form: 'field',
+  img: 'image', picture: 'image', video: 'image', svg: 'image', figure: 'image',
+}
+export const iconOfTag = (tag: string): IconName => (tag.includes('-') ? 'component' : TAGS[tag] ?? 'box')
+
+export function iconOfRow({ kind, name }: Pick<Row, 'kind' | 'name'>): IconName {
+  if (kind === 'element') return iconOfTag(name)
+  return kind === 'instance' ? 'component' : kind
+}

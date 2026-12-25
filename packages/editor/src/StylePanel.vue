@@ -129,7 +129,7 @@ function choose(event: Event): void {
     <h4>{{ group.name }}</h4>
     <ValueField
       v-for="field in group.fields" :key="field.property" :label="field.label" :value="valueOf(field)"
-      :placeholder="computedStyle.getPropertyValue(field.property)" :closed="field.keywords !== undefined"
+      :placeholder="computedStyle.getPropertyValue(field.property)" :swatch="field.tokens === 'color' ? computedStyle.getPropertyValue(field.property) : undefined" :closed="field.keywords !== undefined"
       :options="field.keywords ?? (field.tokens && tokens[field.tokens])" @commit="setStyle(field.property, $event)"
     />
   </section>

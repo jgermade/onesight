@@ -12,6 +12,8 @@ import NameForm from './NameForm.vue'
 import ImagePicker from './ImagePicker.vue'
 import type { Choice } from './images'
 import { changesFor, choiceOf, filesFor, markupOf, sizeOf } from './images'
+import AppIcon from './AppIcon.vue'
+import { iconOfRow } from './icons'
 import NodeTools from './NodeTools.vue'
 import NodeTree from './NodeTree.vue'
 import QuickMenu from './QuickMenu.vue'
@@ -34,11 +36,11 @@ import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './
 const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, addImage, hasImages, undo, redo } = useProject()
 
 const WIDTHS = [
-  { label: 'Phone', value: 375 },
-  { label: 'Tablet', value: 768 },
-  { label: 'Desktop', value: 1280 },
-  { label: 'Fill', value: undefined },
-]
+  { label: 'Phone', icon: 'phone', value: 375 },
+  { label: 'Tablet', icon: 'tablet', value: 768 },
+  { label: 'Desktop', icon: 'desktop', value: 1280 },
+  { label: 'Fill', icon: 'fill', value: undefined },
+] as const
 
 const nameInUrl = (): string => decodeURIComponent(location.hash.slice(1))
 const wanted = ref(nameInUrl())
@@ -572,6 +574,11 @@ watch(() => {
   if (next) setView(next)
 }, { immediate: true })
 
+/** The open one is in view in the list. */
+watch([component, () => source.value === undefined], async () => {
+  await nextTick()
+  document.querySelector('.component[aria-current="true"]')?.scrollIntoView({ block: 'nearest' })
+})
 watch([component, () => selectedRow.value?.id], () => { chosenRule.value = undefined })
 
 // Paths move when the document changes: follow the node.
@@ -589,18 +596,20 @@ watch([component, html], ([name, after], [previous, before]) => {
   <div class="app" @keydown.esc="onEscape">
     <aside class="side">
       <section class="components">
-        <div class="heading">
-          <h2 id="components">Components</h2>
-          <button type="button" :aria-expanded="isNaming" @click="toggleNaming">New</button>
+        <div class="fixed">
+          <div class="heading">
+            <h2 id="components">Components</h2>
+            <button type="button" :aria-expanded="isNaming" @click="toggleNaming">New</button>
+          </div>
+          <NameForm v-if="isNaming" @create="create" />
+          <input v-if="names.length > 12" type="search" class="search" aria-label="Find a component" placeholder="Find" :value="search" @input="setSearch">
         </div>
-        <NameForm v-if="isNaming" @create="create" />
-        <input v-if="names.length > 12" type="search" class="search" aria-label="Find a component" placeholder="Find" :value="search" @input="setSearch">
         <template v-for="group in groups" :key="group.title">
           <h3 v-if="group.title !== 'Components'" class="subheading">{{ group.title }}</h3>
           <ul :aria-label="group.title">
             <li v-for="name in group.names" :key="name">
               <button type="button" class="component" :aria-current="name === component" @click="open(name)">
-                {{ name }}<span v-if="failing.has(name)" class="failing">has errors</span>
+                <AppIcon :name="group.title === 'Components' && name.startsWith('page-') ? 'page' : 'component'" /><span class="name">{{ name }}</span><span v-if="failing.has(name)" class="failing">has errors</span>
               </button>
             </li>
           </ul>
@@ -623,6 +632,7 @@ watch([component, html], ([name, after], [previous, before]) => {
 
     <main class="main">
       <header class="bar">
+        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
         <nav class="trail" aria-label="Trail">
           <template v-for="(step, index) in trail" :key="index">
             <button type="button" @click="leaveTo(index)">{{ step.component }}</button><span aria-hidden="true">›</span>
@@ -630,8 +640,8 @@ watch([component, html], ([name, after], [previous, before]) => {
           <h1>{{ component ?? 'onesight' }}</h1>
         </nav>
         <div class="joined" role="group" aria-label="History">
-          <button type="button" :disabled="!undoable" :title="undoable && `Undo the last change, in ${undoable}`" @click="step('undo')">Undo</button>
-          <button type="button" :disabled="!redoable" :title="redoable && `Redo the next change, in ${redoable}`" @click="step('redo')">Redo</button>
+          <button type="button" aria-label="Undo" :disabled="!undoable" :title="undoable && `Undo the last change, in ${undoable}`" @click="step('undo')"><AppIcon name="undo" /></button>
+          <button type="button" aria-label="Redo" :disabled="!redoable" :title="redoable && `Redo the next change, in ${redoable}`" @click="step('redo')"><AppIcon name="redo" /></button>
         </div>
         <label v-if="view" class="field">
           Example
@@ -646,14 +656,12 @@ watch([component, html], ([name, after], [previous, before]) => {
           </select>
         </label>
         <div class="joined" role="group" aria-label="Canvas width">
-          <button v-for="{ label, value } in WIDTHS" :key="label" type="button" :aria-pressed="width === value" @click="setWidth(value)">
-            {{ label }}
-          </button>
+          <button v-for="{ label, icon, value } in WIDTHS" :key="label" type="button" :aria-label="label" :title="value ? `${label}, ${value}px` : 'The whole width'" :aria-pressed="width === value" @click="setWidth(value)"><AppIcon :name="icon" /></button>
         </div>
         <div class="joined" role="group" aria-label="Zoom">
-          <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+wheel)" @click="setZoom(zoom / 1.25)">−</button>
+          <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+wheel)" @click="setZoom(zoom / 1.25)"><AppIcon name="minus" /></button>
           <button type="button" class="zoom" title="Real size, or the whole width" @click="toggleZoom">{{ Math.round(zoom * 100) }}%</button>
-          <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+wheel)" @click="setZoom(zoom * 1.25)">+</button>
+          <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+wheel)" @click="setZoom(zoom * 1.25)"><AppIcon name="plus" /></button>
         </div>
         <div v-if="narrowQuery" class="joined" role="group" aria-label="Style changes are for">
           <button type="button" :aria-pressed="!isEveryWidth" :title="`Style changes only apply with ${narrowQuery}`" @click="setEveryWidth(false)">
@@ -744,12 +752,15 @@ watch([component, html], ([name, after], [previous, before]) => {
 
     <aside ref="inspector" class="inspector" aria-label="Inspector">
       <template v-if="selectedRow && selectedNode && files">
-        <h2>{{ selectedRow.name }}</h2>
-        <div v-if="canRemove" class="joined actions" role="group" aria-label="Node">
-          <button type="button" :disabled="!neighbor(-1)" title="Alt+Up" @click="moveBy(-1)">Move up</button>
-          <button type="button" :disabled="!neighbor(1)" title="Alt+Down" @click="moveBy(1)">Move down</button>
-          <button type="button" title="Delete" @click="remove">Delete</button>
-        </div>
+        <header>
+          <AppIcon :name="iconOfRow(selectedRow)" />
+          <h2>{{ selectedRow.name }}</h2>
+          <div v-if="canRemove" class="joined" role="group" aria-label="Node">
+            <button type="button" aria-label="Move up" :disabled="!neighbor(-1)" title="Move up (Alt+Up)" @click="moveBy(-1)"><AppIcon name="up" /></button>
+            <button type="button" aria-label="Move down" :disabled="!neighbor(1)" title="Move down (Alt+Down)" @click="moveBy(1)"><AppIcon name="down" /></button>
+            <button type="button" aria-label="Delete" title="Delete (Delete)" @click="remove"><AppIcon name="trash" /></button>
+          </div>
+        </header>
         <ValuesPanel
           v-if="selectedValues.length > 0" :key="`${component} ${selectedRow.id} ${language} ${view?.current} values`"
           :values="selectedValues" :language="language" @change="setValue"

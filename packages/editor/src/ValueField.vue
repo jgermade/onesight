@@ -9,6 +9,8 @@ const props = defineProps<{
   options?: readonly string[] | undefined
   closed?: boolean
   multiline?: boolean
+  /** The color that the element has, to show it. */
+  swatch?: string | undefined
 }>()
 const emit = defineEmits<{ commit: [value: string] }>()
 
@@ -58,8 +60,9 @@ function onSelect(event: Event): void {
 </script>
 
 <template>
-  <div class="value">
+  <div class="value" :class="{ colored: swatch }">
     <label :for="id">{{ label }}</label>
+    <span v-if="swatch" class="color" aria-hidden="true"><i :style="{ background: swatch }"></i></span>
     <select v-if="closed" :id="id" :value="value" @change="onSelect">
       <option value="">{{ placeholder ? `${placeholder} (current)` : '' }}</option>
       <option v-for="choice in choices" :key="choice" :value="choice">{{ choice }}</option>

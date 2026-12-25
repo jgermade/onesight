@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
+import AppIcon from './AppIcon.vue'
+import { iconOfRow } from './icons'
 import type { Place } from './place'
 import { chooseEffect, dragged, endDrag, startDrag } from './place'
 import type { Row } from './tree'
@@ -91,6 +93,7 @@ watch(() => props.selected, async () => {
       @click="emit('select', row.id)"
       @pointerenter="emit('hover', row.id)"
     >
+      <AppIcon :name="iconOfRow(row)" />
       <span class="name">{{ row.name }}</span>
       <span v-if="row.detail" class="detail">{{ row.detail }}</span>
     </li>
