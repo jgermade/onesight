@@ -66,16 +66,16 @@ cd rust && cargo build --examples         # what the tests in JavaScript call
 ONESIGHT_SERVER=rust npx vitest run packages/mcp tests/editor
 ```
 
+The last one runs the same tests on the server in Rust. It drives Chromium itself: the one of
+`ONESIGHT_BROWSER`, the one of Playwright or one that is installed. Without `npm run build` it compiles
+anyway, and says what it lacks when it is needed.
+
 The editor is being written again in jq79, in `packages/editor` too (`*.html` in `src/`). `ONESIGHT_EDITOR=jq79` builds
 what is already there in place of the same in Vue, and works for the tests as well:
 
 ```bash
 ONESIGHT_EDITOR=jq79 npx vitest run tests/editor
 ```
-
-The last one runs the same tests on the server in Rust. It drives Chromium itself: the one of
-`ONESIGHT_BROWSER`, the one of Playwright or one that is installed. Without `npm run build` it compiles
-anyway, and says what it lacks when it is needed.
 
 Packages declare an `onesight-source` export condition, so checks and tests need no build.
 `vue-tsgo` checks the `.vue` files, because `vue-tsc` does not work with TypeScript 7. It
