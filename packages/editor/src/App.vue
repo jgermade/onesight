@@ -17,6 +17,7 @@ import ComponentThumb from './ComponentThumb.vue'
 import type { Thumbs } from './thumbs'
 import { THUMBS } from './thumbs'
 import { iconOfRow } from './icons'
+import DesignPanel from './DesignPanel.vue'
 import NodeTools from './NodeTools.vue'
 import NodeTree from './NodeTree.vue'
 import QuickMenu from './QuickMenu.vue'
@@ -27,7 +28,7 @@ import type { PaletteItem } from './palette'
 import { componentItems } from './palette'
 import type { Dragged, Place, Target } from './place'
 import { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, place, targetOf } from './place'
-import type { TextChange } from './project'
+import type { TextChange, ValueChange } from './project'
 import { useProject } from './project'
 import type { Rendered } from './rendered'
 import type { Row } from './tree'
@@ -36,7 +37,7 @@ import { classesOf, contains, follow, idOf, nodeOf, rowsOf } from './tree'
 import type { ShownValue } from './values'
 import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
 
-const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, addImage, hasImages, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, designValues, addImage, hasImages, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', icon: 'phone', value: 375 },
@@ -168,6 +169,12 @@ const selectedElement = computed(() => {
 const chosenRule = ref<string>()
 /** Styles with a change from the canvas that is not saved yet. */
 const previewCss = ref<string>()
+/** A value of the design system that is being tried. */
+const previewValue = shallowRef<{ name: string; value: string }>()
+async function saveValues(changes: ValueChange[]): Promise<void> {
+  await setValues(changes)
+  previewValue.value = undefined
+}
 /** The same while it is being saved: the next change starts from it. */
 const savingCss = ref<string>()
 const hint = ref('')
@@ -658,6 +665,7 @@ watch([component, html], ([name, after], [previous, before]) => {
           </template>
           <h1>{{ component ?? 'onesight' }}</h1>
         </nav>
+        <button type="button" class="opener" :aria-pressed="!selectedRow" title="Colors, spaces and fonts of the design (Escape)" @click="select(undefined)"><AppIcon name="palette" /><span>Design</span></button>
         <div class="joined" role="group" aria-label="History">
           <button type="button" aria-label="Undo" :disabled="!undoable" :title="undoable && `Undo the last change, in ${undoable}`" @click="step('undo')"><AppIcon name="undo" /></button>
           <button type="button" aria-label="Redo" :disabled="!redoable" :title="redoable && `Redo the next change, in ${redoable}`" @click="step('redo')"><AppIcon name="redo" /></button>
@@ -716,6 +724,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         :fixture="view.fixture"
         :site-styles="siteStyles"
         :preview-css="previewCss"
+        :preview-value="previewValue"
         :margin="siteMargin"
         :width="width"
         :zoom="zoom"
@@ -804,7 +813,7 @@ watch([component, html], ([name, after], [previous, before]) => {
         </section>
         <p v-else-if="selectedRow.kind === 'element'" class="note">This example does not show it. Choose another one to edit its styles.</p>
       </template>
-      <p v-else class="note">Select an element to edit it.</p>
+      <DesignPanel v-else-if="source" :values="designValues" @save="saveValues" @preview="previewValue = $event" />
     </aside>
     <ImagePicker v-if="picking" :current="picking.current" :is-busy="isAdding" @choose="useImage" @file="replaceImage" @close="closeImages" />
   </div>

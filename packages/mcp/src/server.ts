@@ -21,7 +21,7 @@ import type { Selection } from './selection.js'
 import { SETTINGS } from './settings.js'
 import type { Site } from './site.js'
 import { loadSite } from './site.js'
-import { applyChange, applyText, queueOf, revisionOf } from './workspace.js'
+import { applyChange, applyText, applyValues, queueOf, revisionOf } from './workspace.js'
 
 const TARGETS = Object.keys(EXPORTERS) as (keyof typeof EXPORTERS)[]
 const MAX_SHOTS = 8
@@ -145,6 +145,26 @@ export function createServer(directory: string, { output, scripts = PAGE_SCRIPTS
     const change = await applyText(directory, file, { file, language, key: key.split('.'), before, value })
     if (change.ok) return text([change.files.length > 0 ? `Saved: ${change.files.join(', ')}` : 'It already had that value.'])
     return failure([`${change.message} Nothing was saved.`, ...problems(change.project, change.introduced ?? [])].join('\n\n'))
+  }))
+
+  server.registerTool('set_values', {
+    title: 'Change the values of the design system',
+    description:
+      'Create, change or remove custom properties of the whole document, such as --color-accent or --space-2: all or ' +
+      'none. list_components gives the ones there are. Every component that uses one changes with it. One in use ' +
+      'cannot be removed.',
+    inputSchema: {
+      values: z.array(z.object({
+        name: z.string().describe('Such as "--color-accent".'),
+        before: z.string().nullable().describe('The value it has now, or null for a new one.'),
+        value: z.string().nullable().describe('CSS, or null to remove it.'),
+      })).min(1).max(100),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+  }, ({ values }) => run(async () => {
+    const change = await applyValues(directory, (await loadSite(directory)).sources, values)
+    if (change.ok) return text([change.files.length > 0 ? `Saved: ${change.files.join(', ')}` : 'They already had those values.'])
+    return failure(`${change.message} Nothing was saved.`)
   }))
 
   server.registerTool('screenshot', {

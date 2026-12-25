@@ -11,7 +11,9 @@ import type { Rendered } from './rendered'
 import type { Pseudo, Target } from './rules'
 import { activeRules, keyOf, ownSelector, ruleGiving, withoutPseudo } from './rules'
 import type { Page, Setting } from './settings'
-import { aroundImage, background, backgroundImage, border, imageShade, single } from './settings'
+import { aroundImage, background, backgroundImage, border, imageShade, single, space } from './settings'
+import type { ValueKind } from './design'
+import { offeredFor, shortLength } from './design'
 import { lightOf } from './shade'
 import ShadeEditor from './ShadeEditor.vue'
 import { colorsOf, shadowsOf } from './styles'
@@ -53,6 +55,8 @@ interface Option {
   readonly look: Readonly<Record<string, string>>
   /** How the browser tells it, if it is not as it is written. */
   readonly computed?: string
+  /** Instead of a drawing. */
+  readonly text?: string
 }
 interface Field {
   readonly name: string
@@ -106,9 +110,18 @@ const WEIGHT: Field = {
   name: 'Weight', kind: 'options', setting: single('font-weight'), shown: 'font-weight',
   options: options([['400', 'Regular'], ['500', 'Medium'], ['600', 'Semibold'], ['700', 'Bold']], (value) => ({ 'font-weight': value })),
 }
-const TYPE: Item = {
+/** The values of the design system for a field or, if there are none, some usual ones. */
+function scaleOf(kind: ValueKind, usual: readonly (readonly [string, string])[], look: (length: string) => Record<string, string>, first: readonly (readonly [string, string])[] = [], last: readonly (readonly [string, string])[] = []): Option[] {
+  const own = offeredFor(kind, props.tokens, styleNow())
+  const option = ([value, label]: readonly [string, string], length = value): Option => ({ value, label, look: look(length), text: shortLength(length) })
+  return [...first.map((item) => option(item)), ...own.length > 0 ? own.map(({ name, reference, resolved }) => option([reference, name], resolved)) : usual.map((item) => option(item)), ...last.map((item) => option(item))]
+}
+const pixels = (...values: number[]): (readonly [string, string])[] => values.map((value) => [`${value}px`, `${value} pixels`])
+const typeOf = (): Item => ({
   name: 'Type',
   fields: [
+    ...offeredFor('size', props.tokens, styleNow()).length > 0
+      ? [{ name: 'Sizes', kind: 'options' as const, setting: single('font-size'), shown: 'font-size', options: scaleOf('size', [], () => ({})) }] : [],
     { name: 'Size', kind: 'range', setting: single('font-size'), shown: 'font-size', min: 8, max: 96 },
     WEIGHT,
     {
@@ -116,16 +129,29 @@ const TYPE: Item = {
       options: options([['start', 'Start'], ['center', 'Center'], ['end', 'End']], (value) => ({ 'justify-items': value })),
     },
   ],
-}
-const CORNERS: Item = {
+})
+const cornersOf = (): Item => ({
   name: 'Corners',
   fields: [
     {
       name: 'Shape', kind: 'options', setting: single('border-radius'), shown: 'border-top-left-radius',
-      options: options([['0px', 'Square'], ['4px', 'Small'], ['8px', 'Medium'], ['16px', 'Large'], ['999px', 'Round']], (value) => ({ 'border-top-left-radius': value })),
+      options: scaleOf('radius', [['4px', 'Small'], ['8px', 'Medium'], ['16px', 'Large']], (value) => ({ 'border-top-left-radius': value }), [['0px', 'Square']], [['999px', 'Round']]),
     },
     { name: 'Radius', kind: 'range', setting: single('border-radius'), shown: 'border-top-left-radius', min: 0, max: 64 },
   ],
+})
+function spacesOf(style: CSSStyleDeclaration): Item {
+  const row = (name: string, setting: Setting, shown: string): Field =>
+    ({ name, kind: 'options', setting, shown, options: scaleOf('space', pixels(4, 8, 16, 24, 32, 48), () => ({}), [['0px', 'None']]) })
+  return {
+    name: 'Space',
+    fields: [
+      row('Inside, at the sides', space('padding', [3, 1]), 'padding-left'),
+      row('Inside, above and below', space('padding', [0, 2]), 'padding-top'),
+      ...props.element.childElementCount > 1 && /flex|grid/.test(style.display) ? [row('Between', single('gap'), 'column-gap')] : [],
+      row('Outside, above and below', space('margin', [0, 2]), 'margin-top'),
+    ],
+  }
 }
 const OPACITY: Item = { name: 'Opacity', fields: [{ name: 'Opacity', kind: 'range', setting: single('opacity'), shown: 'opacity', min: 0, max: 100 }] }
 const BORDER: Item = {
@@ -219,15 +245,17 @@ const items = computed(() => {
   // Another component sets its own styles.
   if (props.node.name.includes('-')) return []
   if (pseudo.value) {
-    const text = styleNow().content === '""' ? [] : [COLOR, { ...TYPE, fields: [WEIGHT] }]
-    return [backgroundOf(styleNow()), ...text, BORDER, CORNERS, shadow.value, OPACITY]
+    const text = styleNow().content === '""' ? [] : [COLOR, { name: 'Type', fields: [WEIGHT] }]
+    return [backgroundOf(styleNow()), ...text, BORDER, cornersOf(), shadow.value, OPACITY]
   }
   const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
-  return [backgroundOf(styleNow()), ...hasText ? [COLOR, TYPE] : [], BORDER, CORNERS, shadow.value, OPACITY, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
+  return [backgroundOf(styleNow()), ...hasText ? [COLOR, typeOf()] : [], spacesOf(styleNow()), BORDER, cornersOf(), shadow.value, OPACITY, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
 })
 /** `var(--name)` without the function. */
 const nameOf = (reference: string): string => reference.slice(4, -1)
 
+/** The color under the pointer. */
+const pointed = ref<string>()
 const openName = ref<string>()
 const open = computed(() => items.value.find(({ name }) => name === openName.value))
 const menu = useTemplateRef<HTMLElement>('menu')
@@ -291,7 +319,10 @@ const isShared = computed(() => rules.value.some(({ count }) => count > 1))
 
 /** The operation that gives a value, or removes it if it is empty. */
 function operationFor({ name, setting }: Field, value: string): Operation & { op: 'setStyle' } | undefined {
-  const { target: { selector, media }, declarations } = states.value.get(name)!
+  // The fields follow the layout, also while it is tried: the pointer can leave one that is gone.
+  const state = states.value.get(name)
+  if (!state) return undefined
+  const { target: { selector, media }, declarations } = state
   const change = value === '' ? setting.remove(declarations, page.value) : setting.write(value, declarations, page.value)
   if (Object.entries(change).every(([property, text]) => (declarations.get(property) ?? null) === text)) return undefined
   return { op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: change }
@@ -506,6 +537,7 @@ onUnmounted(() => {
         <span v-if="item.name === 'Background'" class="tool checks"><i :style="{ background: shown.background }"></i></span>
         <span v-else-if="item.name === 'Color'" class="letter" :style="{ '--color': shown.color }">A</span>
         <span v-else-if="item.name === 'Border'" class="tool line" :class="{ has: shown.hasBorder }" :style="shown.hasBorder ? { border: shown.border } : {}"></span>
+        <AppIcon v-else-if="item.name === 'Space'" name="space" />
         <span v-else-if="item.name === 'Type'" :style="{ fontWeight: shown.weight }">Aa</span>
         <span v-else-if="item.name === 'Layout'" class="flow" :style="shown.layout"><i></i><i></i><i></i></span>
         <AppIcon v-else-if="item.name === 'Corners'" name="corners" />
@@ -526,9 +558,10 @@ onUnmounted(() => {
             <button
               v-for="color in colors" :key="color.reference" type="button" class="swatch" :style="{ '--color': color.value }"
               :title="nameOf(color.reference)" :aria-label="nameOf(color.reference)" :aria-pressed="states.get(field.name)!.written === color.reference"
-              @pointerenter="preview(field, color.reference)" @pointerleave="goBack" @click="pick(field, color.reference)"
+              @pointerenter="pointed = nameOf(color.reference); preview(field, color.reference)" @pointerleave="pointed = undefined; goBack()" @click="pick(field, color.reference)"
             ></button>
           </div>
+          <small class="dye-name">{{ pointed ?? (states.get(field.name)!.written.startsWith('var(') ? nameOf(states.get(field.name)!.written) : colors.length > 0 ? 'Colors of the design' : 'Add colors in Design to have them here') }}</small>
           <div class="custom">
             <input
               type="color" :aria-label="`Pick: ${field.name}`" :value="hexOf(field)"
@@ -558,7 +591,7 @@ onUnmounted(() => {
           v-else-if="field.kind === 'shade'" :value="states.get(field.name)!.written" :suggested="shadeColor" :colors="colors"
           @preview="preview(field, $event)" @back="goBack" @save="pick(field, $event)"
         />
-        <div v-else-if="field.kind === 'options'" class="options" :class="field.name.toLowerCase()">
+        <div v-else-if="field.kind === 'options'" class="options" :class="[field.name.toLowerCase(), { lengths: field.name === 'Sizes' || open.name === 'Space' }]">
           <button
             v-for="option in field.options" :key="option.value" type="button" :title="option.label" :aria-label="option.label"
             :aria-pressed="isPressed(field, option)"
@@ -566,6 +599,7 @@ onUnmounted(() => {
           >
             <span v-if="field.name === 'Weight'" :style="option.look">Ag</span>
             <span v-else-if="field.name === 'Align'" class="lines" :style="option.look"><i></i><i></i><i></i></span>
+            <template v-else-if="field.name === 'Sizes' || open.name === 'Space'">{{ option.text }}</template>
             <span v-else-if="field.name === 'Shape'" class="corner" :style="option.look"></span>
             <span v-else-if="field.name === 'Fit'" class="photo"><i :style="option.look"></i></span>
             <span v-else-if="field.name === 'Position'" class="dot"></span>

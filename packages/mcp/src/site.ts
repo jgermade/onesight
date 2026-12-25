@@ -15,6 +15,8 @@ export interface Site {
   readonly problems: readonly string[]
   /** Directory that the site serves at "/". */
   readonly publicDirectory: string | undefined
+  /** The style files that belong to the site, and not to a package, with their text by their path. */
+  readonly sources: ReadonlyMap<string, string>
   /** Files that the styles use, by the address given to them. */
   readonly files: ReadonlyMap<string, string>
   /** Directories with styles and texts that the user may edit. */
@@ -56,16 +58,24 @@ export async function loadSite(directory: string): Promise<Site> {
   const show = (path: string): string => relative(root, path).split(sep).join('/')
 
   const texts: string[] = []
+  const sources = new Map<string, string>()
   for (const style of styles) {
     watched.add(dirname(resolve(directory, style)))
     const path = await locate(style)
     if (path === undefined) continue
-    texts.push(await bundleCss({ path: show(path), css: await readFile(path, 'utf8') }, {
+    const css = await readFile(path, 'utf8')
+    const isOwn = (file: string): boolean => !file.split(sep).includes('node_modules')
+    if (isOwn(path)) sources.set(path, css)
+    texts.push(await bundleCss({ path: show(path), css }, {
       open: async (address, from) => {
         const found = await within(root, findStyle(address, join(root, from)))
         if (found === undefined) return undefined
-        if (!found.split(sep).includes('node_modules')) watched.add(dirname(found))
-        return { path: show(found), css: await readFile(found, 'utf8') }
+        const text = await readFile(found, 'utf8')
+        if (isOwn(found)) {
+          watched.add(dirname(found))
+          sources.set(found, text)
+        }
+        return { path: show(found), css: text }
       },
       address: (address, from) => {
         const [, path, rest] = /^([^?#]*)(.*)$/s.exec(address)!
@@ -78,7 +88,7 @@ export async function loadSite(directory: string): Promise<Site> {
     }))
   }
   return {
-    styles: texts.join('\n'), margin, problems, files, watched: [...watched].filter((path) => !relative(root, path).startsWith('..')), root,
+    styles: texts.join('\n'), margin, problems, files, sources, watched: [...watched].filter((path) => !relative(root, path).startsWith('..')), root,
     publicDirectory: publicPath === undefined ? undefined : await locate(publicPath),
   }
 }

@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { changeOf, FAMILIES, lengthOf, partsFor, pixelsOf, valuesIn } from './box-values'
+import { changeOf, FAMILIES, lengthOf, partsFor, pixelsOf, removalOf, valuesIn } from './box-values'
 import type { Target } from './rules'
+import type { Offered } from './design'
+import TokenChips from './TokenChips.vue'
 import TypedInput from './TypedInput.vue'
 
 type Space = 'margin' | 'padding'
@@ -9,6 +11,8 @@ type Declarations = ReadonlyMap<string, string>
 const props = defineProps<{
   element: Element
   css: string
+  /** Spaces of the design system. */
+  offered: readonly Offered[]
   /** The rule to change for one of them, with what it has. */
   ruleFor: (kind: Space) => { readonly target: Target; readonly declarations: Declarations }
 }>()
@@ -46,14 +50,16 @@ function set(kind: Space, part: number, text: string): void {
   held.value = { shift: false, ctrl: false }
   if (value === '') {
     if (before === undefined) return
-    const names = [...parts.map((index) => FAMILIES[kind].parts[index]!)]
-    // The others stay as they are.
-    const rest = Object.fromEntries(written.value[kind]!.flatMap((own, index) => (own === undefined || parts.includes(index) ? [] : [[FAMILIES[kind].parts[index]!, own]])))
-    const own = [FAMILIES[kind].shorthand, ...Object.keys(FAMILIES[kind].pairs), ...names].filter((name) => declarations.has(name))
-    return emit('change', target, { ...Object.fromEntries(own.map((name) => [name, null])), ...rest })
+    return emit('change', target, removalOf(kind, declarations, parts))
   }
   if (!CSS.supports(property, value)) return emit('wrong', property, value)
   emit('change', target, changeOf(kind, declarations, parts, value))
+}
+
+/** Where the next value goes. */
+const focused = ref<{ kind: Space; part: number }>()
+function pick(reference: string): void {
+  if (focused.value) set(focused.value.kind, focused.value.part, reference)
 }
 
 function onKeydown(event: KeyboardEvent, kind: Space, part: number): void {
@@ -83,10 +89,11 @@ function onKeydown(event: KeyboardEvent, kind: Space, part: number): void {
       <TypedInput
         v-for="(side, index) in SIDES" :key="`${kind} ${side}`" :class="[kind, side, { has: written[kind]![index] !== undefined }]" :value="written[kind]![index] ?? ''"
         :placeholder="shown(`${kind}-${side}`)" :aria-label="`${kind === 'margin' ? 'Margin' : 'Padding'} ${side}`" :title="written[kind]![index]"
-        @commit="set(kind, index, $event)" @keydown="onKeydown($event, kind, index)"
+        @commit="set(kind, index, $event)" @keydown="onKeydown($event, kind, index)" @focus="focused = { kind, part: index }" @blur="focused = undefined"
       />
     </template>
     <span class="core">{{ size }}</span>
   </div>
+  <TokenChips v-if="focused && offered.length > 0" kind="space" :items="offered" :value="written[focused.kind]![focused.part] ?? ''" @pick="pick" />
   <p class="hint">Shift+Enter: the four sides. Ctrl+Enter: also the opposite.</p>
 </template>

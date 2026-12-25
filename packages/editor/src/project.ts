@@ -17,6 +17,22 @@ interface State {
   readonly undo: string | null
   readonly redo: string | null
   readonly site: Site
+  readonly values: readonly DesignValue[]
+}
+
+/** A color, a space or a font of the design system. */
+export interface DesignValue {
+  readonly name: string
+  readonly value: string
+  /** How many times it is used. */
+  readonly uses: number
+}
+
+export interface ValueChange {
+  readonly name: string
+  readonly before: string | null
+  /** `null` takes it away. */
+  readonly value: string | null
 }
 
 /** What this window shows, for the `get_selection` tool. */
@@ -158,6 +174,10 @@ export function useProject() {
     return send('/api/item', () => ({ component, ...change }))
   }
 
+  function setValues(changes: readonly ValueChange[]): Promise<string | undefined> {
+    return send('/api/values', () => ({ changes }))
+  }
+
   function currentText({ language, file, key }: TextChange): unknown {
     try {
       return readContent({ file, key }, state.value?.project.content, language)
@@ -215,10 +235,11 @@ export function useProject() {
     siteMargin: computed(() => state.value?.site.margin ?? undefined),
     hasImages: computed(() => state.value?.site.hasImages ?? false),
     siteProblems: computed(() => state.value?.site.problems ?? []),
+    designValues: computed(() => state.value?.values ?? []),
     revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, addImage, setView,
+    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, addImage, setView,
     /** Both give the component that changed. */
     undo: () => send('/api/undo', () => ({})),
     redo: () => send('/api/redo', () => ({})),

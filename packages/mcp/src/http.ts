@@ -17,7 +17,7 @@ import type { Site, SiteView } from './site.js'
 import { loadSite, readSiteFile, viewOf } from './site.js'
 import { watchComponents } from './watch.js'
 import type { Change } from './workspace.js'
-import { applyChange, applyItem, applyTexts, queueOf, readState, takeStep } from './workspace.js'
+import { applyChange, applyItem, applyTexts, applyValues, knownValues, queueOf, readState, takeStep, VALUES } from './workspace.js'
 
 export interface HttpOptions extends ServerOptions {
   /** 0 takes any free port. */
@@ -54,6 +54,10 @@ const textSchema = z.object({
 })
 const textsSchema = z.object({ component: z.string(), changes: z.array(textSchema).min(1).max(200) })
 
+const valuesSchema = z.object({
+  changes: z.array(z.object({ name: z.string(), before: z.string().nullable(), value: z.string().max(2000).nullable() })).min(1).max(100),
+})
+
 const index = z.number().int().min(0)
 const itemSchema = z.object({
   component: z.string(), file: z.string(), key: z.array(z.string()), count: index,
@@ -89,7 +93,11 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     watching.stop()
   }
   /** What the editor needs, with the files and the site as they are now. */
-  const readAll = async () => ({ ...(await readState(directory)), site: withProblems(viewOf(await readSite()), exportProblems) })
+  const readAll = async () => {
+    const [state, loaded] = [await readState(directory), await readSite()]
+    const values = knownValues(state.project, loaded.sources).map(({ name, value, uses }) => ({ name, value, uses }))
+    return { ...state, values, site: withProblems(viewOf(loaded), exportProblems) }
+  }
 
   const server = createHttpServer((request, response) => {
     handle(request, response).catch((error: unknown) => {
@@ -153,7 +161,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (pathname === '/api/images') return handleImage(request, response)
     const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
-    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
+    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/values', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
     if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
     const body = (await readBody(request, MAX_BODY))?.toString('utf8')
     if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
@@ -161,6 +169,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
     if (direction) {
       return queueOf(directory)(async () => {
         const step = await takeStep(directory, direction)
+        site = undefined
         if (!step.ok) return sendJson(response, 409, { error: step.message })
         sendJson(response, 200, { ...(await readAll()), component: step.component })
       })
@@ -189,6 +198,16 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       if (!item.success) return sendJson(response, 400, { error: z.prettifyError(item.error) })
       const { component, ...change } = item.data
       return answer(component, () => applyItem(directory, component, change))
+    }
+    if (pathname === '/api/values') {
+      const values = valuesSchema.safeParse(parseJson(body))
+      if (!values.success) return sendJson(response, 400, { error: z.prettifyError(values.error) })
+      return answer(VALUES, async () => {
+        const change = await applyValues(directory, (await loadSite(directory)).sources, values.data.changes)
+        // The styles that were read before it are old.
+        site = undefined
+        return change
+      })
     }
     const parsed = changeSchema.safeParse(parseJson(body))
     if (!parsed.success) return sendJson(response, 400, { error: z.prettifyError(parsed.error) })

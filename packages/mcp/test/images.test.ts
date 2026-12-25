@@ -13,7 +13,7 @@ let site: Site
 beforeEach(async () => {
   base = await realpath(await mkdtemp(join(tmpdir(), 'onesight-images-')))
   await mkdir(join(base, 'public/photos/new ones'), { recursive: true })
-  site = { styles: '', margin: null, problems: [], publicDirectory: join(base, 'public'), files: new Map(), watched: [], root: base }
+  site = { styles: '', margin: null, problems: [], publicDirectory: join(base, 'public'), files: new Map(), sources: new Map(), watched: [], root: base }
 })
 afterEach(() => rm(base, { recursive: true }))
 

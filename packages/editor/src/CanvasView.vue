@@ -21,6 +21,8 @@ const props = defineProps<{
   siteStyles: string
   /** Styles of the component with a change that is not saved yet. */
   previewCss: string | undefined
+  /** A value of the design system that is being tried. */
+  previewValue: { readonly name: string; readonly value: string } | undefined
   /** Pixels around the component, or `undefined` for the usual space. */
   margin: number | undefined
   /** Viewport width in pixels, or `undefined` to fill the space. */
@@ -63,6 +65,7 @@ function render(): void {
   if (!page?.body || isEditing.value) return
   setStyles(page, 'site', props.siteStyles)
   setStyles(page, 'components', componentStyles())
+  tryValue()
   page.body.style.margin = `${margin.value}px`
   origins = new Map()
   itemsOf = new Map()
@@ -87,6 +90,13 @@ function componentStyles(): string {
   return renderStyles({ ...project, components: new Map(project.components).set(component, { ...model, css: previewCss }) })
 }
 
+function tryValue(): void {
+  const page = frame.value?.contentDocument
+  if (!page?.body) return
+  const tried = props.previewValue
+  page.documentElement.removeAttribute('style')
+  if (tried) page.documentElement.style.setProperty(tried.name, tried.value)
+}
 /** Only when they change: with the ones of a site, the browser would load its fonts again. */
 function setStyles(page: Document, id: string, css: string): void {
   let style = page.getElementById(`onesight-${id}`)
@@ -156,6 +166,11 @@ function boxesOf(path: NodePath | undefined): Box[] {
     return width > 0 || height > 0 ? [{ left, top, width, height }] : []
   })
 }
+
+watch(() => props.previewValue, () => {
+  tryValue()
+  measure()
+})
 
 const selectedBoxes = computed(() => boxesOf(props.selected))
 const hoveredBoxes = computed(() => boxesOf(props.hovered))

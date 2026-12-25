@@ -106,6 +106,12 @@ Double click a text of the site to change it in place, also when it is inside th
 a page. In a `RichText`, Ctrl+B, Ctrl+I and
 Ctrl+K (or the tools above it) set strong, emphasis and link, and Shift+Enter breaks the line.
 
+With nothing selected (the "Design" button), the inspector has the values of the design system:
+colors, spaces, corners, text sizes, fonts, shadows and widths, sorted by what they are and what
+their name says. They are the custom properties of `:root` in `tokens.css` and in the site's own
+styles, and change where they are written; new ones go to `tokens.css`, or to the site's file if
+only the site has values. One in use cannot be removed. The menus and the fields offer them.
+
 A light bar next to the selected element (`W` opens it) has one button for each thing:
 background, color, type, border, corners, shadow, opacity and, if it has children, how they are
 placed: rows, columns, a grid and their alignment.

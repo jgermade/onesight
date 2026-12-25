@@ -147,6 +147,51 @@ ul { list-style: none; }
 .inspector > header + .group { border-top: 0; }
 .value { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: center; }
 .value.stacked { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+/* The values of the design system. */
+.design { display: grid; }
+.inspector .design > header { position: sticky; z-index: 2; top: 0; display: flex; align-items: center; height: 46px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.design > .note { padding: 10px 12px; }
+.design .title { display: flex; align-items: center; justify-content: space-between; }
+.design .title button { padding: 2px 8px; border: 0; border-radius: 6px; background: none; color: var(--accent); font-weight: 600; }
+.design .title button:hover { background: var(--accent-soft); }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 6px; }
+.tiles:is(.font, .shadow, .width, .other) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tile { display: grid; gap: 3px; min-width: 0; padding: 0; border: 0; background: none; font-size: 11.5px; }
+.tile .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sight { display: grid; height: 40px; overflow: hidden; place-items: center; border-radius: 8px; background: var(--surface); }
+.tile:hover .sight { box-shadow: 0 0 0 2px light-dark(#c3c7cf, #5a5f6b); }
+.tile[aria-expanded='true'] { color: var(--accent); font-weight: 600; }
+.tile[aria-expanded='true'] .sight { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+.sight.color { background: repeating-conic-gradient(#b9bec4 0 25%, #fff 0 50%) 0 0 / 8px 8px; }
+.sight.color i { width: 100%; height: 100%; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(128 132 140 / 0.35); }
+.sight.space i { height: 12px; border-radius: 2px; background: var(--accent); }
+.sight.radius i { width: 30px; height: 26px; margin: 8px 0 0 8px; border: 2px solid currentColor; border-width: 2px 0 0 2px; }
+.sight.shadow { height: 52px; background: #eef0f3; }
+.sight.shadow i { width: 34px; height: 24px; border-radius: 5px; background: #fff; }
+.sight b { font-weight: 500; line-height: 1; }
+.sight small { max-width: 100%; padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor { display: grid; gap: 6px; padding: 10px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--line); }
+.editor strong { overflow-wrap: anywhere; }
+.editor .value { grid-template-columns: 48px minmax(0, 1fr); }
+.value.colored input.color { width: 19px; min-width: 0; height: 19px; margin-left: 6px; padding: 0; border: 0; border-radius: 5px; cursor: pointer; pointer-events: auto; overflow: hidden; }
+.value.colored input.color::-webkit-color-swatch-wrapper { padding: 0; }
+.value.colored input.color::-webkit-color-swatch { border: 0; }
+.uses { display: flex; align-items: center; justify-content: space-between; }
+.opener { display: flex; gap: 6px; align-items: center; height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--surface); font-weight: 500; }
+.opener:hover, .opener[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
+
+.options.lengths { flex-wrap: wrap; }
+.options.lengths button { flex: 0 1 auto; min-width: 30px; height: 26px; padding: 0 6px; background: var(--surface); font-variant-numeric: tabular-nums; place-items: center; }
+.dye-name { overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+
+/* At one click, under a field. */
+.tokens { display: flex; flex-wrap: wrap; gap: 4px; max-height: 84px; padding: 3px; overflow: auto; }
+.tokens button { min-width: 26px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--surface); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tokens .dye { width: 22px; min-width: 0; padding: 0; background: repeating-conic-gradient(#b9bec4 0 25%, #fff 0 50%) 0 0 / 8px 8px; overflow: hidden; }
+.tokens .dye i { display: block; height: 100%; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(128 132 140 / 0.45); }
+.tokens button:hover, .tokens [aria-pressed='true'] { box-shadow: 0 0 0 2px var(--accent); }
+.value .tokens { grid-column: 1 / -1; }
+
 /* The space of a box, as it is around and inside it. */
 .drawing {
   display: grid; grid-template: 24px 26px 34px 26px 24px / 36px 36px minmax(0, 1fr) 36px 36px; align-items: center; justify-items: center; font-variant-numeric: tabular-nums;

@@ -108,6 +108,17 @@ export function changeOf(kind: Kind, declarations: Declarations, changed: readon
   return result
 }
 
+/** The declarations that take some parts out of a rule, and leave the others as they are. */
+export function removalOf(kind: Kind, declarations: Declarations, removed: readonly number[]): Record<string, string | null> {
+  const { shorthand, parts, pairs } = FAMILIES[kind]
+  const values = valuesIn(kind, declarations)
+  if (removed.every((index) => values[index] === undefined)) return {}
+  const own = [shorthand, ...Object.keys(pairs), ...parts].filter((property) => declarations.has(property))
+  const suffix = own.some((property) => IMPORTANT.test(declarations.get(property)!)) ? ' !important' : ''
+  const rest = values.flatMap((value, index) => (value === undefined || removed.includes(index) ? [] : [[parts[index]!, value + suffix] as const]))
+  return { ...Object.fromEntries(own.map((property) => [property, null])), ...Object.fromEntries(rest) }
+}
+
 /** Font sizes that relative units refer to, in pixels. */
 export interface FontSizes {
   readonly root: number

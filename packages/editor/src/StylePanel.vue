@@ -10,7 +10,9 @@ import type { Rendered } from './rendered'
 import type { StyleField, StyleGroup } from './styles'
 import type { Target } from './rules'
 import { keyOf, ownSelector, ruleGiving } from './rules'
-import { STYLE_GROUPS, tokensOf } from './styles'
+import type { Offered, ValueKind } from './design'
+import { offeredFor } from './design'
+import { STYLE_GROUPS } from './styles'
 import { classesOf } from './tree'
 
 const props = defineProps<{
@@ -67,7 +69,10 @@ const rule = computed(() => rules.value.find((candidate) => keyOf(candidate) ===
 const affected = computed(() => props.rendered.matching(target.value.selector))
 
 const computedStyle = computed(() => props.element.ownerDocument.defaultView!.getComputedStyle(props.element))
-const tokens = computed(() => tokensOf(props.tokens))
+const offered = computed(() => {
+  void props.css
+  return (kind: ValueKind | undefined): readonly Offered[] => (kind ? offeredFor(kind, props.tokens, computedStyle.value) : [])
+})
 const groups = computed(() => {
   const parent = props.element.parentElement
   const outer = parent ? props.element.ownerDocument.defaultView!.getComputedStyle(parent).display : ''
@@ -145,7 +150,7 @@ function choose(event: Event): void {
   </section>
   <section v-for="group in groups" :key="`${group.name} ${keyOf(target)}`" class="group" :aria-label="group.name">
     <h4>{{ group.name }}</h4>
-    <BoxDrawing v-if="group.name === 'Size and spacing'" :element="element" :css="css" :rule-for="ruleFor" @change="saveIn" @wrong="tellWrong" />
+    <BoxDrawing v-if="group.name === 'Size and spacing'" :element="element" :css="css" :rule-for="ruleFor" :offered="offered('space')" @change="saveIn" @wrong="tellWrong" />
     <template v-for="field in group.fields" :key="field.property">
       <ChoiceField
         v-if="field.keywords" :property="field.property" :label="field.label" :value="valueOf(field)" :options="field.keywords" :shown="computedStyle"
@@ -154,7 +159,7 @@ function choose(event: Event): void {
       <ValueField
         v-else :label="field.label" :value="valueOf(field)"
         :placeholder="computedStyle.getPropertyValue(field.property)" :swatch="field.tokens === 'color' ? computedStyle.getPropertyValue(field.property) : undefined"
-        :options="field.tokens && tokens[field.tokens]" @commit="setStyle(field.property, $event)"
+        :kind="field.tokens" :offered="offered(field.tokens)" @commit="setStyle(field.property, $event)"
       />
     </template>
   </section>

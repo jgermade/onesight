@@ -21,7 +21,8 @@ The format:
 - Write markup as people do: one element per line, indented two spaces, unless it is short.
 - Write literal braces as &#123; and &#125;.
 - Styles are plain CSS scoped to the component. Use tokens: var(--color-accent). If the
-  project has the styles of a site, its custom properties and global classes work too.
+  project has the styles of a site, its custom properties and global classes work too. For a new color or
+  space that will be used again, add a token with set_values.
 - A variant is a string union prop bound to a data-* attribute and matched in CSS; addVariant does
   the three things.
 - Every component has example data ("fixtures"); keep a useful "default" case.

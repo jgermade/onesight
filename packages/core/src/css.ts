@@ -1,5 +1,5 @@
 import postcss from 'postcss'
-import type { AtRule, Root, Rule } from 'postcss'
+import type { AtRule, ChildNode, Declaration, Root, Rule } from 'postcss'
 import selectorParser from 'postcss-selector-parser'
 import { FormatError } from './diagnostics.js'
 import { RICH_TAGS } from './rich-text.js'
@@ -229,4 +229,78 @@ export function widthLimit(media: string): number | undefined {
   const [, wide, sign, narrow] = /^\(\s*(?:max-width\s*:\s*([\d.]+)px|width\s*(<=?)\s*([\d.]+)px)\s*\)$/.exec(media.trim()) ?? []
   if (wide !== undefined) return Number(wide)
   return narrow === undefined ? undefined : Number(narrow) - (sign === '<' ? 1 : 0)
+}
+
+/** A custom property of the whole document: a color, a space, a font of the design system. */
+export interface DesignValue {
+  /** With its hyphens: `--color-accent`. */
+  readonly name: string
+  readonly value: string
+}
+
+const VALUE_NAME = /^--[A-Za-z_][\w-]*$/
+
+/** Whether a rule gives values to the whole document, and not only to a theme or a width. */
+function isForDocument(node: ChildNode): node is Rule {
+  return node.type === 'rule' && node.selectors.some((selector) => selector === ':root' || selector === 'html')
+}
+
+/** The values that a stylesheet gives to the whole document, in order. Of two equal names, the last. */
+export function designValues(css: string): DesignValue[] {
+  const values = new Map<string, string>()
+  for (const rule of parseCss(css).nodes.filter(isForDocument)) {
+    for (const node of rule.nodes) if (node.type === 'decl' && node.prop.startsWith('--')) values.set(node.prop, node.value)
+  }
+  return [...values].map(([name, value]) => ({ name, value }))
+}
+
+/**
+ * Gives a value to the whole document, or takes it away with `null`, and leaves the rest of the
+ * text as it is. A new one goes after the others whose name starts the same. Throws `FormatError`.
+ */
+export function setDesignValue(css: string, name: string, value: string | null): string {
+  if (!VALUE_NAME.test(name)) throw new FormatError('invalid-value-name', `"${name}" is not a name for a value: it starts with two hyphens and a letter, as --color-accent.`)
+  const text = value?.trim()
+  if (text === '') throw new FormatError('empty-value', `"${name}" needs a value.`)
+  const root = parseCss(css)
+  const rules = root.nodes.filter(isForDocument)
+  const declarations = rules.flatMap((rule) => rule.nodes.filter((node): node is Declaration => node.type === 'decl' && node.prop.startsWith('--')))
+  const own = declarations.filter(({ prop }) => prop === name)
+  if (text === undefined) {
+    for (const declaration of own) {
+      const rule = declaration.parent as Rule
+      declaration.remove()
+      if (rule.nodes.length === 0) rule.remove()
+    }
+    return root.toString()
+  }
+  if (own.length > 0) {
+    own.at(-1)!.value = text
+  } else {
+    const added = postcss.decl({ prop: name, value: text })
+    const family = /^--[^-]+/.exec(name)![0]
+    const near = declarations.findLast(({ prop }) => prop === family || prop.startsWith(`${family}-`)) ?? declarations.at(-1)
+    if (near) near.after(added)
+    else if (rules.length > 0) rules.at(-1)!.append(added)
+    else return `${css}${css === '' || css.endsWith('\n') ? '' : '\n'}${css === '' ? '' : '\n'}:root {\n  ${name}: ${text};\n}\n`
+    // Each one in its line, also after another one with a blank line before it.
+    if (near) added.raws.before = near.raws.before?.replace(/^\s*\n(?=[^\n]*$)/, '\n') ?? '\n  '
+  }
+  const result = root.toString()
+  if (designValuesOrNone(result).find((found) => found.name === name)?.value !== text) throw new FormatError('invalid-value', `"${text}" is not a value.`)
+  return result
+}
+
+/** A value such as `red; }` breaks the text, or changes what the rest means. */
+function designValuesOrNone(css: string): DesignValue[] {
+  try {
+    return designValues(css)
+  } catch {
+    return []
+  }
+}
+
+/** How many times a stylesheet uses a custom property. */
+export function countUses(css: string, name: string): number {
+  return [...css.matchAll(/var\(\s*(--[\w-]+)/g)].filter(([, found]) => found === name).length
 }

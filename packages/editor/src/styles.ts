@@ -1,10 +1,12 @@
+import type { ValueKind } from './design'
+
 export interface StyleField {
   readonly property: string
   readonly label: string
   /** The only values it takes, for a list. */
   readonly keywords?: readonly string[]
   /** Design tokens to suggest. */
-  readonly tokens?: 'color' | 'other'
+  readonly tokens?: ValueKind
 }
 
 export interface StyleGroup {
@@ -26,14 +28,14 @@ export const STYLE_GROUPS: readonly StyleGroup[] = [
     { property: 'justify-content', label: 'Justify', keywords: JUSTIFY },
     { property: 'align-items', label: 'Align', keywords: ALIGN },
     { property: 'flex-wrap', label: 'Wrap', keywords: ['nowrap', 'wrap'] },
-    { property: 'gap', label: 'Gap', tokens: 'other' },
+    { property: 'gap', label: 'Gap', tokens: 'space' },
   ] },
   { name: 'Grid container', when: 'grid', fields: [
     { property: 'grid-template-columns', label: 'Columns' },
     { property: 'grid-template-rows', label: 'Rows' },
     { property: 'justify-items', label: 'Justify', keywords: ALIGN },
     { property: 'align-items', label: 'Align', keywords: ALIGN },
-    { property: 'gap', label: 'Gap', tokens: 'other' },
+    { property: 'gap', label: 'Gap', tokens: 'space' },
   ] },
   { name: 'Flex item', when: 'inFlex', fields: [
     { property: 'flex', label: 'Flex' },
@@ -44,14 +46,14 @@ export const STYLE_GROUPS: readonly StyleGroup[] = [
     { property: 'grid-row', label: 'Row' },
   ] },
   { name: 'Size and spacing', fields: [
-    { property: 'width', label: 'Width' },
+    { property: 'width', label: 'Width', tokens: 'width' },
     { property: 'height', label: 'Height' },
-    { property: 'padding', label: 'Padding', tokens: 'other' },
-    { property: 'margin', label: 'Margin', tokens: 'other' },
+    { property: 'padding', label: 'Padding', tokens: 'space' },
+    { property: 'margin', label: 'Margin', tokens: 'space' },
   ] },
   { name: 'Text', fields: [
     { property: 'color', label: 'Color', tokens: 'color' },
-    { property: 'font-size', label: 'Size', tokens: 'other' },
+    { property: 'font-size', label: 'Size', tokens: 'size' },
     { property: 'font-weight', label: 'Weight' },
     { property: 'line-height', label: 'Line height' },
     { property: 'text-align', label: 'Align', keywords: ['start', 'center', 'end', 'justify'] },
@@ -59,7 +61,7 @@ export const STYLE_GROUPS: readonly StyleGroup[] = [
   { name: 'Box', fields: [
     { property: 'background', label: 'Background', tokens: 'color' },
     { property: 'border', label: 'Border' },
-    { property: 'border-radius', label: 'Radius', tokens: 'other' },
+    { property: 'border-radius', label: 'Radius', tokens: 'radius' },
   ] },
 ]
 
@@ -77,17 +79,6 @@ export function lookOf(property: string, value: string, style: CSSStyleDeclarati
   if (property === 'align-self') return { display: 'flex', 'align-items': value }
   const isColumn = property !== 'flex-direction' && style.display.includes('flex') && style.flexDirection.startsWith('column')
   return { display: 'flex', ...(isColumn && { 'flex-direction': 'column' }), [property]: value }
-}
-
-/** The custom properties of `tokens.css`, as `var(…)`. */
-export function tokensOf(css: string): Record<'color' | 'other', string[]> {
-  const tokens = { color: [] as string[], other: [] as string[] }
-  for (const [, name, value] of css.matchAll(/(--[\w-]+)\s*:\s*([^;}]+)/g)) {
-    const reference = `var(${name})`
-    const list = CSS.supports('color', value!.trim()) ? tokens.color : tokens.other
-    if (!list.includes(reference)) list.push(reference)
-  }
-  return tokens
 }
 
 interface Found {

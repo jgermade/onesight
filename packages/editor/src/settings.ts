@@ -1,4 +1,5 @@
-import { splitValue } from './box-values.js'
+import type { Kind } from './box-values.js'
+import { FAMILIES, changeOf, removalOf, splitValue, valuesIn } from './box-values.js'
 import { splitArguments } from './fluid.js'
 import { splitShade } from './shade.js'
 
@@ -46,6 +47,21 @@ export function single(property: string): Setting {
     read: (declarations) => plain(declarations.get(property)),
     write: (value, declarations) => ({ [property]: like(value, declarations.get(property)) }),
     remove: (declarations) => without(declarations, [property]),
+  }
+}
+
+/** The same space in some sides of a box. */
+export function space(kind: Kind, parts: readonly number[]): Setting {
+  const read = (declarations: Declarations): string | undefined => {
+    const values = parts.map((part) => valuesIn(kind, declarations)[part])
+    return values.every((value) => value === values[0]) ? values[0] : undefined
+  }
+  return {
+    property: FAMILIES[kind].parts[parts[0]!]!,
+    gives: (declarations) => parts.some((part) => valuesIn(kind, declarations)[part] !== undefined),
+    read,
+    write: (value, declarations) => changeOf(kind, declarations, parts, value),
+    remove: (declarations) => removalOf(kind, declarations, parts),
   }
 }
 
