@@ -1,0 +1,15 @@
+<!-- Asks for the name of something new, or for another one. -->
+<script :setup="{ label, placeholder, name = '', action = 'Create' }: { label: string; placeholder?: string; name?: string; action?: string }" lang="ts">
+  let typed: string = name
+
+  await $mounted()
+  const field = $self('input')
+  field?.focus()
+  field?.select()
+</script>
+
+<form class="naming" :aria-label="label" @submit.prevent="$emit('create', typed)" @keydown="$event.key === 'Escape' && $emit('cancel')">
+  <input :value="typed" aria-label="Name" :placeholder="placeholder" maxlength="80" autocomplete="off" @input="typed = $event.target.value">
+  <button type="submit" class="action primary" :disabled="typed.trim() === ''">{{ action }}</button>
+  <button type="button" class="action" @click="$emit('cancel')">Cancel</button>
+</form>

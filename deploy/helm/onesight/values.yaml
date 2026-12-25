@@ -1,0 +1,65 @@
+# The address of onesight, without https://. It is the only one that it answers to.
+domain: ""
+
+image:
+  repository: ghcr.io/jgermade/onesight
+  # A release of the chart has the one of its image, and it goes before the tag.
+  digest: ""
+  # Without a digest: the version of the chart if it is empty.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# onesight speaks HTTP. TLS is of the ingress, or of what is before the cluster.
+ingress:
+  enabled: false
+  className: ""
+  # An image can have 30 MB, and a window waits for changes. With nginx:
+  #   nginx.ingress.kubernetes.io/proxy-body-size: 32m
+  annotations: {}
+  # A Secret with the certificate. An issuer of cert-manager, named in the annotations, writes it.
+  tlsSecret: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+# The designs, and the accounts in .onesight/accounts.db. Uninstalling does not delete them.
+persistence:
+  # Without it, everything is lost with the pod: only to try it.
+  enabled: true
+  # A volume that is there already, for example with your designs. The user of podSecurityContext has to be able to write in it.
+  existingClaim: ""
+  # A directory of the volume.
+  subPath: ""
+  storageClass: ""
+  # SQLite does not work well over NFS.
+  accessModes: [ReadWriteOnce]
+  size: 5Gi
+  annotations: {}
+
+# Each screenshot and each accessibility check starts Chromium for a moment.
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 1Gi}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

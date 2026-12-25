@@ -1,0 +1,11 @@
+<template component="text-field" props="id: string; label: string; value: string; error?: string; required: boolean = false">
+  <div class="field">
+    <label for="{id}">
+      {label}
+      <template if="required"><span class="mark">(required)</span></template>
+    </label>
+    <input id="{id}" type="text" value="{value}" required="{required}" on-input="change($value)" on-blur="leave()">
+    <template if="error"><p class="error" role="alert">{error}</p></template>
+    <template if="!error"><slot name="hint"></slot></template>
+  </div>
+</template>

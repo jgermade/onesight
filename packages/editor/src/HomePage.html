@@ -1,0 +1,215 @@
+<!-- The first screen: every project, with its brands and the apps of each one. -->
+<script :setup lang="ts">
+  import type { Entry, Look, Project } from './entries'
+
+  const AppIcon = await import('./AppIcon.html')
+  const ComponentThumb = await import('./ComponentThumb.html')
+  const EntryForm = await import('./EntryForm.html')
+  const AccountDialog = await import('./AccountDialog.html')
+  const PeopleDialog = await import('./PeopleDialog.html')
+  const ServerDialog = await import('./ServerDialog.html')
+  const { leftOut } = await import('./api')
+  const { filesOf, lookOf } = await import('./entries')
+
+  let projects: readonly Project[] | undefined
+  /** Whose screen it is, in a server. */
+  let account: { email: string; isAdmin: boolean } | null = null
+  /** The project whose people are shown, or another dialog. */
+  let dialog: Project | 'account' | 'server' | undefined
+  let entries: readonly Entry[] = []
+  let looks: ReadonlyMap<string, Look> = new Map()
+  let problem: string | undefined
+  /** What is being named: a project, or a brand or an app (of the brand with this path, `null` for none) in one. */
+  let naming: { kind: 'project' } | { kind: 'brand'; project: string } | { kind: 'app'; project: string; brand: string | null } | undefined
+  let isBusy = false
+  /** The kind and the path of what is getting another name. */
+  let renaming: string | undefined
+  /** What was deleted last, which can come back. */
+  let removed: { id: string; name: string } | undefined
+
+  interface Group { readonly brand: Entry | undefined; readonly apps: readonly Entry[] }
+  /** The apps of each brand, and the ones without any. */
+  const groupsIn = ({ path }: Project, all: readonly Entry[]): Group[] => {
+    const own = all.filter(({ project }) => project === path)
+    const [brands, apps] = [own.filter(({ isBrand }) => isBrand), own.filter(({ isBrand }) => !isBrand)]
+    const paths = new Set(brands.map(({ path }) => path))
+    const loose = apps.filter(({ brand }) => brand === null || !paths.has(brand))
+    return [
+      ...brands.map((brand) => ({ brand, apps: apps.filter((app) => app.brand === brand.path) })),
+      ...(loose.length > 0 || brands.length === 0 ? [{ brand: undefined, apps: loose }] : []),
+    ]
+  }
+  $: shown = (projects ?? []).map((project) => ({ project, groups: groupsIn(project, entries) }))
+
+  const OFFLINE = 'Not connected. Check that the onesight process is running.'
+  let last = ''
+  const load = async (): Promise<void> => {
+    try {
+      const response = await fetch('api/home')
+      if (leftOut(response)) return
+      if (!response.ok) throw new Error(response.statusText)
+      const text = await response.text()
+      // Not what an action could not do.
+      if (problem === OFFLINE) problem = undefined
+      if (text === last) return
+      last = text
+      const found = JSON.parse(text) as { name: string; account: typeof account; projects: Project[]; entries: Entry[] }
+      projects = found.projects
+      account = found.account
+      entries = found.entries
+      document.title = `${found.name} · onesight`
+      await Promise.all(found.entries.map(async (entry) => {
+        const look = await lookOf(entry)
+        if (look) looks = new Map(looks).set(entry.path, look)
+      }))
+    } catch {
+      last = ''
+      problem = OFFLINE
+    }
+  }
+
+  const send = async <Answer extends object = { url: string | null }>(path: string, body: unknown): Promise<Answer | undefined> => {
+    if (isBusy) return undefined
+    isBusy = true
+    problem = undefined
+    try {
+      const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      if (leftOut(response)) return undefined
+      const answer = (await response.json()) as Answer | { error: string }
+      if (!('error' in answer)) return answer
+      problem = answer.error
+    } catch {
+      problem = 'It could not be done. The onesight process tells why.'
+    } finally {
+      isBusy = false
+    }
+    return undefined
+  }
+
+  const create = async (name: string): Promise<void> => {
+    if (!naming) return
+    const created = await send('api/home/create', { ...naming, name })
+    if (!created) return
+    if (created.url) return location.assign(created.url)
+    naming = undefined
+    await load()
+  }
+  type Kind = 'project' | 'brand' | 'app'
+  const rename = async (kind: Kind, { path }: Pick<Project, 'path'>, name: string): Promise<void> => {
+    if (!(await send('api/home/rename', { kind, path, name }))) return
+    renaming = undefined
+    await load()
+  }
+  const remove = async (kind: Kind, { path, name }: Pick<Project, 'path' | 'name'>): Promise<void> => {
+    const done = await send<{ id: string }>('api/home/remove', { kind, path })
+    if (!done) return
+    removed = { id: done.id, name }
+    await load()
+  }
+  const restore = async (): Promise<void> => {
+    if (!removed || !(await send('api/home/restore', { id: removed.id }))) return
+    removed = undefined
+    await load()
+  }
+
+  const ago = (time: number): string => {
+    if (time === 0) return 'Nothing in it yet'
+    const days = Math.round((time - Date.now()) / 86_400_000)
+    const words = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+    return `Changed ${days > -31 ? words.format(days, 'day') : words.format(Math.round(days / 30), 'month')}`
+  }
+  const count = (components: number): string => (components === 1 ? '1 component' : `${components} components`)
+
+  $attached(() => {
+    void load()
+    window.addEventListener('focus', load)
+    // Also when the browser comes back to it from an app.
+    window.addEventListener('pageshow', load)
+  })
+  $detached(() => {
+    window.removeEventListener('focus', load)
+    window.removeEventListener('pageshow', load)
+  })
+</script>
+
+<div class="home">
+  <header class="home-bar">
+    <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+    <h1>Projects</h1>
+    <button :if="account?.isAdmin" type="button" class="action" @click="dialog = 'server'"><AppIcon name="server" />Server</button>
+    <button :if="account" type="button" class="action" @click="dialog = 'account'"><AppIcon name="person" />{{ account.email }}</button>
+    <button :if="!account || account.isAdmin" type="button" class="action" @click="naming = { kind: 'project' }"><AppIcon name="plus" />New project</button>
+  </header>
+  <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+  <div :if="removed" class="alert notice dismissible" role="status">
+    <span><b>{{ removed.name }}</b> is in the trash (<code>.onesight/trash</code>).</span>
+    <button type="button" :disabled="isBusy" @click="restore">Undo</button>
+    <button type="button" @click="removed = undefined">Dismiss</button>
+  </div>
+  <section :if="projects?.length === 0 && account && !account.isAdmin" class="home-new">
+    <h2>There is no project for you yet</h2>
+    <p>Ask an owner of one to add {{ account.email }}.</p>
+  </section>
+  <section :elseif="naming?.kind === 'project' || projects?.length === 0" class="home-new">
+    <h2>{{ projects?.length === 0 ? 'What is your first project called?' : 'What is the project called?' }}</h2>
+    <p>A project has one or more brands, and the apps that use them: a website, a shop, a panel.</p>
+    <EntryForm label="New project" placeholder="Acme" @create="naming = { kind: 'project' }, create($event.detail)" @cancel="naming = undefined" />
+  </section>
+
+  <main :if="projects">
+    <section :each="item in shown" :key="item.project.path" :with="item" class="home-project" :aria-label="project.name">
+      <header class="home-title">
+        <EntryForm :if="renaming === `project ${project.path}`" :label="`Rename ${project.name}`" :name="project.name" action="Rename" @create="rename('project', project, $event.detail)" @cancel="renaming = undefined" />
+        <h2 :else>{{ project.name }}</h2>
+        <span :if="project.role !== 'editor'" class="tools">
+          <button type="button" :aria-label="`Rename the project ${project.name}`" title="Rename" @click="renaming = `project ${project.path}`"><AppIcon name="pencil" /></button>
+          <button :if="project.path !== ''" type="button" :aria-label="`Delete the project ${project.name}`" title="Delete" :disabled="isBusy" @click="remove('project', project)"><AppIcon name="trash" /></button>
+        </span>
+        <button :if="project.role === 'owner' && project.path !== ''" type="button" class="action people-of" @click="dialog = project"><AppIcon name="people" />People<span class="unseen"> of {{ project.name }}</span></button>
+        <button type="button" class="action" @click="naming = { kind: 'brand', project: project.path }"><AppIcon name="brand" />New brand<span class="unseen"> of {{ project.name }}</span></button>
+      </header>
+      <section :if="naming?.kind === 'brand' && naming.project === project.path" class="home-new">
+        <h3>What is the brand called?</h3>
+        <p>Its colors, fonts, logos and components are for all the apps that use it.</p>
+        <EntryForm label="New brand" :placeholder="project.name" @create="create($event.detail)" @cancel="naming = undefined" />
+      </section>
+      <section :each="group in groups" :key="group.brand?.path ?? ' '" :with="group" class="home-group" :aria-label="brand?.name ?? 'Apps without a brand'">
+        <header :if="brand" class="home-brand">
+          <span class="home-logo">
+            <img :if="brand.images[0]" :src="filesOf(brand.path) + brand.images[0]" alt="">
+            <AppIcon :else name="brand" />
+          </span>
+          <EntryForm :if="renaming === `brand ${brand.path}`" :label="`Rename ${brand.name}`" :name="brand.name" action="Rename" @create="rename('brand', brand, $event.detail)" @cancel="renaming = undefined" />
+          <h3 :else :style="looks.get(brand.path)?.font && `font-family: ${looks.get(brand.path)?.font}`">{{ brand.name }}</h3>
+          <span class="home-colors" aria-hidden="true"><i :each="color in looks.get(brand.path)?.colors.slice(0, 10) ?? []" :key="color" :style="`background: ${color}`"></i></span>
+          <span class="tools">
+            <button type="button" :aria-label="`Rename ${brand.name}`" title="Rename" @click="renaming = `brand ${brand.path}`"><AppIcon name="pencil" /></button>
+            <button type="button" :aria-label="`Delete ${brand.name}`" title="Delete" :disabled="isBusy" @click="remove('brand', brand)"><AppIcon name="trash" /></button>
+          </span>
+          <a class="action" :href="brand.url">Edit the brand</a>
+        </header>
+        <h3 :elseif="groups.length > 1">Without a brand</h3>
+        <ul class="home-cards">
+          <li :each="app in apps" :key="app.path" class="card">
+            <ComponentThumb :if="looks.get(app.path)?.main" :name="looks.get(app.path)?.main?.name" :thumbs="looks.get(app.path)?.main?.thumbs" />
+            <div :else class="thumb"><AppIcon name="page" /></div>
+            <EntryForm :if="renaming === `app ${app.path}`" :label="`Rename ${app.name}`" :name="app.name" action="Rename" @create="rename('app', app, $event.detail)" @cancel="renaming = undefined" />
+            <a :else class="opens" :href="app.url" :title="app.path || app.name">{{ app.name }}</a>
+            <small>{{ count(app.components) }} · {{ ago(app.changed) }}</small>
+            <span class="tools">
+              <button type="button" :aria-label="`Rename ${app.name}`" title="Rename" @click="renaming = `app ${app.path}`"><AppIcon name="pencil" /></button>
+              <button :if="app.path !== ''" type="button" :aria-label="`Delete ${app.name}`" title="Delete" :disabled="isBusy" @click="remove('app', app)"><AppIcon name="trash" /></button>
+            </span>
+          </li>
+          <li class="home-add">
+            <EntryForm :if="naming?.kind === 'app' && naming.project === project.path && naming.brand === (brand?.path ?? null)" label="New app" placeholder="Website" @create="create($event.detail)" @cancel="naming = undefined" />
+            <button :else type="button" @click="naming = { kind: 'app', project: project.path, brand: brand?.path ?? null }"><AppIcon name="plus" />New app<span class="unseen"> of {{ brand?.name ?? project.name }}</span></button>
+          </li>
+        </ul>
+      </section>
+    </section>
+  </main>
+  <AccountDialog :if="dialog === 'account'" :projects="projects" :entries="entries" @close="dialog = undefined" />
+  <ServerDialog :elseif="dialog === 'server'" @close="dialog = undefined" />
+  <PeopleDialog :elseif="dialog" :project="dialog" :own="account?.email" @close="dialog = undefined, load()" />
+</div>

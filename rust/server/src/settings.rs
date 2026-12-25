@@ -1,0 +1,211 @@
+use std::path::{Path, PathBuf};
+
+use indexmap::IndexMap;
+use onesight_export::Target;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::paths::{read_optional, resolve, within};
+
+pub const SETTINGS: &str = "onesight.json";
+/// Marks a project, which has brands and apps, and gives its name. A repository is one without it.
+pub const PROJECT: &str = "onesight.project.json";
+const LANGUAGE: &str = "{language}";
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Settings {
+    /// How people call the app.
+    pub name: Option<String>,
+    pub public: Option<String>,
+    #[serde(default)]
+    pub styles: Vec<String>,
+    /// The brand whose values, components and images it shares.
+    pub brand: Option<String>,
+    /// Where the code of each target goes after every change.
+    #[serde(default)]
+    pub export: IndexMap<Target, String>,
+    pub margin: Option<u32>,
+    pub content: Option<ContentSettings>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ContentSettings {
+    /// A directory with `{language}` as one of its parts.
+    pub path: String,
+    pub languages: Vec<String>,
+}
+
+impl ContentSettings {
+    pub fn path_for(&self, language: &str) -> String {
+        self.path.replacen(LANGUAGE, language, 1)
+    }
+}
+
+pub struct LoadedSettings {
+    pub settings: Settings,
+    /// The file has something, even if it is wrong.
+    pub is_empty: bool,
+    pub problems: Vec<String>,
+    /// Nothing outside this directory is read or written.
+    pub root: PathBuf,
+    directory: PathBuf,
+}
+
+impl LoadedSettings {
+    /// The real path of something in the settings, or why it cannot be used.
+    pub fn locate(&self, path: &str) -> Result<PathBuf, String> {
+        if Path::new(path).is_absolute() {
+            return Err(format!("{SETTINGS}: \"{path}\" must be relative to the components."));
+        }
+        let wanted = resolve(&self.directory, path);
+        within(&self.root, &wanted).ok_or_else(|| {
+            let reason = if wanted.exists() { format!("\"{path}\" is outside {}", self.root.display()) } else { format!("there is no \"{path}\"") };
+            format!("{SETTINGS}: {reason}.")
+        })
+    }
+}
+
+/// Reads the `onesight.json` of a components directory. What is wrong in it goes to `problems`.
+pub fn load_settings(directory: &Path) -> std::io::Result<LoadedSettings> {
+    let root = repository_of(directory)?;
+    let loaded = |settings, is_empty, problems| LoadedSettings { settings, is_empty, problems, root, directory: directory.into() };
+    let Some(text) = read_optional(&directory.join(SETTINGS)).ok().flatten() else {
+        return Ok(loaded(Settings::default(), true, Vec::new()));
+    };
+    let json: Value = match serde_json::from_str(&text) {
+        Ok(json) => json,
+        Err(error) => return Ok(loaded(Settings::default(), true, vec![format!("{SETTINGS}: {error}")])),
+    };
+    let problems = check(&json);
+    if !problems.is_empty() {
+        return Ok(loaded(Settings::default(), true, problems));
+    }
+    let is_empty = json.as_object().is_none_or(serde_json::Map::is_empty);
+    Ok(match serde_json::from_value(json) {
+        Ok(settings) => loaded(Settings { name: name_in(&settings), ..settings }, is_empty, Vec::new()),
+        Err(error) => loaded(Settings::default(), true, vec![format!("{SETTINGS}: {error}")]),
+    })
+}
+
+fn name_in(settings: &Settings) -> Option<String> {
+    settings.name.as_deref().map(|name| name.trim().to_owned())
+}
+
+/// Every problem at once, each with the place where it is.
+fn check(json: &Value) -> Vec<String> {
+    let mut problems = Vec::new();
+    let mut add = |place: &str, message: &str| problems.push(format!("{}: {message}", format!("{SETTINGS} {place}").trim_end()));
+    let Some(settings) = json.as_object() else {
+        add("", &expected("object", json));
+        return problems;
+    };
+    let mut unknown = Vec::new();
+    for (key, value) in settings {
+        match key.as_str() {
+            "$schema" | "public" | "brand" if !value.is_string() => add(key, &expected("string", value)),
+            "$schema" | "public" | "brand" => {}
+            "name" => match value.as_str().map(|name| name.trim().chars().count()) {
+                None => add(key, &expected("string", value)),
+                Some(1..=80) => {}
+                Some(_) => add(key, "It has between 1 and 80 characters."),
+            },
+            "styles" => check_texts(key, value, &mut add),
+            "export" => match value.as_object() {
+                None => add(key, &expected("object", value)),
+                Some(targets) => {
+                    for (target, path) in targets {
+                        if serde_json::from_value::<Target>(target.as_str().into()).is_err() {
+                            add(key, &format!("There is no target \"{target}\"."));
+                        } else if !path.is_string() {
+                            add(&format!("{key} {target}"), &expected("string", path));
+                        }
+                    }
+                }
+            },
+            "margin" if !value.is_number() => add(key, &expected("number", value)),
+            "margin" if value.as_u64().is_none_or(|margin| margin > 200) => add(key, "It is a whole number between 0 and 200."),
+            "margin" => {}
+            "content" => check_content(value, &mut add),
+            _ => unknown.push(format!("\"{key}\"")),
+        }
+    }
+    if !unknown.is_empty() {
+        add("", &format!("Unrecognized {}: {}", if unknown.len() == 1 { "key" } else { "keys" }, unknown.join(", ")));
+    }
+    problems
+}
+
+fn check_texts(place: &str, value: &Value, add: &mut impl FnMut(&str, &str)) {
+    let Some(items) = value.as_array() else { return add(place, &expected("array", value)) };
+    for (index, item) in items.iter().enumerate().filter(|(_, item)| !item.is_string()) {
+        add(&format!("{place} {index}"), &expected("string", item));
+    }
+}
+
+fn check_content(value: &Value, add: &mut impl FnMut(&str, &str)) {
+    let Some(content) = value.as_object() else { return add("content", &expected("object", value)) };
+    let missing = Value::Null;
+    let path = content.get("path").unwrap_or(&missing);
+    match path.as_str() {
+        None => add("content path", &expected("string", path)),
+        Some(path) if path.split('/').filter(|part| *part == LANGUAGE).count() != 1 => {
+            add("content path", &format!("It is a directory with \"{LANGUAGE}\" as one of its parts."));
+        }
+        Some(_) => {}
+    }
+    let languages = content.get("languages").unwrap_or(&missing);
+    check_texts("content languages", languages, add);
+    let is_code = |code: &str| !code.is_empty() && code.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+    match languages.as_array() {
+        Some(items) if items.is_empty() => add("content languages", "It has at least one language."),
+        Some(items) if items.iter().filter_map(Value::as_str).any(|code| !is_code(code)) => {
+            add("content languages", "A language has only letters, digits, \"_\" and \"-\".");
+        }
+        _ => {}
+    }
+    for key in content.keys().filter(|key| !matches!(key.as_str(), "path" | "languages")) {
+        add("content", &format!("Unrecognized key: \"{key}\""));
+    }
+}
+
+fn expected(kind: &str, value: &Value) -> String {
+    let received = match value {
+        Value::Null => "nothing",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    };
+    format!("Invalid input: expected {kind}, received {received}")
+}
+
+const MARKS: [&str; 3] = [PROJECT, ".git", "package.json"];
+
+/// Whether something says how far an app in this directory may reach.
+pub fn has_root(directory: &Path) -> std::io::Result<bool> {
+    Ok(MARKS.iter().any(|mark| directory.join(mark).exists()) || repository_of(directory)? != directory.canonicalize()?)
+}
+
+/// The closest directory above with a project, a repository or a package: what the settings can reach.
+fn repository_of(directory: &Path) -> std::io::Result<PathBuf> {
+    let start = directory.canonicalize()?;
+    // A project inside another one reaches nothing of it, as in the first screen: they can have other people.
+    let above = |marks: &[&str]| start.ancestors().find(|path| marks.iter().any(|mark| path.join(mark).exists()));
+    let found = above(&[PROJECT, ".git"]).or_else(|| above(&["package.json"]));
+    Ok(found.unwrap_or(&start).into())
+}
+
+/// Directories that say what is in them, and not of what app it is.
+const PLAIN_NAMES: [&str; 5] = ["design", "components", "onesight", "src", "ui"];
+
+/// The name of an app: its own, or the one of its directory.
+pub fn name_of(directory: &Path) -> std::io::Result<String> {
+    if let Some(name) = load_settings(directory)?.settings.name {
+        return Ok(name);
+    }
+    let path = directory.canonicalize()?;
+    let name = |path: &Path| path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let own = path.ancestors().find(|path| !PLAIN_NAMES.contains(&name(path).as_str()));
+    Ok(name(own.unwrap_or(&path)))
+}

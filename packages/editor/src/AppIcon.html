@@ -1,0 +1,7 @@
+<script :setup="{ name }: { name: IconName }" lang="ts">
+  import type { IconName } from './icons'
+
+  const { ICONS } = await import('./icons')
+</script>
+
+<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path :d="ICONS[name]" /></svg>

@@ -1,0 +1,23 @@
+{
+  "default": {
+    "props": {
+      "label": "Mailbox",
+      "tabs": [
+        { "id": "inbox", "label": "Inbox", "active": true, "badge": 3 },
+        { "id": "sent", "label": "Sent", "active": false, "badge": 0 },
+        { "id": "drafts", "label": "Drafts", "active": false }
+      ]
+    }
+  },
+  "vertical": {
+    "props": {
+      "label": "Settings",
+      "orientation": "vertical",
+      "tabs": [
+        { "id": "profile", "label": "Profile", "active": false },
+        { "id": "billing", "label": "Billing", "active": true }
+      ]
+    },
+    "slots": { "actions": "<button type=\"button\">Add</button>" }
+  }
+}

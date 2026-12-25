@@ -1,0 +1,21 @@
+---
+// Generated from x-box.html. Do not edit.
+import './x-box.css'
+
+interface Props {
+  tone?: 'a' | 'b'
+  open?: boolean
+  count?: number
+}
+
+const { tone = 'a', open, count = 0 } = Astro.props
+---
+
+<span class="box" data-tone={tone} data-open={open?.toString()} data-count={count} data-c-x-box=""
+  ><slot name="icon"
+    ><i data-c-x-box="">fallback icon</i
+  ></slot
+  ><slot>fallback text</slot
+  ><button type="button" data-c-x-box="">toggle</button
+  ><button type="button" data-c-x-box="">step</button
+></span>

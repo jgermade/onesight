@@ -1,0 +1,32 @@
+---
+// Generated from user-list.html. Do not edit.
+import type { User } from '../types'
+import './user-list.css'
+
+interface Props {
+  title: string
+  users: User[]
+  compact?: boolean
+}
+
+const { title, users, compact = false } = Astro.props
+---
+
+<section class="list" data-compact={String(compact)} data-c-user-list=""
+  ><slot name="header"
+    ><h2 data-c-user-list="">{title}</h2
+  ></slot
+  ><ul data-c-user-list=""
+    >{users.map((user) => (
+      <li data-c-user-list=""
+        ><button type="button" data-c-user-list="">{user.name}</button
+        >{!compact ? <small data-c-user-list="">{user.email}</small> : null
+      }</li>
+    ))
+  }</ul
+  >{!users.length ? (
+    <Fragment
+      ><slot name="empty">No users</slot
+    ></Fragment>
+  ) : null
+}</section>

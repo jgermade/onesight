@@ -1,0 +1,894 @@
+<script :setup lang="ts">
+  import type { DataPath, ListChange, NodePath, Operation } from '@onesight/core'
+  import type { Items } from '@onesight/render'
+  import type { Choice } from './images'
+  import type { PaletteItem } from './palette'
+  import type { Dragged, Place, Target } from './place'
+  import type { NameChange, TextChange, ValueChange } from './project'
+  import type { Rendered } from './rendered'
+  import type { Thumbs } from './thumbs'
+  import type { Row } from './tree'
+  import type { ShownValue } from './values'
+
+  const { addressOf, BASE, cssAt, siteAddressOf } = await import('./address')
+  const AppIcon = await import('./AppIcon.html')
+  const BrandPanel = await import('./BrandPanel.html')
+  const CanvasView = await import('./CanvasView.html')
+  const CheckPanel = await import('./CheckPanel.html')
+  const ComponentThumb = await import('./ComponentThumb.html')
+  const ContentPanel = await import('./ContentPanel.html')
+  const DesignPanel = await import('./DesignPanel.html')
+  const HandlesLayer = await import('./HandlesLayer.html')
+  const ImagePicker = await import('./ImagePicker.html')
+  const InsertPanel = await import('./InsertPanel.html')
+  const NameChanger = await import('./NameChanger.html')
+  const NameForm = await import('./NameForm.html')
+  const NodeTools = await import('./NodeTools.html')
+  const NodeTree = await import('./NodeTree.html')
+  const QuickMenu = await import('./QuickMenu.html')
+  const StylePanel = await import('./StylePanel.html')
+  const ValuesPanel = await import('./ValuesPanel.html')
+  const VariantPanel = await import('./VariantPanel.html')
+  const { readFixtures, resolveFixture, serialize, widthLimit } = await import('@onesight/core')
+  const { placeIn, renderStyles } = await import('@onesight/render')
+  const { iconOfRow } = await import('./icons')
+  const { changesFor, choiceOf, filesFor, markupOf, sizeOf } = await import('./images')
+  const { startOf } = await import('./names')
+  const { componentItems } = await import('./palette')
+  const { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, place, targetOf } = await import('./place')
+  const { useProject } = await import('./project')
+  const { freeClass, keyOf, queryFor } = await import('./rules')
+  const { derived } = await import('./derive')
+  const { classesOf, contains, follow: followPath, idOf, nodeOf, rowsOf, textSource } = await import('./tree')
+  const { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } = await import('./values')
+
+  const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, load, addImage, hasImages, connect, undo, redo } = useProject()
+
+  const WIDTHS = $raw([
+    { label: 'Phone', icon: 'phone', value: 375 },
+    { label: 'Tablet', icon: 'tablet', value: 768 },
+    { label: 'Desktop', icon: 'desktop', value: 1280 },
+    { label: 'Fill', icon: 'fill', value: undefined },
+  ] as const)
+
+  const nameInUrl = (): string => decodeURIComponent(location.hash.slice(1))
+  let wanted = nameInUrl()
+  let fixtureName = 'default'
+  let width: number | undefined
+  let selected: string | undefined
+  /** Which of the copies of the selected node, if it is in a list. */
+  let selectedItems: Items | undefined
+  let wantedLanguage: string | undefined
+  let hovered: string | undefined
+  let rendered: Rendered | undefined
+
+  const names = derived(() => Object.keys(source.value?.components ?? {}).sort())
+  let search = ''
+  /** The components that no other uses are where one starts: pages. */
+  const groups = derived(() => {
+    const isUsed = (name: string): boolean => Object.values(source.value!.components).some(({ html }) => new RegExp(`<${name}[\\s/>]`).test(html))
+    const found = names.value.filter((name) => name.includes(search.trim().toLowerCase()))
+    const tops = found.filter((name) => !isUsed(name))
+    const parts = found.filter((name) => !tops.includes(name))
+    return [{ title: 'Components', names: tops }, { title: 'Used in others', names: parts }].filter((group) => group.names.length > 0)
+  })
+  const component = derived(() => (names.value.includes(wanted) ? wanted : names.value[0]))
+  const files = derived(() => (component.value ? source.value!.components[component.value] : undefined))
+  const html = derived(() => files.value?.html ?? '')
+  /** Paths move when the document changes: follow the node. */
+  const follow = (() => {
+    let [previous, before] = ['', '']
+    return (name: string | undefined, after: string): void => {
+      if (name === previous && after === before) return
+      const [old, isSame] = [before, name === previous]
+      previous = name ?? ''
+      before = after
+      // What is being dragged is a path too.
+      endDrag()
+      const row = rowsOf(old).find(({ id }) => id === selected)
+      if (!row || !isSame) return
+      const path = followPath(old, after, row.path)
+      selected = path && idOf(path)
+    }
+  })()
+  /** The selected one, in the document as it is now. */
+  const selectedId = derived(() => {
+    follow(component.value, html.value)
+    return selected
+  })
+  const rows = derived(() => rowsOf(html.value))
+  const selectedRow = derived(() => rows.value.find(({ id }) => id === selectedId.value))
+  const hoveredRow = derived(() => rows.value.find(({ id }) => id === hovered))
+  const ancestors = derived(() => {
+    const row = selectedRow.value
+    return row ? rows.value.filter(({ path }) => contains(path, row.path)) : []
+  })
+
+  const languages = derived(() => compiled.value?.source.content?.languages ?? [])
+  const language = derived(() => languages.value.find((name) => name === wantedLanguage) ?? languages.value[0])
+
+  /** What the canvas shows: the last version without errors, if it had this component. */
+  const view = derived(() => {
+    const name = component.value
+    if (!name || !compiled.value?.project.components.has(name)) return undefined
+    const { source } = compiled.value
+    const fixtures = readFixtures(source, name)
+    const current = Object.hasOwn(fixtures, fixtureName) ? fixtureName : 'default'
+    return { project: compiled.value.project, component: name, source, fixtures, current, fixture: resolveFixture(source, fixtures[current]!, language.value) }
+  })
+  /* The miniatures show what is saved, in the language of the canvas. */
+  const thumbs = derived((): Thumbs | undefined => {
+    if (!compiled.value) return undefined
+    const { source, project } = compiled.value
+    const lang = language.value
+    return {
+      project, files: BASE, siteStyles: cssAt(siteStyles.value), styles: cssAt(renderStyles(project)),
+      fixtureOf: (name) => {
+        if (!project.components.has(name)) return undefined
+        const fixture = readFixtures(source, name).default
+        return fixture && resolveFixture(source, fixture, lang)
+      },
+    }
+  })
+  $: document.title = self.value === undefined ? 'onesight' : `${self.value.name} · onesight`
+  const failing = derived(() => new Set(diagnostics.value.map(({ file }) => file.split('/')[0])))
+
+  /** The components that the user went through to reach this one, and what was selected there. */
+  let trail: { component: string; selected: string | undefined; top: number }[] = []
+  const canvasElement = (): Element | null => document.querySelector('.canvas')
+
+  const open = (name: string): void => {
+    trail = []
+    show(name)
+  }
+  /** Goes into a component from another one that uses it. */
+  const enter = (name: string): void => {
+    if (!component.value || !names.value.includes(name)) return
+    trail = [...trail, { component: component.value, selected, top: canvasElement()?.scrollTop ?? 0 }]
+    show(name)
+    canvasElement()?.scrollTo({ top: 0 })
+  }
+  /** Back to one of the components of the trail, as it was. */
+  const leaveTo = async (index: number): Promise<void> => {
+    const step = trail[index]
+    if (!step) return
+    trail = trail.slice(0, index)
+    show(step.component)
+    selected = step.selected
+    await $tick()
+    canvasElement()?.scrollTo({ top: step.top })
+  }
+  const onEscape = (): void => {
+    if (selected) select(undefined)
+    else void leaveTo(trail.length - 1)
+  }
+
+  const show = (name: string): void => $batch(() => {
+    // The canvas has not drawn it yet.
+    if (name !== component.value) rendered = undefined
+    wanted = name
+    fixtureName = 'default'
+    selected = undefined
+    hovered = undefined
+    history.replaceState(null, '', `#${encodeURIComponent(name)}`)
+  })
+
+  const selectedNode = derived(() => {
+    const row = selectedRow.value
+    return row && nodeOf(html.value, row.path)
+  })
+  const rootNode = derived(() => {
+    const row = rows.value.find(({ kind }) => kind === 'element')
+    return row && nodeOf(html.value, row.path)
+  })
+  /** The selected element in the canvas, if the example shows it. */
+  const selectedElement = derived(() => {
+    const row = selectedRow.value
+    return row?.kind === 'element' || row?.kind === 'instance' ? rendered?.element(row.path, selectedItems) : undefined
+  })
+  /** The rule that the user chose for the selected element. */
+  let chosenRule: string | undefined
+  /** Styles with a change from the canvas that is not saved yet. */
+  let previewCss: string | undefined
+  /** A value of the design system that is being tried. */
+  let previewValue: { name: string; value: string } | undefined
+  const saveValues = async (changes: ValueChange[]): Promise<void> => {
+    await setValues(changes)
+    previewValue = undefined
+  }
+  /** The same while it is being saved: the next change starts from it. */
+  let savingCss: string | undefined
+  let hint = ''
+  /** While the canvas is narrow, whether style changes are still for every width. */
+  let isEveryWidth = false
+  const narrowQuery = derived(() => (width === undefined || width > 1023 || !files.value ? undefined : queryFor(files.value.css, width)))
+  const media = derived(() => (isEveryWidth ? undefined : narrowQuery.value))
+  const setEveryWidth = (value: boolean): void => {
+    isEveryWidth = value
+    chosenRule = undefined
+  }
+  /** Gives the selected element a class that no other has, and changes go there. */
+  const styleAlone = (): void => {
+    const [node, row] = [selectedNode.value, selectedRow.value]
+    if (node?.type !== 'element' || !row || !files.value) return
+    const name = freeClass(node.name, files.value.html, files.value.css)
+    chosenRule = keyOf({ selector: `.${name}`, ...(media.value !== undefined && { media: media.value }) })
+    change([{ op: 'setAttr', node: row.path, name: 'class', value: [...classesOf(node), name].join(' ') }])
+  }
+  const saveStyle = async (change: Operation | readonly Operation[]): Promise<void> => {
+    const shown = previewCss
+    savingCss = shown
+    if (component.value) await apply(component.value, 'op' in change ? [change] : change)
+    if (savingCss === shown) savingCss = undefined
+    // If it was not saved, the canvas goes back. Another change may have started meanwhile.
+    if (previewCss === shown) previewCss = undefined
+  }
+  const isInstance = derived(() => selectedRow.value?.kind === 'instance')
+
+  const select = (id: string | undefined, items?: Items): void => $batch(() => {
+    selected = id
+    selectedItems = items
+  })
+
+  /** Values of the current example that a node shows. */
+  const valuesAt = (path: NodePath, items: Items): ShownValue[] => {
+    const node = nodeOf(html.value, path)
+    if (!view.value || !node) return []
+    const { fixtures, current, source: { content } } = view.value
+    return valuesOf(node, items, fixtures[current]!, content, language.value)
+  }
+  const selectedValues = derived(() => {
+    const row = selectedRow.value
+    const items = row && (selectedItems ?? rendered?.items(row.path))
+    return items ? valuesAt(row.path, items) : []
+  })
+  const setValue = async ({ label, value: before, source: place }: ShownValue, typed: string): Promise<void> => {
+    const name = component.value
+    if (!name || !view.value) return
+    const value = typeof before === 'number' && typed.trim() !== '' ? Number(typed) : typed
+    if (typeof value !== typeof before || Number.isNaN(value)) {
+      problem.value = `${label} is a number.`
+    } else if (place.kind === 'content') {
+      await setText(name, { language: language.value!, file: place.file, key: place.key, before, value })
+    } else {
+      const { current } = view.value
+      await apply(name, (project) =>
+        [{ op: 'setFixture', name: current, fixture: withFixtureValue(readFixtures(project, name)[current]!, place.path, value) }])
+    }
+  }
+
+  const siteTextAt = (place: DataPath): ShownValue | undefined => {
+    if (!view.value) return undefined
+    const { fixtures, current, source: { content } } = view.value
+    const shown = valueAt(place, fixtures[current]!, content, language.value)
+    return shown?.source.kind === 'content' && typeof shown.value === 'string' ? shown : undefined
+  }
+  const textAt = (place: DataPath): string | undefined => siteTextAt(place)?.value as string | undefined
+  const saveText = async (place: DataPath, text: string): Promise<void> => {
+    const shown = siteTextAt(place)
+    if (shown) await setValue(shown, text)
+  }
+  const literalAt = (path: NodePath): string | undefined => {
+    const node = nodeOf(html.value, path)
+    return node?.type === 'text' && node.value.trim() !== '' ? node.value : undefined
+  }
+  const saveLiteral = async (path: NodePath, text: string): Promise<void> => {
+    if (component.value) await apply(component.value, [{ op: 'setText', node: path, text: textSource(text) }])
+  }
+  let zoom = 1
+  const setZoom = (value: number): void => {
+    const next = Math.min(4, Math.max(0.1, value))
+    // Easy to come back to the real size.
+    zoom = Math.abs(next - 1) < 0.02 ? 1 : next
+  }
+  /** The largest zoom that shows the whole width, without making it larger. */
+  const fitting = (): number => {
+    const canvas = canvasElement()
+    if (!canvas || !width) return 1
+    const { paddingLeft, paddingRight } = getComputedStyle(canvas)
+    return Math.min(1, (canvas.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight)) / width)
+  }
+  /** Between the real size and the one that fits. */
+  const toggleZoom = (): void => {
+    zoom = zoom === 1 ? fitting() : 1
+  }
+  const setWidth = (value: number | undefined): void => {
+    width = value
+    setEveryWidth(false)
+    zoom = fitting()
+  }
+
+  const change = (ops: Operation[]): void => {
+    if (component.value) void apply(component.value, ops)
+  }
+
+  /** The component that is getting another name, or going away. */
+  let naming: { name: string; what: 'rename' | 'remove' } | undefined
+  const startNaming = (name: string, what: 'rename' | 'remove'): void => {
+    const isSame = naming?.name === name && naming.what === what
+    naming = isSame ? undefined : { name, what }
+  }
+  const changeName = async (change: NameChange): Promise<void> => {
+    const wasOpen = change.name === component.value
+    if ((await setName(change)) === undefined) return
+    naming = undefined
+    if (change.action !== 'rename') {
+      trail = trail.filter((step) => step.component !== change.name)
+    } else {
+      trail = trail.map((step) => (step.component === change.name ? { ...step, component: change.to } : step))
+      if (wasOpen) show(change.to)
+    }
+  }
+  let isNaming = false
+  const create = async (name: string): Promise<void> => {
+    // With the font and the color of the design, if it has them, and not the ones of the browser.
+    const known = designValues.value.map((value) => value.name)
+    const pick = (property: string, pattern: RegExp): [string, string][] => known.filter((value) => pattern.test(value)).slice(0, 1).map((value) => [property, `var(${value})`])
+    const declarations = Object.fromEntries([...pick('font-family', /^--font(?:-(?:body|sans|text|base))?$/), ...pick('color', /^--color-text$/)])
+    const isStyled = siteStyles.value === '' && Object.keys(declarations).length > 0
+    const styled: Operation[] = isStyled ? [{ op: 'setStyle', selector: `.${name.split('-').at(-1)}`, declarations }] : []
+    if (!(await apply(name, [{ op: 'create', html: startOf(name) }, ...styled]))) return
+    isNaming = false
+    open(name)
+    select('0')
+  }
+
+  const paletteComponents = derived(() => (source.value && compiled.value && component.value
+    ? componentItems(source.value, compiled.value.project, component.value) : []))
+
+  const holds = (path: NodePath): boolean => canHold(html.value, path, compiled.value?.project)
+  const holdsRow = (row: Row): boolean => holds(row.path)
+  const count = (path: NodePath): number => countChildren(html.value, path)
+  /** An element with its classes, to tell it apart from the others. */
+  const checkedName = (path: NodePath): string => {
+    const row = rows.value.find(({ id }) => id === idOf(path))
+    return row ? `${row.name} ${row.detail ?? ''}`.trim() : ''
+  }
+  const labelOf = (path: NodePath): string => rows.value.find(({ id }) => id === idOf(path))?.name ?? ''
+
+  const setPlace = (wantedPlace: Place | undefined): void => {
+    const item = dragged.value
+    place.value = wantedPlace && item && targetOf(html.value, wantedPlace, item) ? wantedPlace : undefined
+  }
+
+  /** Inserts or moves something, and selects it where it ends up. */
+  const put = async (item: Dragged, target: Target): Promise<void> => {
+    const name = component.value
+    const path = item.path ? movedPath(item.path, target) : [...target.parent, target.index]
+    if (!name || !path) return
+    const done = await apply(name, [item.path
+      ? { op: 'move', node: item.path, ...target }
+      : { op: 'insert', ...target, html: item.html ?? '' }])
+    if (done && component.value === name) select(idOf(path))
+  }
+
+  const drop = (): void => {
+    const [item, at] = [dragged.value, place.value]
+    endDrag()
+    const target = item && at && targetOf(html.value, at, item)
+    if (!target) return
+    const node = item.isCopy && item.path && nodeOf(html.value, item.path)
+    void put(node ? { label: item.label, tag: item.tag, html: serialize([node]) } : item, target)
+  }
+
+  /** Without a mouse: inside the selection, or after it if it is text or cannot hold anything. */
+  const insert = async (item: PaletteItem): Promise<void> => {
+    const path = selectedRow.value?.path ?? [0]
+    const isInside = path.length < 2 || (holds(path) && !isTextElement(html.value, path))
+    const target = targetOf(html.value, { kind: isInside ? 'inside' : 'after', path }, item)
+    if (!target) {
+      problem.value = `${item.label} cannot go there. Select another element.`
+      return
+    }
+    await put(item, target)
+    // Which one is the next thing to say.
+    if (item.tag !== 'img') return
+    await $tick()
+    pickImage()
+  }
+
+  const canRemove = derived(() => (selectedRow.value?.path.length ?? 0) > 1)
+  /** Where the selection goes when it moves one place among its siblings. */
+  const neighbor = (direction: -1 | 1): Target | undefined => {
+    const path = selectedRow.value?.path
+    if (!path || path.length < 2) return undefined
+    const parent = path.slice(0, -1)
+    const index = path.at(-1)! + (direction === 1 ? 2 : -1)
+    return index < 0 || index > count(parent) ? undefined : { parent, index }
+  }
+  const moveBy = (direction: -1 | 1): void => {
+    const target = neighbor(direction)
+    const row = selectedRow.value
+    if (row && target) void put({ label: row.name, tag: row.name, path: row.path }, target)
+  }
+  const remove = async (): Promise<void> => {
+    const row = selectedRow.value
+    const name = component.value
+    if (!row || !name || row.path.length < 2) return
+    const done = await apply(name, [{ op: 'remove', node: row.path }])
+    if (done && component.value === name) select(idOf(row.path.slice(0, -1)))
+  }
+
+  const isTemplate = (path: NodePath): boolean => {
+    const node = nodeOf(html.value, path)
+    return node?.type === 'element' && node.name === 'template'
+  }
+  /** The item of the data that the selected node draws, if it was picked in the canvas. */
+  const selectedItem = derived(() => {
+    const [row, items] = [selectedRow.value, selectedItems]
+    // The link that fills a card is the card.
+    let depth = row ? row.path.length - 1 : 0
+    while (depth > 1 && nodeOf(html.value, row!.path.slice(0, depth))?.type === 'element' && count(row!.path.slice(0, depth)) === 1 && !isTemplate(row!.path.slice(0, depth))) depth--
+    const parent = depth > 0 ? nodeOf(html.value, row!.path.slice(0, depth)) : undefined
+    if (!view.value || !items || parent?.type !== 'element' || parent.name !== 'template') return undefined
+    const loop = parent.attributes.find(({ name }) => name === 'each')?.value
+    const variable = loop?.kind === 'static' ? /^\s*([\w$]+)\s/.exec(loop.value)?.[1] : undefined
+    const place = variable === undefined ? undefined : items.get(variable)
+    if (variable === undefined || !place) return undefined
+    const { fixtures, current, source: { content } } = view.value
+    const list = listAt(place.slice(0, -1), fixtures[current]!, content, language.value)
+    return list && { ...list, variable, index: Number(place.at(-1)), place: place.slice(0, -1) }
+  })
+  const changeItem = async (kind: ListChange['kind'], direction = 0): Promise<void> => {
+    const [name, item, row, items] = [component.value, selectedItem.value, selectedRow.value, selectedItems]
+    if (!name || !item || !row || !items || !view.value) return
+    const { index, count, source: at, variable, place: list } = item
+    const to = index + direction
+    if (kind === 'move' && (to < 0 || to >= count)) return
+    const change: ListChange = kind === 'move' ? { kind, index, to } : { kind, index }
+    const { current } = view.value
+    const done = await (at.kind === 'content'
+      ? setItem(name, { file: at.file, key: at.key, count, change })
+      : apply(name, (project) =>
+        [{ op: 'setFixture', name: current, fixture: withFixtureList(readFixtures(project, name)[current]!, at.path, change) }]))
+    if (!done || component.value !== name) return
+    // The selection goes with the item, or to its copy.
+    const next = kind === 'move' ? to : kind === 'duplicate' ? index + 1 : Math.min(index, count - 2)
+    if (next < 0) select(undefined)
+    else select(row.id, new Map(items).set(variable, [...list, String(next)]))
+  }
+  const duplicate = async (): Promise<void> => {
+    if (selectedItem.value) return changeItem('duplicate')
+    const [name, row, node] = [component.value, selectedRow.value, selectedNode.value]
+    if (!name || !row || !node || row.path.length < 2) return
+    const target = { parent: row.path.slice(0, -1), index: row.path.at(-1)! + 1 }
+    if ((await apply(name, [{ op: 'insert', ...target, html: serialize([node]) }])) && component.value === name) select(idOf([...target.parent, target.index]))
+  }
+  const moveSelected = (direction: -1 | 1): void => {
+    if (selectedItem.value) void changeItem('move', direction)
+    else moveBy(direction)
+  }
+  const removeSelected = (): void => {
+    if (selectedItem.value) void changeItem('remove')
+    else void remove()
+  }
+  const canMove = (direction: -1 | 1): boolean => {
+    const item = selectedItem.value
+    return item ? item.index + direction >= 0 && item.index + direction < item.count : neighbor(direction) !== undefined
+  }
+
+  const addVariant = async (ops: Operation[], fixture: string | undefined): Promise<void> => {
+    if (component.value && (await apply(component.value, ops)) && fixture) fixtureName = fixture
+  }
+
+  const step = async (direction: 'undo' | 'redo'): Promise<void> => {
+    const changed = await (direction === 'undo' ? undo() : redo())
+    // Show what changed, which may be in another component.
+    if (changed && changed !== component.value && names.value.includes(changed)) open(changed)
+  }
+
+  /** Who asked for an image, while one is being chosen. */
+  let picking: { current: string | undefined; use: (choice: Choice) => void | Promise<void> } | undefined
+  let isAdding = false
+  /** Lets the user type over the first text of the selected element. */
+  let editSelected: (() => void) | undefined
+  /** Whether the accessibility is checked after each change. */
+  let isChecking = false
+  const isImage = derived(() => {
+    const node = selectedNode.value
+    return hasImages.value && node?.type === 'element' && node.name === 'img'
+  })
+  /** The address of the selected image in the site. */
+  const currentImage = derived(() => (isImage.value ? siteAddressOf(selectedElement.value?.getAttribute('src') ?? '') || undefined : undefined))
+  const pickImage = (): void => {
+    if (isImage.value) picking = $raw({ current: currentImage.value, use: setImage })
+  }
+  const pickBackground = ({ current, use }: { current: string | undefined; use: (src: string) => void }): void => {
+    picking = $raw({ current, use: ({ src }: Choice) => use(src) })
+  }
+  const closeImages = (): void => {
+    picking = undefined
+  }
+  const useImage = (choice: Choice): void => {
+    const use = picking?.use
+    closeImages()
+    void use?.(choice)
+  }
+
+  /** Shows another image in the selected `<img>`: in the component, or in the data that it takes. */
+  const setImage = async (choice: Choice): Promise<void> => {
+    const [name, row, node] = [component.value, selectedRow.value, selectedNode.value]
+    if (!name || !row || node?.type !== 'element' || !view.value) return
+    const items: Items = selectedItems ?? rendered?.items(row.path) ?? new Map()
+    const { fixtures, current, source: { content } } = view.value
+    const { ops, bound } = changesFor(node, row.path, choice)
+    const fixture = fixtures[current]!
+    let written: ReturnType<typeof withFixtureValue> | undefined
+    const texts: { place: DataPath; shown: ShownValue; value: string | number }[] = []
+    for (const { path, value } of bound) {
+      const place = placeIn(path, items)
+      const shown = valueAt(place, fixture, content, language.value)
+      if (!shown || typeof shown.value !== typeof value) continue
+      if (shown.source.kind === 'fixture') {
+        written = withFixtureValue({ ...fixture, ...written }, place, value)
+        continue
+      }
+      texts.push({ place, shown, value })
+    }
+    // The languages that show the same image follow it.
+    const languages = (content?.languages ?? []).filter((other) =>
+      texts.every(({ place, shown }) => valueAt(place, fixture, content, other)?.value === shown.value))
+    const changes = languages.flatMap((other) => texts.flatMap(({ shown: { source, value: before }, value }): TextChange[] =>
+      (source.kind === 'content' ? [{ language: other, file: source.file, key: source.key, before, value }] : [])))
+    if (written) ops.push({ op: 'setFixture', name: current, fixture: written })
+    if (ops.length > 0 && !(await apply(name, ops))) return
+    if (changes.length > 0) await setTexts(name, changes)
+  }
+
+  /** Saves a file as an image of the site, and tells what an `<img>` needs to show it. */
+  const saveImage = async (file: File, near: string | undefined): Promise<Choice | undefined> => {
+    isAdding = true
+    try {
+      const urls: string[] = []
+      for (const { blob, name } of await filesFor(file)) {
+        const url = await addImage(blob, name, near)
+        if (url === undefined) return undefined
+        urls.push(url)
+      }
+      return choiceOf(await Promise.all(urls.map((url) => sizeOf(url, addressOf(url)))))
+    } catch {
+      problem.value = `"${file.name}" cannot be shown as an image.`
+      return undefined
+    } finally {
+      isAdding = false
+    }
+  }
+  const addLogo = async (file: File): Promise<void> => {
+    isAdding = true
+    // The state has the list of its images.
+    if (await addImage(file, file.name, undefined, true) !== undefined) await load()
+    isAdding = false
+  }
+  const replaceImage = async (file: File): Promise<void> => {
+    const [id, name] = [selected, component.value]
+    const { current, use } = picking ?? { current: currentImage.value, use: setImage }
+    const choice = await saveImage(file, current)
+    // A problem is told in the page, under the dialog.
+    closeImages()
+    if (choice && selected === id && component.value === name) await use(choice)
+  }
+  /** A file from outside, on an image or between other elements. */
+  const dropFile = async (file: File, over: { id: string; items: Items | undefined } | undefined): Promise<void> => {
+    const [at, name, before] = [place.value, component.value, html.value]
+    endDrag()
+    if (over) {
+      select(over.id, over.items)
+      await $tick()
+      return replaceImage(file)
+    }
+    const item = { label: 'Image', tag: 'img' }
+    const target = at && targetOf(before, at, item)
+    const choice = target && (await saveImage(file, undefined))
+    if (choice && component.value === name && html.value === before) await put({ ...item, html: markupOf(choice) }, target)
+  }
+
+  /** A double click where there is no text to change in place. */
+  const editText = async (): Promise<void> => {
+    if (selectedRow.value?.kind === 'instance') return enter(selectedRow.value.name)
+    if (isImage.value) return pickImage()
+    await $tick()
+    const field = $self<HTMLTextAreaElement>('.inspector .content textarea')
+    field?.focus()
+    field?.select()
+  }
+
+  const onShortcut = (event: KeyboardEvent): void => {
+    const isTyping = (event.target as Element).closest?.('input, textarea, select') !== null
+    if (!isTyping && !event.ctrlKey && !event.metaKey) {
+      const direction = event.altKey && event.key === 'ArrowUp' ? -1 : event.altKey && event.key === 'ArrowDown' ? 1 : undefined
+      if (event.key === 'Enter' && selectedElement.value && (event.target as Element).closest?.('button, a, [role="treeitem"], summary') == null) {
+        event.preventDefault()
+        editSelected?.()
+      } else if (direction) {
+        event.preventDefault()
+        moveSelected(direction)
+      } else if (event.key === 'Delete' || event.key === 'Backspace') {
+        event.preventDefault()
+        removeSelected()
+      } else if (event.key === 'Escape' && !(event.target as Element).closest?.('.app')) {
+        onEscape()
+      }
+      return
+    }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+    const key = event.key.toLowerCase()
+    if (key === 'd' && !isTyping && canRemove.value) {
+      event.preventDefault()
+      void duplicate()
+      return
+    }
+    const direction = key === 'y' || (key === 'z' && event.shiftKey) ? 'redo' : key === 'z' ? 'undo' : undefined
+    if (!direction) return
+    event.preventDefault()
+    void step(direction)
+  }
+  /** The browser would open a file that is dropped anywhere else. */
+  const keepPage = (event: DragEvent): void => {
+    if (event.dataTransfer?.types.includes('Files')) event.preventDefault()
+  }
+  const onHashchange = (): void => open(nameInUrl())
+  const disconnect = connect()
+  window.addEventListener('keydown', onShortcut)
+  window.addEventListener('hashchange', onHashchange)
+  window.addEventListener('dragover', keepPage)
+  window.addEventListener('drop', keepPage)
+  $destroyed(() => {
+    disconnect()
+    window.removeEventListener('keydown', onShortcut)
+    window.removeEventListener('hashchange', onHashchange)
+    window.removeEventListener('dragover', keepPage)
+    window.removeEventListener('drop', keepPage)
+  })
+
+  const tellView = (name: string | undefined, revision: string | undefined, node: NodePath | null, fixture: string, language: string | null, width: number | null): void => {
+    if (name && revision) setView({ component: name, revision, node, fixture, language, width })
+  }
+  $: tellView(component.value, revisions.value[component.value ?? ''], selectedRow.value?.path ?? null, view.value?.current ?? 'default', language.value ?? null, width ?? null)
+
+  /** The open one is in view in the list. In the next frame: before, the miniatures have no height yet. */
+  const showOpen = (..._: readonly unknown[]): void => {
+    requestAnimationFrame(() => { document.querySelector('.component[aria-current="true"]')?.scrollIntoView({ block: 'nearest' }) })
+  }
+  // Plain values tell nobody when they are the same: these are for when they change.
+  const isLoaded = derived(() => source.value !== undefined)
+  const inspectedId = derived(() => selectedRow.value?.id)
+  $: showOpen(component.value, isLoaded.value)
+  const forgetRule = (..._: readonly unknown[]): void => { chosenRule = undefined }
+  $: forgetRule(component.value, inspectedId.value)
+
+  /** The styles that the values are in. */
+  const tokens = derived(() => `${source.value?.tokens ?? ''}\n${siteStyles.value}`)
+  // Lists of one, so that what has a key is new when it is for something else.
+  const inspected = derived(() => {
+    const [row, node] = [selectedRow.value, selectedNode.value]
+    return row && node && files.value ? [{ key: `${component.value} ${row.id}`, row, node, css: files.value.css }] : []
+  })
+  const onCanvas = derived(() => {
+    const [element, node] = [selectedElement.value, selectedNode.value]
+    if (!element || node?.type !== 'element' || !rendered || !files.value) return []
+    return [{ key: `${component.value} ${selectedId.value}`, element, node, rendered, css: savingCss ?? files.value.css }]
+  })
+</script>
+
+<div class="app" @keydown="$event.key === 'Escape' && onEscape()">
+  <aside class="side">
+    <section class="components">
+      <div class="fixed">
+        <div class="heading">
+          <h2 id="components">Components</h2>
+          <button type="button" :aria-expanded="isNaming" @click="isNaming = !isNaming">New</button>
+        </div>
+        <NameForm :if="isNaming" @create="create($event.detail)" />
+        <input :if="names.value.length > 12" type="search" class="search" aria-label="Find a component" placeholder="Find" :value="search" @input="search = $event.target.value">
+      </div>
+      <div :each="group in groups.value" :key="group.title" style="display: contents">
+        <h3 :if="group.title !== 'Components'" class="subheading">{{ group.title }}</h3>
+        <ul class="cards" :aria-label="group.title">
+          <li :each="name in group.names" :key="name" class="card" :class="{ changing: naming?.name === name }">
+            <ComponentThumb :name="name" :thumbs="thumbs.value" />
+            <button type="button" class="component" :aria-current="name === component.value" @click="open(name)">
+              <span class="name"><AppIcon :if="brand.value?.components.includes(name)" name="brand" />{{ name }}</span><span :if="failing.value.has(name)" class="failing">has errors</span>
+            </button>
+            <span class="tools">
+              <button type="button" :aria-label="`Rename ${name}`" title="Rename" :aria-expanded="naming?.name === name && naming.what === 'rename'" @click="startNaming(name, 'rename')"><AppIcon name="pencil" /></button>
+              <button type="button" :aria-label="`Delete ${name}`" title="Delete" :aria-expanded="naming?.name === name && naming.what === 'remove'" @click="startNaming(name, 'remove')"><AppIcon name="trash" /></button>
+            </span>
+            <NameChanger :each="what in naming?.name === name ? [naming.what] : []" :key="what" kind="component" :name="name" :what="what" @change="changeName($event.detail)" @cancel="naming = undefined" />
+          </li>
+        </ul>
+      </div>
+      <p :if="source.value && names.value.length === 0" class="note">This directory has no components yet.</p>
+    </section>
+    <section :if="view.value" class="insert">
+      <h2>Insert</h2>
+      <InsertPanel :components="paletteComponents.value" :thumbs="thumbs.value" @insert="insert($event.detail)" />
+    </section>
+    <section class="nodes">
+      <h2>Nodes</h2>
+      <NodeTree
+        :rows="rows.value" :chosen="selectedId.value" :hovered="hovered" :place="place.value" :holds="holdsRow"
+        @select="select($event.detail)" @hover="hovered = $event.detail ?? undefined" @place="setPlace($event.detail)" @drop="drop()"
+      />
+      <p :if="component.value && rows.value.length === 0" class="note">The HTML of this component cannot be read.</p>
+    </section>
+  </aside>
+
+  <main class="main">
+    <header class="bar">
+      <a :if="self.value?.home" class="home-link" :href="self.value.home" title="All the projects">
+        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="All the projects"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+      </a>
+      <span :else class="home-link">
+        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+      </span>
+      <nav class="trail" aria-label="Trail">
+        <span :each="visited, index in trail" :key="index" style="display: contents">
+          <button type="button" @click="leaveTo(index)">{{ visited.component }}</button><span aria-hidden="true">›</span>
+        </span>
+        <h1>{{ component.value ?? self.value?.name ?? 'onesight' }}</h1>
+      </nav>
+      <button type="button" class="opener" :aria-pressed="isChecking" title="Check the accessibility" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span></button>
+      <button type="button" class="opener" :aria-pressed="!selectedRow.value" title="Colors, spaces and fonts of the design (Escape)" @click="select(undefined)"><AppIcon name="palette" /><span>Design</span></button>
+      <div class="joined" role="group" aria-label="History">
+        <button type="button" aria-label="Undo" :disabled="!undoable.value" :title="undoable.value && `Undo the last change, in ${undoable.value}`" @click="step('undo')"><AppIcon name="undo" /></button>
+        <button type="button" aria-label="Redo" :disabled="!redoable.value" :title="redoable.value && `Redo the next change, in ${redoable.value}`" @click="step('redo')"><AppIcon name="redo" /></button>
+      </div>
+      <label :if="view.value" class="field">
+        Example
+        <select :value="view.value.current" @change="fixtureName = $event.target.value">
+          <option :each="name in Object.keys(view.value.fixtures)" :key="name">{{ name }}</option>
+        </select>
+      </label>
+      <label :if="languages.value.length > 0" class="field">
+        Language
+        <select :value="language.value" @change="wantedLanguage = $event.target.value">
+          <option :each="name in languages.value" :key="name">{{ name }}</option>
+        </select>
+      </label>
+      <div class="joined" role="group" aria-label="Canvas width">
+        <button :each="known in WIDTHS" :key="known.label" type="button" :aria-label="known.label" :title="known.value ? `${known.label}, ${known.value}px` : 'The whole width'" :aria-pressed="width === known.value" @click="setWidth(known.value)"><AppIcon :name="known.icon" /></button>
+      </div>
+      <div class="joined" role="group" aria-label="Zoom">
+        <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+wheel)" @click="setZoom(zoom / 1.25)"><AppIcon name="minus" /></button>
+        <button type="button" class="zoom" title="Real size, or the whole width" @click="toggleZoom()">{{ Math.round(zoom * 100) }}%</button>
+        <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+wheel)" @click="setZoom(zoom * 1.25)"><AppIcon name="plus" /></button>
+      </div>
+      <div :if="narrowQuery.value" class="joined" role="group" aria-label="Style changes are for">
+        <button type="button" :aria-pressed="!isEveryWidth" :title="`Style changes only apply with ${narrowQuery.value}`" @click="setEveryWidth(false)">Up to {{ widthLimit(narrowQuery.value) }}px</button>
+        <button type="button" :aria-pressed="isEveryWidth" title="Style changes apply at every width" @click="setEveryWidth(true)">Every width</button>
+      </div>
+    </header>
+
+    <p :if="!connected.value" class="alert" role="alert">Not connected. Check that the onesight process is running.</p>
+    <div :if="problem.value" class="alert dismissible" role="alert">
+      <span>{{ problem.value }}</span>
+      <button type="button" @click="problem.value = undefined">Dismiss</button>
+    </div>
+    <div :if="diagnostics.value.length > 0" class="alert" role="alert">
+      <strong>The design has errors.</strong> The canvas shows the last version without them.
+      <ul>
+        <li :each="diagnostic, index in diagnostics.value" :key="index"><code>{{ diagnostic.file }}</code> {{ diagnostic.message }}</li>
+      </ul>
+    </div>
+
+    <div :if="siteProblems.value.length > 0" class="alert" role="alert">
+      <strong>The settings of the site have problems.</strong>
+      <ul>
+        <li :each="text in siteProblems.value" :key="text">{{ text }}</li>
+      </ul>
+    </div>
+
+    <CanvasView
+      :if="view.value"
+      :project="view.value.project"
+      :component="view.value.component"
+      :fixture="view.value.fixture"
+      :siteStyles="siteStyles.value"
+      :previewCss="previewCss"
+      :previewValue="previewValue"
+      :margin="siteMargin.value"
+      :width="width"
+      :zoom="zoom"
+      :chosen="selectedRow.value?.path"
+      :selectedElement="selectedElement.value"
+      :hovered="hoveredRow.value?.path"
+      :place="place.value"
+      :holds="holds"
+      :countChildren="count"
+      :labelOf="labelOf"
+      :textAt="textAt"
+      :saveText="saveText"
+      :literalAt="literalAt"
+      :saveLiteral="saveLiteral"
+      :slot="{ layout }"
+      @ready="editSelected = $event.detail"
+      @zoom="setZoom($event.detail)"
+      @select="select($event.detail.id, $event.detail.items)"
+      @hover="hovered = $event.detail ?? undefined"
+      @edit="editText()"
+      @place="setPlace($event.detail)"
+      @drop="drop()"
+      @file="dropFile($event.detail.file, $event.detail.over)"
+      @rendered="rendered = $event.detail"
+    >
+      <HandlesLayer
+        :each="it in isInstance.value ? [] : onCanvas.value" :key="it.key"
+        :node="it.node" :root="rootNode.value" :element="it.element" :css="it.css" :tokens="tokens.value" :rendered="it.rendered" :rule="chosenRule" :media="media.value" :layout="layout" :zoom="zoom"
+        @preview="previewCss = $event.detail ?? undefined" @save="saveStyle($event.detail)" @hint="hint = $event.detail"
+      />
+      <QuickMenu
+        :each="it in onCanvas.value" :key="it.key"
+        :node="it.node" :root="rootNode.value" :element="it.element" :css="it.css" :tokens="tokens.value" :rendered="it.rendered" :rule="chosenRule" :media="media.value" :layout="layout" :zoom="zoom" :hasImages="hasImages.value"
+        @alone="styleAlone()" @preview="previewCss = $event.detail ?? undefined" @save="saveStyle($event.detail)" @image="pickBackground($event.detail)"
+      >
+        <NodeTools
+          :if="canRemove.value" :what="selectedItem.value ? 'item' : 'element'" :canMoveBack="canMove(-1)" :canMoveForward="canMove(1)"
+          :component="isInstance.value ? it.node.name : undefined" :isImage="isImage.value" @image="pickImage()" @enter="enter(it.node.name)" @duplicate="duplicate()" @move="moveSelected($event.detail)" @remove="removeSelected()"
+        />
+      </QuickMenu>
+    </CanvasView>
+    <div :else class="canvas">
+      <div :if="source.value && names.value.length === 0" class="welcome">
+        <h2>What do you want to design first?</h2>
+        <p>A component can be a small thing, such as a button, or a whole section or page made of others.</p>
+        <NameForm :suggestions="['Hero', 'Header', 'Card', 'Page']" @create="create($event.detail)" />
+      </div>
+    </div>
+
+    <CheckPanel
+      :if="isChecking && component.value" :component="component.value" :revision="revisions.value[component.value]" :width="width ?? 1280" :language="language.value" :chosen="selectedRow.value?.path" :labelOf="checkedName"
+      @select="select(idOf($event.detail))" @enter="enter($event.detail)" @close="isChecking = false"
+    />
+    <nav class="crumbs" aria-label="Selection">
+      <button :each="row in ancestors.value" :key="row.id" type="button" :aria-current="row.id === selectedId.value" @click="select(row.id, selectedItems)">{{ row.name }}</button>
+      <span :if="ancestors.value.length === 0" class="note">Click an element to select it.</span>
+      <span :if="hint" class="keys">{{ hint }}</span>
+    </nav>
+  </main>
+
+  <aside class="inspector" aria-label="Inspector">
+    <header :each="it in inspected.value" :key="0">
+      <AppIcon :name="iconOfRow(it.row)" />
+      <h2>{{ it.row.name }}</h2>
+      <div :if="canRemove.value" class="joined" role="group" aria-label="Node">
+        <button type="button" aria-label="Move up" :disabled="!neighbor(-1)" title="Move up (Alt+Up)" @click="moveBy(-1)"><AppIcon name="up" /></button>
+        <button type="button" aria-label="Move down" :disabled="!neighbor(1)" title="Move down (Alt+Down)" @click="moveBy(1)"><AppIcon name="down" /></button>
+        <button type="button" aria-label="Delete" title="Delete (Delete)" @click="remove()"><AppIcon name="trash" /></button>
+      </div>
+    </header>
+    <ValuesPanel
+      :each="it in selectedValues.value.length > 0 ? inspected.value : []" :key="`${it.key} ${language.value} ${view.value?.current}`"
+      :values="selectedValues.value" :language="language.value" @change="setValue($event.detail[0], $event.detail[1])"
+    />
+    <ContentPanel
+      :each="it in inspected.value" :key="it.key" :node="it.node" :path="it.row.path"
+      :project="compiled.value?.project" @change="change($event.detail)"
+    />
+    <VariantPanel
+      :each="shown in !canRemove.value && selectedRow.value?.kind === 'element' && view.value ? [view.value] : []" :key="shown.component"
+      :project="shown.project" :component="shown.component" :fixtures="shown.fixtures" @add="addVariant($event.detail[0], $event.detail[1])"
+    />
+    <StylePanel
+      :each="it in isInstance.value || !inspected.value.length ? [] : onCanvas.value"
+      :key="`${it.key} ${width} ${isEveryWidth}`" :node="it.node" :element="it.element" :root="rootNode.value"
+      :css="files.value?.css ?? ''" :tokens="tokens.value" :rendered="it.rendered" :rule="chosenRule" :media="media.value" @change="change($event.detail)" @rule="chosenRule = $event.detail" @alone="styleAlone()"
+    />
+    <section :each="it in isInstance.value ? inspected.value : []" :key="it.key" class="group">
+      <h3>Styles</h3>
+      <p class="hint">Its own component sets its styles.</p>
+      <button type="button" class="action" @click="enter(it.row.name)">Open {{ it.row.name }}</button>
+    </section>
+    <p :if="inspected.value.length > 0 && selectedRow.value?.kind === 'element' && onCanvas.value.length === 0" class="note">This example does not show it. Choose another one to edit its styles.</p>
+    <DesignPanel
+      :if="inspected.value.length === 0 && source.value" :values="designValues.value" :brand="brand.value"
+      @save="saveValues($event.detail)" @name="setName($event.detail)" @preview="previewValue = $event.detail ?? undefined" @share="setBrand({ action: 'share', values: [$event.detail] })"
+    >
+      <section :if="self.value?.isBrand" class="group brand" aria-label="Brand">
+        <div class="title"><h3><AppIcon name="brand" />{{ self.value.name }}</h3></div>
+        <p class="hint">This is the brand: what changes here changes in all of its apps.</p>
+      </section>
+      <BrandPanel :else :brand="brand.value" :component="component.value" :isBusy="isAdding" @act="setBrand($event.detail)" @logo="addLogo($event.detail)" />
+    </DesignPanel>
+  </aside>
+  <ImagePicker :if="picking" :current="picking.current" :isBusy="isAdding" @choose="useImage($event.detail)" @file="replaceImage($event.detail)" @close="picking = undefined" />
+</div>

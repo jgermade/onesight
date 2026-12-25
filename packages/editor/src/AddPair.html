@@ -1,0 +1,21 @@
+<!-- A form that adds a name with its value. -->
+<script :setup="{ title, names }: { title: string; names?: readonly string[] }" lang="ts">
+  const { newId } = await import('./markup')
+  const id = newId()
+  let name = ''
+  let content = ''
+
+  const submit = (): void => {
+    if (name.trim() === '') return
+    $emit('add', [name.trim(), content.trim()])
+    name = ''
+    content = ''
+  }
+</script>
+
+<form class="add" :aria-label="title" @submit.prevent="submit">
+  <input :value="name" aria-label="Name" placeholder="name" autocomplete="off" spellcheck="false" :list="names ? id : undefined" @input="name = $event.target.value">
+  <datalist :if="names" :id="id"><option :each="option in names" :key="option" :value="option"></option></datalist>
+  <input :value="content" aria-label="Value" placeholder="value" autocomplete="off" spellcheck="false" @input="content = $event.target.value">
+  <button type="submit">Add</button>
+</form>

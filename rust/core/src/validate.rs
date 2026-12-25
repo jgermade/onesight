@@ -1,0 +1,748 @@
+use std::rc::Rc;
+
+use indexmap::{IndexMap, IndexSet};
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::ast::{Attribute, AttributeValue, ElementNode, Node, Span};
+use crate::content::{ProjectContent, has_content, resolve_content};
+use crate::css::check_css;
+use crate::diagnostics::{Diagnostic, FormatError};
+use crate::expression::{Condition, EventArgument, parse_handler, print_condition, print_path};
+use crate::parser::parse;
+use crate::project::{ComponentSource, ProjectSource};
+use crate::rich_text::{BLOCK_HOLDERS, RichKind, rich_text_problem};
+use crate::semantics::{DEFAULT_SLOT, Meaning, meaning_of, static_value};
+use crate::types::{
+    Member, Members, Prop, Type, TypeTable, is_assignable, matches_type, number_length, parse_props, parse_types, print_type, resolve_path, unknown_type,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ProjectDiagnostic {
+    pub file: String,
+    #[serde(flatten)]
+    pub diagnostic: Diagnostic,
+}
+
+/// What other components can see.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Signature {
+    pub name: String,
+    pub props: IndexMap<String, Prop>,
+    pub slots: IndexSet<String>,
+    /// Type of the argument of each event, or `None` when it has none.
+    pub events: IndexMap<String, Option<Member>>,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct ProjectAnalysis {
+    pub diagnostics: Vec<ProjectDiagnostic>,
+    pub types: TypeTable,
+    /// Components whose syntax and props could be read.
+    #[serde(serialize_with = "serialize_signatures")]
+    pub signatures: IndexMap<String, Rc<Signature>>,
+}
+
+fn serialize_signatures<S: serde::Serializer>(signatures: &IndexMap<String, Rc<Signature>>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(signatures.iter().map(|(name, signature)| (name, signature.as_ref())))
+}
+
+/// Whether a name is kebab-case with a hyphen, as `user-card`.
+pub fn is_component_name(name: &str) -> bool {
+    let is_part = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+    name.contains('-') && name.starts_with(|c: char| c.is_ascii_lowercase()) && name.split('-').all(is_part)
+}
+
+pub const BOOLEAN_ATTRIBUTES: [&str; 25] = [
+    "allowfullscreen",
+    "async",
+    "autofocus",
+    "autoplay",
+    "checked",
+    "controls",
+    "default",
+    "defer",
+    "disabled",
+    "formnovalidate",
+    "hidden",
+    "inert",
+    "ismap",
+    "itemscope",
+    "loop",
+    "multiple",
+    "muted",
+    "nomodule",
+    "novalidate",
+    "open",
+    "playsinline",
+    "readonly",
+    "required",
+    "reversed",
+    "selected",
+];
+
+const TEMPLATE_ATTRIBUTES: [&str; 6] = ["component", "props", "if", "each", "key", "slot"];
+
+/// Names that a framework or JavaScript keeps for itself.
+const RESERVED_NAMES: [&str; 53] = [
+    "children",
+    "class",
+    "key",
+    "ref",
+    "style",
+    "arguments",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "const",
+    "continue",
+    "debugger",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "enum",
+    "eval",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "function",
+    "if",
+    "implements",
+    "import",
+    "in",
+    "instanceof",
+    "interface",
+    "let",
+    "new",
+    "null",
+    "package",
+    "private",
+    "protected",
+    "public",
+    "return",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "undefined",
+    "var",
+    "void",
+    "while",
+    "with",
+    "yield",
+];
+
+fn is_reserved(name: &str) -> bool {
+    RESERVED_NAMES.contains(&name)
+}
+
+/// Checks every component against the format, the shared types and each other.
+pub fn validate_project(project: &ProjectSource) -> ProjectAnalysis {
+    let mut result = ProjectAnalysis::default();
+    match parse_types(&project.types) {
+        Ok(types) => result.types = types,
+        Err(FormatError(diagnostic)) => {
+            result.diagnostics.push(ProjectDiagnostic { file: "types.ts".into(), diagnostic });
+            return result;
+        }
+    }
+    let mut checker = ProjectChecker { project, result, state: IndexMap::new() };
+    checker.check_css("tokens.css".into(), &project.tokens);
+    for name in project.components.keys() {
+        checker.lookup(name);
+    }
+    checker.result
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Visiting,
+    Done,
+}
+
+enum Lookup {
+    Found(Rc<Signature>),
+    Unknown,
+    Cycle,
+    Invalid,
+}
+
+struct ProjectChecker<'a> {
+    project: &'a ProjectSource,
+    result: ProjectAnalysis,
+    state: IndexMap<&'a str, State>,
+}
+
+impl<'a> ProjectChecker<'a> {
+    /// What another component is, after checking it if it was not.
+    fn lookup(&mut self, name: &str) -> Lookup {
+        let Some((name, source)) = self.project.components.get_key_value(name) else { return Lookup::Unknown };
+        match self.state.get(name.as_str()) {
+            Some(State::Visiting) => return Lookup::Cycle,
+            Some(State::Done) => {}
+            None => self.visit(name, source),
+        }
+        self.result.signatures.get(name).map_or(Lookup::Invalid, |signature| Lookup::Found(signature.clone()))
+    }
+
+    fn visit(&mut self, name: &'a str, source: &ComponentSource) {
+        self.state.insert(name, State::Visiting);
+        let types = self.result.types.clone();
+        let mut checker = ComponentChecker {
+            project: self,
+            types: &types,
+            diagnostics: Vec::new(),
+            signature: Signature { name: name.into(), props: IndexMap::new(), slots: IndexSet::new(), events: IndexMap::new() },
+        };
+        let is_readable = checker.check(&source.html);
+        let ComponentChecker { diagnostics, signature, .. } = checker;
+        self.report_all(&format!("{name}/{name}.html"), diagnostics);
+        self.check_css(format!("{name}/{name}.css"), &source.css);
+        if is_readable {
+            let problems = validate_fixtures(&source.fixtures, &signature, &types, self.project.content.as_ref());
+            let problems = problems.into_iter().map(|message| Diagnostic { code: "invalid-fixture", message, span: None });
+            self.report_all(&format!("{name}/{name}.fixtures.json"), problems);
+            self.result.signatures.insert(name.into(), Rc::new(signature));
+        }
+        self.state.insert(name, State::Done);
+    }
+
+    fn report_all(&mut self, file: &str, diagnostics: impl IntoIterator<Item = Diagnostic>) {
+        self.result.diagnostics.extend(diagnostics.into_iter().map(|diagnostic| ProjectDiagnostic { file: file.into(), diagnostic }));
+    }
+
+    fn check_css(&mut self, file: String, css: &str) {
+        if let Err(FormatError(diagnostic)) = check_css(css) {
+            self.result.diagnostics.push(ProjectDiagnostic { file, diagnostic });
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Context {
+    scope: Rc<Members>,
+    inside_each: bool,
+    inside_drawing: bool,
+}
+
+/// Types of `$value` and `$checked` in a handler.
+#[derive(Default)]
+struct EventValues {
+    value: Option<Member>,
+    checked: Option<Member>,
+}
+
+struct ComponentChecker<'c, 'a> {
+    project: &'c mut ProjectChecker<'a>,
+    types: &'c TypeTable,
+    diagnostics: Vec<Diagnostic>,
+    signature: Signature,
+}
+
+fn is_template_with(node: &Node, name: &str) -> bool {
+    node.as_element().is_some_and(|element| element.name == "template" && element.attribute(name).is_some())
+}
+
+fn required(kind: Type) -> Option<Member> {
+    Some(Member { kind, optional: false })
+}
+
+impl ComponentChecker<'_, '_> {
+    fn report(&mut self, code: &'static str, message: impl Into<String>, span: Option<Span>) {
+        self.diagnostics.push(Diagnostic { code, message: message.into(), span });
+    }
+
+    /// The value of a check, or `None` after reporting why it failed.
+    fn attempt<T>(&mut self, result: Result<T, FormatError>) -> Option<T> {
+        result.map_err(|error| self.diagnostics.push(error.0)).ok()
+    }
+
+    /// Returns whether the syntax and the props could be read.
+    fn check(&mut self, html: &str) -> bool {
+        let Some(nodes) = self.attempt(parse(html)) else { return false };
+        let content: Vec<&Node> = nodes.iter().filter(|node| !node.is_blank()).collect();
+        let root = match content[..] {
+            [node @ Node::Element(root)] if is_template_with(node, "component") => root,
+            _ => {
+                let span = content.get(1).and_then(|node| node.span()).or_else(|| content.first().and_then(|node| node.span()));
+                self.report("invalid-document", "A file holds exactly one <template component=\"…\">.", span);
+                return false;
+            }
+        };
+        let props = self.props_of(root);
+        let Some(props) = self.attempt(props) else { return false };
+
+        let span = root.attribute("props").and_then(|attribute| attribute.span);
+        for prop in &props {
+            if let Some(unknown) = unknown_type(&prop.kind, self.types) {
+                self.report("unknown-type", format!("Prop \"{}\" uses \"{unknown}\", which types.ts does not declare.", prop.name), span);
+            }
+            if is_reserved(&prop.name) {
+                self.report("reserved-name", format!("\"{}\" cannot be a prop name.", prop.name), span);
+            }
+        }
+
+        let root_content: Vec<&Node> = root.children.iter().filter(|node| !node.is_blank()).collect();
+        let is_valid =
+            matches!(root_content[..], [Node::Element(element)] if !matches!(element.name.as_str(), "template" | "slot") && !element.name.contains('-'));
+        if !is_valid {
+            let span = root_content.get(1).and_then(|node| node.span()).or_else(|| root_content.first().and_then(|node| node.span())).or(root.span);
+            self.report("invalid-root", "A component has exactly one root, and it is an HTML element.", span);
+        }
+
+        // A prop with a default is never missing inside the component.
+        let scope = props.iter().map(|prop| (prop.name.clone(), Member { kind: prop.kind.clone(), optional: prop.optional })).collect();
+        self.signature.props = props.into_iter().map(|prop| (prop.name.clone(), prop)).collect();
+        self.visit_all(&root.children, &Context { scope: Rc::new(scope), inside_each: false, inside_drawing: false });
+
+        let Signature { props, slots, events, .. } = &self.signature;
+        let mut collisions: Vec<String> =
+            slots.iter().filter(|slot| props.contains_key(*slot)).map(|slot| format!("\"{slot}\" is both a prop and a slot.")).collect();
+        for event in events.keys() {
+            let handler = format!("on{}{}", event[..1].to_ascii_uppercase(), &event[1..]);
+            if props.contains_key(&handler) || slots.contains(&handler) {
+                collisions.push(format!("\"{handler}\" collides with the handler of the event \"{event}\"."));
+            }
+        }
+        collisions.into_iter().for_each(|message| self.report("name-collision", message, root.span));
+        true
+    }
+
+    fn props_of(&mut self, root: &ElementNode) -> Result<Vec<Prop>, FormatError> {
+        meaning_of(root)?;
+        if let Some(attribute) = root.attribute("component") {
+            let declared = static_value(attribute)?;
+            let name = &self.signature.name;
+            if !is_component_name(declared) {
+                self.report("invalid-component-name", format!("\"{declared}\" must be kebab-case with a hyphen."), attribute.span);
+            } else if declared != name {
+                let message = format!("The component is \"{declared}\" but its file is \"{name}\".");
+                self.report("component-name-mismatch", message, attribute.span);
+            }
+        }
+        let Some(attribute) = root.attribute("props") else { return Ok(Vec::new()) };
+        parse_props(static_value(attribute)?).map_err(|error| FormatError(Diagnostic { span: attribute.span, ..error.0 }))
+    }
+
+    fn visit_all(&mut self, children: &[Node], context: &Context) {
+        children.iter().for_each(|node| self.visit(node, context));
+    }
+
+    fn visit(&mut self, node: &Node, context: &Context) {
+        let element = match node {
+            Node::Element(element) => element,
+            Node::Expression(node) => {
+                let text = print_condition(&node.condition);
+                match self.type_of_condition(&node.condition, context, node.span).map(|member| member.kind) {
+                    Some(Type::Rich { .. }) => {
+                        let message = format!("{{{text}}} has markup, so it must be the only content of an HTML element.");
+                        self.report("misplaced-rich-text", message, node.span);
+                    }
+                    Some(kind) if !is_printable(&kind) => {
+                        self.report("invalid-text", format!("{{{text}}} is {}; text prints strings and numbers.", describe(&kind)), node.span);
+                    }
+                    _ => {}
+                }
+                return;
+            }
+            _ => return,
+        };
+        let Some(meaning) = self.attempt(meaning_of(element)) else { return };
+        match meaning {
+            Meaning::Component => self.report("invalid-template", "A component cannot be declared inside another.", element.span),
+            Meaning::Fill(_) => self.report("misplaced-fill", "<template slot> must be a direct child of a component instance.", element.span),
+            Meaning::If(condition) => {
+                self.type_of_condition(&condition, context, element.span);
+                self.visit_all(&element.children, context);
+            }
+            Meaning::Each { each, key } => {
+                let list = self.type_of_path(&each.path, context, element.span);
+                let variable = &each.variable;
+                if let Some(Member { kind, .. }) = &list
+                    && !matches!(kind, Type::Array { .. })
+                {
+                    self.report("invalid-list", format!("\"{}\" is {}, not a list.", print_path(&each.path), describe(kind)), element.span);
+                }
+                if context.scope.contains_key(variable) {
+                    self.report("shadowed-name", format!("\"{variable}\" is already in scope."), element.span);
+                }
+                let is_handler = variable.strip_prefix("on").is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()));
+                if is_reserved(variable) || is_handler {
+                    self.report("reserved-name", format!("\"{variable}\" cannot be a loop variable."), element.span);
+                }
+                // Without the item type every use of the variable would be a false error.
+                let Some(Member { kind: Type::Array { of }, .. }) = list else { return };
+                let mut scope = Members::clone(&context.scope);
+                scope.insert(variable.clone(), Member { kind: *of, optional: false });
+                let inner = Context { scope: Rc::new(scope), inside_each: true, ..context.clone() };
+                if let Some(key) = self.type_of_path(&key, &inner, element.span)
+                    && (key.optional || !is_printable(&key.kind))
+                {
+                    self.report("invalid-key", "A key must be a string or number that is always present.", element.span);
+                }
+                self.visit_all(&element.children, &inner);
+            }
+            Meaning::Slot(slot) => {
+                if context.inside_each {
+                    self.report("slot-in-list", "A slot cannot be inside a list.", element.span);
+                }
+                if self.signature.slots.contains(&slot) {
+                    self.report("duplicate-slot", format!("Slot \"{slot}\" is repeated."), element.span);
+                }
+                self.signature.slots.insert(slot);
+                self.visit_all(&element.children, context);
+            }
+            Meaning::Instance => self.visit_instance(element, context),
+            Meaning::Element => self.visit_element(element, context),
+        }
+    }
+
+    fn visit_element(&mut self, element: &ElementNode, context: &Context) {
+        if element.name == "textarea" && !element.children.is_empty() {
+            self.report("textarea-content", "Set the text of a <textarea> with its value attribute.", element.span);
+        }
+        for attribute in &element.attributes {
+            let result = self.check_attribute(element, attribute, context);
+            self.attempt(result);
+        }
+        let is_drawing = context.inside_drawing || element.name == "svg" || element.name == "math";
+        let rich = if is_drawing || element.name == "pre" { None } else { self.rich_kind_in(element, context) };
+        if rich == Some(RichKind::Blocks) && !BLOCK_HOLDERS.contains(&element.name.as_str()) {
+            let message = format!("A <{}> cannot hold paragraphs or lists. Put the RichBlocks in a <div>.", element.name);
+            self.report("misplaced-rich-text", message, element.span);
+        }
+        if rich.is_none() {
+            self.visit_all(&element.children, &Context { inside_drawing: is_drawing, ..context.clone() });
+        }
+    }
+
+    /// The kind of rich text that an element holds, if it is all that it holds.
+    fn rich_kind_in(&self, element: &ElementNode, context: &Context) -> Option<RichKind> {
+        let mut content = element.children.iter().filter(|node| !node.is_blank());
+        let (Some(Node::Expression(only)), None) = (content.next(), content.next()) else { return None };
+        if only.condition.negated {
+            return None;
+        }
+        match resolve_path(&only.condition.path, &context.scope, self.types)?.kind {
+            Type::Rich { holds } => Some(holds),
+            _ => None,
+        }
+    }
+
+    fn check_attribute(&mut self, element: &ElementNode, attribute: &Attribute, context: &Context) -> Result<(), FormatError> {
+        let Attribute { name, value, span, .. } = attribute;
+        if let Some(event) = name.strip_prefix("on-") {
+            return self.check_handler(attribute, context, event, &element_event(element));
+        }
+        let lower = name.to_ascii_lowercase();
+        let problem = if lower.starts_with("on") {
+            Some(("native-handler", format!("Write events as on-<event>, not \"{name}\".")))
+        } else if lower == "style" {
+            Some(("inline-style", "Styles belong in the component CSS.".into()))
+        } else if TEMPLATE_ATTRIBUTES.contains(&name.as_str()) {
+            Some(("unexpected-attribute", format!("\"{name}\" is only allowed on <template>.")))
+        } else if name == "ref" || name.starts_with("v-") || name.starts_with("data-c-") {
+            Some(("reserved-name", format!("\"{name}\" is reserved for the frameworks or for scoped styles.")))
+        } else {
+            None
+        };
+        if let Some((code, message)) = problem {
+            self.report(code, message, *span);
+            return Ok(());
+        }
+        let is_boolean = BOOLEAN_ATTRIBUTES.contains(&name.as_str());
+        match value {
+            AttributeValue::Static { value } if is_boolean && !value.is_empty() && value != name => {
+                let message = format!("\"{name}\" is a boolean attribute: write it without a value, or leave it out.");
+                self.report("invalid-attribute", message, *span);
+            }
+            AttributeValue::Expression { condition } => {
+                let Some(Member { kind, .. }) = self.type_of_condition(condition, context, *span) else { return Ok(()) };
+                let is_data = name.starts_with("data-") || name.starts_with("aria-");
+                let is_flag = kind == Type::Boolean;
+                let is_valid = if is_boolean { is_flag } else { is_printable(&kind) || (is_data && is_flag) };
+                if !is_valid {
+                    self.report("invalid-attribute", format!("\"{name}\" cannot take {}.", describe(&kind)), *span);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn check_handler(&mut self, attribute: &Attribute, context: &Context, source: &str, values: &EventValues) -> Result<(), FormatError> {
+        let Attribute { name, span, .. } = attribute;
+        if source.is_empty() {
+            self.report("invalid-handler", "The event name is missing.", *span);
+            return Ok(());
+        }
+        let Some(handler) = parse_handler(static_value(attribute)?) else {
+            self.report("invalid-handler", format!("\"{name}\" must be event(), event(path), event($value) or event($checked)."), *span);
+            return Ok(());
+        };
+        let argument = match &handler.argument {
+            None => None,
+            Some(EventArgument::Path { path }) => {
+                let found = self.type_of_path(path, context, *span);
+                if found.is_none() {
+                    return Ok(());
+                }
+                found
+            }
+            Some(special) => {
+                let (value, word) = if *special == EventArgument::Value { (&values.value, "value") } else { (&values.checked, "checked") };
+                if value.is_none() {
+                    self.report("invalid-event-value", format!("${word} is not available in \"{name}\" here."), *span);
+                    return Ok(());
+                }
+                value.clone()
+            }
+        };
+        match self.signature.events.get(&handler.event) {
+            None => drop(self.signature.events.insert(handler.event, argument)),
+            Some(known) if !same_member(known.as_ref(), argument.as_ref()) => {
+                self.report("event-mismatch", format!("\"{}\" is emitted with different arguments.", handler.event), *span);
+            }
+            Some(_) => {}
+        }
+        Ok(())
+    }
+
+    fn visit_instance(&mut self, element: &ElementNode, context: &Context) {
+        let name = &element.name;
+        let target = match self.project.lookup(name) {
+            Lookup::Found(signature) => Some(signature),
+            Lookup::Unknown => {
+                self.report("unknown-component", format!("There is no component \"{name}\"."), element.span);
+                None
+            }
+            Lookup::Cycle => {
+                self.report("component-cycle", format!("\"{name}\" ends up containing itself."), element.span);
+                None
+            }
+            Lookup::Invalid => None,
+        };
+        let target = target.as_deref();
+
+        for attribute in &element.attributes {
+            let Some(event) = attribute.name.strip_prefix("on-") else {
+                self.check_instance_prop(name, attribute, context, target);
+                continue;
+            };
+            // The arguments of a component that could not be read are unknown.
+            let Some(target) = target else { continue };
+            let Some(value) = target.events.get(event) else {
+                self.report("unknown-event", format!("\"{name}\" does not emit \"{event}\"."), attribute.span);
+                continue;
+            };
+            let result = self.check_handler(attribute, context, event, &EventValues { value: value.clone(), checked: None });
+            self.attempt(result);
+        }
+        for prop in target.iter().flat_map(|target| target.props.values()) {
+            if !prop.optional && prop.default.is_none() && element.attribute(&prop.name).is_none() {
+                self.report("missing-prop", format!("\"{name}\" needs the prop \"{}\".", prop.name), element.span);
+            }
+        }
+
+        let mut filled: IndexSet<String> = IndexSet::new();
+        for child in &element.children {
+            let has_slot = |slot: &str| target.is_none_or(|target| target.slots.contains(slot));
+            let Some(fill) = child.as_element().filter(|_| is_template_with(child, "slot")) else {
+                if !has_slot(DEFAULT_SLOT) && !filled.contains(DEFAULT_SLOT) && !child.is_blank() {
+                    self.report("unknown-slot", format!("\"{name}\" has no default slot."), child.span());
+                    filled.insert(DEFAULT_SLOT.into());
+                }
+                self.visit(child, context);
+                continue;
+            };
+            let Some(Meaning::Fill(slot)) = self.attempt(meaning_of(fill)) else { continue };
+            if !has_slot(&slot) {
+                self.report("unknown-slot", format!("\"{name}\" has no slot \"{slot}\"."), fill.span);
+            }
+            if filled.contains(&slot) {
+                self.report("duplicate-fill", format!("Slot \"{slot}\" is filled twice."), fill.span);
+            }
+            filled.insert(slot);
+            self.visit_all(&fill.children, context);
+        }
+    }
+
+    fn check_instance_prop(&mut self, component: &str, attribute: &Attribute, context: &Context, target: Option<&Signature>) {
+        let Attribute { name, value, span, .. } = attribute;
+        let given = match value {
+            AttributeValue::Expression { condition } => self.type_of_condition(condition, context, *span),
+            _ => None,
+        };
+        let Some(target) = target else { return };
+        let Some(prop) = target.props.get(name) else {
+            return self.report("unknown-prop", format!("\"{component}\" has no prop \"{name}\"."), *span);
+        };
+        let expected = print_type(&prop.kind);
+        let text = match value {
+            AttributeValue::Expression { .. } => {
+                let Some(given) = given else { return };
+                if !is_assignable(&given.kind, &prop.kind) {
+                    self.report("invalid-prop", format!("\"{name}\" is {expected} and cannot take {}.", describe(&given.kind)), *span);
+                } else if given.optional && !prop.optional && prop.default.is_none() {
+                    self.report("invalid-prop", format!("\"{name}\" is required, but the value may be missing."), *span);
+                }
+                return;
+            }
+            AttributeValue::Static { value } => Some(value.as_str()),
+            AttributeValue::Bare => None,
+        };
+        if !accepts_text(&prop.kind, text) {
+            self.report("invalid-prop", format!("\"{name}\" is {expected}."), *span);
+        }
+    }
+
+    fn type_of_condition(&mut self, condition: &Condition, context: &Context, span: Option<Span>) -> Option<Member> {
+        let found = self.type_of_path(&condition.path, context, span)?;
+        if condition.negated { required(Type::Boolean) } else { Some(found) }
+    }
+
+    fn type_of_path(&mut self, path: &[String], context: &Context, span: Option<Span>) -> Option<Member> {
+        let found = resolve_path(path, &context.scope, self.types);
+        // An undeclared type was already reported on its prop.
+        let is_undeclared = context.scope.get(&path[0]).is_some_and(|start| unknown_type(&start.kind, self.types).is_some());
+        if found.is_none() && !is_undeclared {
+            self.report("unknown-path", format!("\"{}\" does not exist here.", print_path(path)), span);
+        }
+        found
+    }
+}
+
+fn element_event(element: &ElementNode) -> EventValues {
+    EventValues {
+        value: if matches!(element.name.as_str(), "input" | "textarea" | "select") { required(Type::String) } else { None },
+        checked: if element.name == "input" { required(Type::Boolean) } else { None },
+    }
+}
+
+/// Whether text written in an attribute (`None` when bare) is a value of the type.
+fn accepts_text(kind: &Type, text: Option<&str>) -> bool {
+    match (kind, text) {
+        (Type::Boolean, None | Some("true" | "false")) | (Type::String, Some(_)) => true,
+        (Type::Number, Some(text)) => !text.is_empty() && number_length(text) == text.len(),
+        (Type::Union { values }, Some(text)) => values.iter().any(|value| value == text),
+        (Type::Rich { holds }, Some(text)) => rich_text_problem(text, *holds).is_none(),
+        _ => false,
+    }
+}
+
+fn validate_fixtures(source: &str, signature: &Signature, types: &TypeTable, content: Option<&ProjectContent>) -> Vec<String> {
+    let cases: Value = match serde_json::from_str(source) {
+        Ok(cases) => cases,
+        Err(error) => return vec![format!("Not valid JSON: {error}")],
+    };
+    let Some(cases) = cases.as_object().filter(|cases| cases.contains_key("default")) else {
+        return vec!["Fixtures are an object of named cases, and \"default\" is required.".into()];
+    };
+
+    let mut problems = Vec::new();
+    for (name, fixture) in cases {
+        let props = fixture.get("props").and_then(Value::as_object);
+        let slots = fixture.get("slots");
+        let (Some(fixture), Some(props), true) = (fixture.as_object(), props, slots.is_none_or(Value::is_object)) else {
+            problems.push(format!("\"{name}\" needs a \"props\" object and may have a \"slots\" object."));
+            continue;
+        };
+        if let Some(extra) = fixture.keys().find(|key| *key != "props" && *key != "slots") {
+            problems.push(format!("\"{name}\" has an unknown key \"{extra}\"."));
+        }
+        for prop in signature.props.values() {
+            match props.get(&prop.name) {
+                None if !prop.optional && prop.default.is_none() => problems.push(format!("\"{name}\" is missing the prop \"{}\".", prop.name)),
+                Some(value) if unknown_type(&prop.kind, types).is_none() => value_problems(name, prop, value, types, content, &mut problems),
+                _ => {}
+            }
+        }
+        for key in props.keys().filter(|key| !signature.props.contains_key(*key)) {
+            problems.push(format!("\"{name}\" sets \"{key}\", which is not a prop."));
+        }
+        for (slot, content) in slots.and_then(Value::as_object).into_iter().flatten() {
+            if !signature.slots.contains(slot) {
+                problems.push(format!("\"{name}\" fills \"{slot}\", which is not a slot."));
+            }
+            if let Some(problem) = content.as_str().map_or(Some("it is not a string".into()), static_html_problem) {
+                problems.push(format!("\"{name}\": the content of slot \"{slot}\" is not static HTML: {problem}"));
+            }
+        }
+    }
+    problems
+}
+
+/// A text must be right in every language, not only in the one on screen.
+fn value_problems(name: &str, prop: &Prop, value: &Value, types: &TypeTable, content: Option<&ProjectContent>, problems: &mut Vec<String>) {
+    let languages: &[String] = content.filter(|_| has_content(value)).map_or(&[], |content| &content.languages);
+    let mut found: IndexMap<String, Vec<&str>> = IndexMap::new();
+    if languages.is_empty() {
+        found.extend(value_problem(prop, value, types, content, None).map(|problem| (problem, Vec::new())));
+    }
+    for language in languages {
+        if let Some(problem) = value_problem(prop, value, types, content, Some(language)) {
+            found.entry(problem).or_default().push(language);
+        }
+    }
+    for (problem, wrong) in found {
+        let place = if wrong.len() < languages.len() { format!(" ({})", wrong.join(", ")) } else { String::new() };
+        problems.push(format!("\"{name}\": the prop \"{}\" {problem}{place}", prop.name));
+    }
+}
+
+fn value_problem(prop: &Prop, value: &Value, types: &TypeTable, content: Option<&ProjectContent>, language: Option<&str>) -> Option<String> {
+    let resolved = match resolve_content(value, content, language) {
+        Ok(resolved) => resolved,
+        Err(error) => return Some(format!("has no value. {error}")),
+    };
+    let expected = print_type(&prop.kind);
+    if let (Type::Rich { holds }, Some(text)) = (&prop.kind, resolved.as_str())
+        && let Some(problem) = rich_text_problem(text, *holds)
+    {
+        return Some(format!("is not a valid {expected}. {problem}"));
+    }
+    (!matches_type(&resolved, &prop.kind, types)).then(|| format!("is not a valid {expected}."))
+}
+
+fn static_html_problem(html: &str) -> Option<String> {
+    parse(html).map_or_else(|error| Some(error.to_string()), |nodes| find_dynamic(&nodes))
+}
+
+fn find_dynamic(nodes: &[Node]) -> Option<String> {
+    nodes.iter().find_map(|node| match node {
+        Node::Expression(node) => Some(format!("it contains {{{}}}.", print_condition(&node.condition))),
+        Node::Element(element) => {
+            if element.name == "template" || element.name == "slot" || element.name.contains('-') {
+                return Some(format!("it contains <{}>.", element.name));
+            }
+            let is_dynamic =
+                |attribute: &&Attribute| matches!(attribute.value, AttributeValue::Expression { .. }) || attribute.name.to_ascii_lowercase().starts_with("on");
+            let dynamic = element.attributes.iter().find(is_dynamic);
+            dynamic.map(|dynamic| format!("it contains the attribute \"{}\".", dynamic.name)).or_else(|| find_dynamic(&element.children))
+        }
+        _ => None,
+    })
+}
+
+fn is_printable(kind: &Type) -> bool {
+    matches!(kind, Type::String | Type::Number | Type::Union { .. })
+}
+
+fn same_member(a: Option<&Member>, b: Option<&Member>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.optional == b.optional && is_assignable(&a.kind, &b.kind) && is_assignable(&b.kind, &a.kind),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+fn describe(kind: &Type) -> String {
+    format!("a value of type {}", print_type(kind))
+}

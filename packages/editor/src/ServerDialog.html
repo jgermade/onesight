@@ -1,0 +1,77 @@
+<!-- The accounts of a server and its mail, for its administrators. -->
+<script :setup lang="ts">
+  import type { MailServer } from './api'
+
+  const AppIcon = await import('./AppIcon.html')
+  const MailFields = await import('./MailFields.html')
+  const { ask, mailIn } = await import('./api')
+
+  interface Account { readonly email: string; readonly isAdmin: boolean; readonly projects: readonly string[] }
+  let accounts: readonly Account[] = []
+  let mail: Omit<MailServer, 'password'> | null | undefined
+  let isMailSaved = false
+  /** The account that is about to be deleted. */
+  let leaving: string | undefined
+
+  let problem: string | undefined
+  let isBusy = false
+  const attempt = async (act: () => Promise<unknown>): Promise<void> => {
+    if (isBusy) return
+    isBusy = true
+    problem = undefined
+    try {
+      await act()
+      await load()
+    } catch (error) {
+      problem = (error as Error).message
+    } finally {
+      isBusy = false
+    }
+  }
+  const load = async (): Promise<void> => {
+    const found = await ask<{ accounts: Account[]; mail: typeof mail }>('api/accounts')
+    accounts = found.accounts
+    mail ??= found.mail
+  }
+  const setAdmin = async (email: string, isAdmin: boolean, input: HTMLInputElement): Promise<void> => {
+    await attempt(() => ask('api/accounts', { email, isAdmin }))
+    if (problem) input.checked = !isAdmin
+  }
+  const remove = (email: string) => attempt(async () => {
+    leaving = undefined
+    await ask('api/accounts/remove', { email })
+  })
+  const saveMail = async (event: Event): Promise<void> => {
+    isMailSaved = false
+    await attempt(() => ask('api/accounts/mail', mailIn(event.target as HTMLFormElement)))
+    isMailSaved = !problem
+  }
+
+  await $mounted()
+  $self('dialog')?.showModal()
+  await attempt(async () => {})
+</script>
+
+<dialog class="window" aria-label="Server" @close="$emit('close')">
+  <header>
+    <h2>Server</h2>
+    <button type="button" class="action" autofocus @click="$event.target.closest('dialog').close()">Close</button>
+  </header>
+  <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+  <p class="hint">The owners of a project add its people, and with that they have an account. Administrators create the projects and can enter in all of them.</p>
+  <ul aria-label="Accounts">
+    <li :each="account in accounts" :key="account.email" class="person">
+      <span>{{ account.email }}<small>{{ account.projects.join(', ') || (account.isAdmin ? 'All the projects' : 'No projects') }}</small></span>
+      <label><input type="checkbox" :aria-label="`${account.email} is an administrator`" :checked="account.isAdmin" :disabled="isBusy" @change="setAdmin(account.email, $event.target.checked, $event.target)"> Administrator</label>
+      <button :if="leaving === account.email" type="button" class="action" :disabled="isBusy" @click="remove(account.email)">Delete the account</button>
+      <span :else class="tools"><button type="button" :aria-label="`Delete the account ${account.email}`" title="Delete" :disabled="isBusy" @click="leaving = account.email"><AppIcon name="trash" /></button></span>
+    </li>
+  </ul>
+  <h3>Mail</h3>
+  <p class="hint">It sends the codes. When you save it, it sends you a mail to try it.</p>
+  <form :if="mail !== undefined" class="form" aria-label="Mail" @submit.prevent="saveMail">
+    <MailFields :mail="mail" />
+    <button type="submit" class="action primary" :disabled="isBusy">Try it and save it</button>
+    <p :if="isMailSaved" class="hint" role="status">It is saved, and you have a mail.</p>
+  </form>
+</dialog>

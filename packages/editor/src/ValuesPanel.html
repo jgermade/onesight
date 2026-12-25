@@ -1,0 +1,15 @@
+<script :setup="{ values, language }: { values: readonly ShownValue[]; language: string | undefined }" lang="ts">
+  import type { ShownValue } from './values'
+
+  const ValueField = await import('./ValueField.html')
+</script>
+
+<section class="group">
+  <h3>Values</h3>
+  <div :each="shown in values" :key="shown.label" class="shown">
+    <ValueField :label="shown.label" look="stacked" :now="String(shown.value)" :multiline="true" @commit="$emit('change', [shown, $event.detail])" />
+    <p class="hint">
+      {{ shown.source.kind === 'content' ? `In ${language}/${shown.source.file}` : 'Only in this example' }}
+    </p>
+  </div>
+</section>

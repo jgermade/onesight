@@ -1,0 +1,13 @@
+---
+// Generated from x-terms.html. Do not edit.
+import type { RichBlocks } from '../types'
+import './x-terms.css'
+
+interface Props {
+  body: RichBlocks
+}
+
+const { body } = Astro.props
+---
+
+<section data-c-x-terms="blocks" set:html={body} />

@@ -1,0 +1,57 @@
+<script :setup="{ now, suggested, colors }: Props" lang="ts">
+  import type { Shade } from './shade'
+
+  interface Props {
+    /** The layer as it is written, or empty. */
+    now: string
+    /** A color that makes the text easy to read. */
+    suggested: string
+    colors: readonly { readonly reference: string; readonly value: string }[]
+  }
+
+  const { derivedIn } = await import('./derive')
+  const { parseShade, writeShade } = await import('./shade')
+  const derived = derivedIn($destroyed)
+
+  const SIDES = $raw([
+    { side: undefined, label: 'Even' }, { side: 'to right', label: 'From the left' }, { side: 'to left', label: 'From the right' },
+    { side: 'to bottom', label: 'From the top' }, { side: 'to top', label: 'From the bottom' },
+  ] as const)
+  const USUAL = 60
+
+  const saved = derived(() => $raw(parseShade(now)))
+  const shade = derived((): Shade => $raw(saved.value ?? { color: suggested, strength: 0, side: undefined }))
+  /** All the colors, with the suggested one first. */
+  $: choices = $raw([
+    { reference: suggested, value: colors.find(({ reference }) => reference === suggested)?.value ?? suggested },
+    ...colors.filter(({ reference }) => reference !== suggested),
+  ])
+  const nameOf = (color: string): string => (color.startsWith('var(') ? color.slice(4, -1) : color)
+
+  /** What a choice gives: one that cannot be seen yet gets the usual strength. */
+  const withChange = (change: Partial<Shade>): string => writeShade({ ...shade.value, strength: shade.value.strength || USUAL, ...change })
+  const forStrength = (event: Event): string => {
+    const strength = Number((event.currentTarget as HTMLInputElement).value)
+    return strength === 0 ? '' : withChange({ strength })
+  }
+</script>
+
+<div class="gradient">
+  <label class="range">
+    <input type="range" aria-label="Strength" min="0" max="100" step="5" :value="shade.value.strength" @input="$emit('preview', forStrength($event))" @change="$emit('save', forStrength($event))">
+    <output>{{ shade.value.strength }}%</output>
+  </label>
+  <div class="options">
+    <button
+      :each="choice in SIDES" :key="choice.label" type="button" :title="choice.label" :aria-label="choice.label" :aria-pressed="saved.value !== undefined && saved.value.side === choice.side"
+      @pointerenter="$emit('preview', withChange({ side: choice.side }))" @pointerleave="$emit('back')" @click="$emit('save', withChange({ side: choice.side }))"
+    ><i class="sample" :style="choice.side ? `background: linear-gradient(${choice.side}, #14181c, #fff)` : 'background: #6b737c'"></i></button>
+  </div>
+  <div class="swatches row" role="group" aria-label="Color of the shade">
+    <button
+      :each="color in choices" :key="color.reference" type="button" class="swatch" :style="`--color: ${color.value}`"
+      :title="nameOf(color.reference)" :aria-label="nameOf(color.reference)" :aria-pressed="saved.value?.color === color.reference"
+      @pointerenter="$emit('preview', withChange({ color: color.reference }))" @pointerleave="$emit('back')" @click="$emit('save', withChange({ color: color.reference }))"
+    ></button>
+  </div>
+</div>

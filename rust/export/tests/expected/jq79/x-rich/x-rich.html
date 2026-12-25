@@ -1,0 +1,18 @@
+<!-- Generated from x-rich.html. Do not edit. -->
+
+<script :setup="{ title, note, people, label = 'a &lt;em>b&lt;/em>' }"></script>
+
+<div class="rich" data-c-x-rich=""
+  ><h3 class="title" data-c-x-rich="rich" :html="title"></h3
+  ><p data-c-x-rich="rich" :html="note ?? ''"></p
+  ><p :if="note" data-c-x-rich="rich" :html="note ?? ''"></p
+  ><li :each="person in people" :key="person.id" data-c-x-rich="rich" :html="person.bio"></li
+  ><p data-c-x-rich=""><b data-c-x-rich="rich" :html="label"></b> plain <em data-c-x-rich="">own</em></p
+  ><section data-c-x-rich=""
+    ><slot>none</slot
+  ></section
+></div>
+
+<style>
+.rich em:is([data-c-x-rich], [data-c-x-rich='rich'] *) { color: red } .title > strong:is([data-c-x-rich], [data-c-x-rich='rich'] *), h3 a:is([data-c-x-rich], [data-c-x-rich='rich'] *):hover, .rich a:is([data-c-x-rich], [data-c-x-rich='rich'] *) { color: green; letter-spacing: 2px } em:is([data-c-x-rich], [data-c-x-rich='rich'] *)::after { content: '!' }
+</style>

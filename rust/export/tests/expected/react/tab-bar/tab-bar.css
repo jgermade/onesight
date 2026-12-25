@@ -1,0 +1,25 @@
+/* Generated from tab-bar.css. Do not edit. */
+.tabs[data-c-tab-bar] {
+  display: flex;
+  gap: var(--space-1);
+  font-family: var(--font);
+}
+.tabs[data-orientation='vertical'][data-c-tab-bar] {
+  flex-direction: column;
+}
+.tab[data-c-tab-bar] {
+  border: 0;
+  border-radius: var(--radius);
+  padding: var(--space-2) var(--space-3);
+  background: none;
+  color: var(--color-muted);
+  font: inherit;
+  cursor: pointer;
+}
+.tab[aria-pressed='true'][data-c-tab-bar] {
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+}
+.badge[data-c-tab-bar] {
+  font-size: 0.8em;
+}

@@ -1,0 +1,507 @@
+name: Release
+
+# As the one of deploymatic. "Run workflow" on main raises the version, and "dry run" builds everything and publishes nothing.
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Semver component to bump from rust/Cargo.toml"
+        type: choice
+        required: true
+        default: patch
+        options:
+          - patch
+          - minor
+          - major
+      dry_run:
+        description: "Build and package without committing, tagging, or publishing a release"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Signs the checksums and the image.
+  COSIGN_VERSION: v3.1.6
+  # Packages and publishes the chart.
+  HELM_VERSION: v4.3.3
+  HELM_SHA256_LINUX_AMD64: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      should_publish: ${{ steps.resolve.outputs.should_publish }}
+    steps:
+      - name: Checkout for manual release
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust for Cargo.lock update
+        if: github.event_name == 'workflow_dispatch' && !inputs.dry_run
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Resolve release version and tag
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_FULL: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          BUMP: ${{ inputs.bump }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${EVENT_NAME}" == "push" ]]; then
+            echo "tag=${REF_NAME}" >> "${GITHUB_OUTPUT}"
+            echo "ref=${SHA}" >> "${GITHUB_OUTPUT}"
+            echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          if [[ "${DRY_RUN}" != "true" && "${REF_FULL}" != "refs/heads/main" ]]; then
+            echo "::error::Non-dry-run releases must be dispatched from main (got ${REF_FULL})."
+            exit 1
+          fi
+
+          NEXT_VERSION="$(python3 - <<'PY'
+          import os, re, sys
+
+          bump = os.environ["BUMP"]
+          with open("rust/Cargo.toml", "r", encoding="utf-8") as f:
+              text = f.read()
+
+          m = re.search(
+              r'(\[workspace\.package\][^\[]*?version\s*=\s*")(\d+)\.(\d+)\.(\d+)(")',
+              text,
+              re.S,
+          )
+          if not m:
+              sys.exit("could not find [workspace.package] version in rust/Cargo.toml")
+
+          major, minor, patch = int(m.group(2)), int(m.group(3)), int(m.group(4))
+          if bump == "major":
+              major, minor, patch = major + 1, 0, 0
+          elif bump == "minor":
+              minor, patch = minor + 1, 0
+          elif bump == "patch":
+              patch += 1
+          else:
+              sys.exit(f"unsupported bump: {bump}")
+
+          new_ver = f"{major}.{minor}.{patch}"
+          if os.environ.get("DRY_RUN") != "true":
+              updated = text[:m.start(2)] + new_ver + text[m.end(4):]
+              with open("rust/Cargo.toml", "w", encoding="utf-8") as f:
+                  f.write(updated)
+          print(new_ver)
+          PY
+          )"
+
+          TAG="v${NEXT_VERSION}"
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "::error::Tag ${TAG} already exists."
+            exit 1
+          fi
+
+          if [[ "${DRY_RUN}" == "true" ]]; then
+            echo "Dry run: would release ${TAG}"
+            echo "tag=${TAG}-dryrun" >> "${GITHUB_OUTPUT}"
+            echo "ref=${SHA}" >> "${GITHUB_OUTPUT}"
+            echo "should_publish=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          cargo update --workspace --manifest-path rust/Cargo.toml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rust/Cargo.toml rust/Cargo.lock
+          git commit -m "Release ${TAG}"
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push origin HEAD:main "refs/tags/${TAG}"
+
+          NEW_SHA="$(git rev-parse HEAD)"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "ref=${NEW_SHA}" >> "${GITHUB_OUTPUT}"
+          echo "should_publish=true" >> "${GITHUB_OUTPUT}"
+
+  # The editor, with the core in WebAssembly: the same for every system. The tests run here.
+  web:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Install wasm-bindgen
+        run: |
+          VERSION="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' rust/Cargo.lock)"
+          cargo install --locked wasm-bindgen-cli --version "${VERSION}"
+      - run: npm ci
+      - run: npm run core
+      - run: npm run check
+      - run: npm run build
+      - name: Check the Rust code
+        working-directory: rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --examples
+      # The runner has a helm. The one that publishes is a known one.
+      - name: Check the chart
+        run: |
+          for values in minimal full; do
+            helm lint --strict deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml"
+            helm template onesight deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml" > /dev/null
+          done
+      - name: Collect the licenses of what the program has inside
+        run: node rust/notices.mjs THIRD-PARTY.txt
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: |
+            packages/editor/dist
+            packages/render/dist
+            THIRD-PARTY.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: [prepare, web]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest ones, so that the program runs in systems with an older glibc.
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: web
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Build the program
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml -p onesight-server --target ${{ matrix.target }}
+      - name: Package it with its checksum
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="onesight-${TAG}-${TARGET}.tar.gz"
+          mkdir -p dist
+          tar -C "rust/target/${TARGET}/release" -czf "dist/${ARCHIVE}" onesight \
+            -C "${GITHUB_WORKSPACE}" LICENSE-MIT LICENSE-APACHE THIRD-PARTY.txt
+          cd dist
+          if command -v sha256sum >/dev/null 2>&1; then sha256sum "${ARCHIVE}"; else shasum -a 256 "${ARCHIVE}"; fi > "${ARCHIVE}.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onesight-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    if: needs.prepare.outputs.should_publish == 'true'
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      # Keyless signing: cosign exchanges this job's OIDC token for a short-lived
+      # Sigstore certificate naming this workflow; no signing key is stored anywhere.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          # Only the release archives, not the container image digests.
+          pattern: onesight-*
+          merge-multiple: true
+      - name: Combine checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp setup.sh artifacts/
+          cd artifacts
+          cat *.sha256 | sort -k2 > SHA256SUMS.txt
+          rm -f *.sha256
+      - name: Install cosign
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Built from the pinned module version; go.sum and the Go checksum
+          # database verify the source.
+          GOBIN="${RUNNER_TEMP}/bin" go install "github.com/sigstore/cosign/v3/cmd/cosign@${COSIGN_VERSION}"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+      - name: Sign SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          cosign sign-blob --yes --bundle SHA256SUMS.txt.sigstore.json SHA256SUMS.txt
+          cosign verify-blob \
+            --bundle SHA256SUMS.txt.sigstore.json \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release create "${TAG}" artifacts/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "onesight ${TAG}" \
+            --generate-notes
+
+  # Container image: one native build per architecture, pushed by digest, then
+  # joined into one multi-arch index that is tagged and signed.
+  image:
+    if: needs.prepare.outputs.should_publish == 'true'
+    needs: [prepare, build]
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux/amd64
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            platform: linux/arm64
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Image name
+        id: name
+        shell: bash
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "${GITHUB_OUTPUT}"
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.tag }}
+            org.opencontainers.image.revision=${{ needs.prepare.outputs.ref }}
+      - name: Export digest
+        shell: bash
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::unexpected digest ${DIGEST}"; exit 1; }
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  image-publish:
+    needs: [prepare, image, publish]
+    runs-on: ubuntu-latest
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: image-digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Install cosign
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOBIN="${RUNNER_TEMP}/bin" go install "github.com/sigstore/cosign/v3/cmd/cosign@${COSIGN_VERSION}"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+      - name: Create the multi-arch index, sign it and attach its digest
+        id: index
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          sources=()
+          for f in "${RUNNER_TEMP}/digests"/*; do
+            d="$(basename "$f")"
+            [[ "$d" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::unexpected digest file $d"; exit 1; }
+            sources+=("${IMAGE}@sha256:${d}")
+          done
+          [[ "${#sources[@]}" -eq 2 ]] || { echo "::error::expected 2 platform digests, got ${#sources[@]}"; exit 1; }
+
+          docker buildx imagetools create -t "${IMAGE}:${TAG}" -t "${IMAGE}:latest" "${sources[@]}"
+          DIGEST="$(docker buildx imagetools inspect "${IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)"
+          [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::unexpected index digest ${DIGEST}"; exit 1; }
+
+          # Sign the index by digest, never by tag.
+          cosign sign --yes "${IMAGE}@${DIGEST}"
+          cosign verify \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${IMAGE}@${DIGEST}" > /dev/null
+
+          echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
+          echo "${IMAGE}@${DIGEST}" > IMAGE.txt
+          gh release upload "${TAG}" IMAGE.txt --repo "${GITHUB_REPOSITORY}"
+          {
+            echo "### Container image"
+            echo
+            echo "\`${IMAGE}@${DIGEST}\` (tags \`${TAG}\`, \`latest\`), signed with cosign."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  # Helm chart: packaged with the release version and the signed image digest,
+  # pushed to oci://ghcr.io/<owner>/charts and signed by digest.
+  chart-publish:
+    needs: [prepare, image-publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - name: Install helm
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL --proto '=https' -o "${RUNNER_TEMP}/helm.tar.gz" "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz"
+          echo "${HELM_SHA256_LINUX_AMD64}  ${RUNNER_TEMP}/helm.tar.gz" | sha256sum -c -
+          mkdir -p "${RUNNER_TEMP}/bin"
+          tar -xzf "${RUNNER_TEMP}/helm.tar.gz" -C "${RUNNER_TEMP}" linux-amd64/helm
+          mv "${RUNNER_TEMP}/linux-amd64/helm" "${RUNNER_TEMP}/bin/helm"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+      - name: Install cosign
+        shell: bash
+        run: |
+          set -euo pipefail
+          GOBIN="${RUNNER_TEMP}/bin" go install "github.com/sigstore/cosign/v3/cmd/cosign@${COSIGN_VERSION}"
+      - name: Package, push and sign the chart
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          IMAGE_DIGEST: ${{ needs.image-publish.outputs.digest }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CHART_DIR=deploy/helm/onesight
+          REPO="oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
+          VERSION="${TAG#v}"
+          [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected version ${VERSION}"; exit 1; }
+          [[ "${IMAGE_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::unexpected image digest ${IMAGE_DIGEST}"; exit 1; }
+
+          # The published chart runs exactly the signed image of this release.
+          sed -i "0,/^  digest: \"\"\$/s//  digest: \"${IMAGE_DIGEST}\"/" "${CHART_DIR}/values.yaml"
+          grep -qx "  digest: \"${IMAGE_DIGEST}\"" "${CHART_DIR}/values.yaml" || { echo "::error::image digest not set in values.yaml"; exit 1; }
+
+          helm lint "${CHART_DIR}" -f "${CHART_DIR}/ci/full-values.yaml"
+          mkdir -p dist
+          helm package "${CHART_DIR}" --version "${VERSION}" --app-version "${TAG}" --destination dist
+          PACKAGE="dist/onesight-${VERSION}.tgz"
+
+          # Helm keeps its own registry credentials; cosign reads ~/.docker/config.json.
+          printf '%s' "${REGISTRY_PASSWORD}" | helm registry login ghcr.io --username "${REGISTRY_USER}" --password-stdin
+          printf '%s' "${REGISTRY_PASSWORD}" | cosign login ghcr.io --username "${REGISTRY_USER}" --password-stdin
+          helm push "${PACKAGE}" "${REPO}" 2>&1 | tee push.log
+          CHART_DIGEST="$(sed -n 's/^Digest: //p' push.log | tr -d '[:space:]')"
+          [[ "${CHART_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::could not read the chart digest"; exit 1; }
+          CHART_REF="${REPO#oci://}/onesight@${CHART_DIGEST}"
+
+          cosign sign --yes "${CHART_REF}"
+          cosign verify \
+            --certificate-identity "${GITHUB_SERVER_URL}/${GITHUB_WORKFLOW_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${CHART_REF}" > /dev/null
+
+          echo "${REPO}/onesight:${VERSION}@${CHART_DIGEST}" > CHART.txt
+          gh release upload "${TAG}" "${PACKAGE}" CHART.txt --repo "${GITHUB_REPOSITORY}"
+          {
+            echo "### Helm chart"
+            echo
+            echo "\`helm install onesight ${REPO}/onesight --version ${VERSION}\`"
+            echo
+            echo "\`${CHART_REF}\`, signed with cosign; runs \`ghcr.io/${GITHUB_REPOSITORY,,}@${IMAGE_DIGEST}\`."
+          } >> "${GITHUB_STEP_SUMMARY}"

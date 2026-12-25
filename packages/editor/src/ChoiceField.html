@@ -1,0 +1,37 @@
+<script :setup="{ property, label, now, options, shown }: Props" lang="ts">
+  interface Props {
+    property: string
+    label: string
+    /** As the rule has it. */
+    now: string
+    options: readonly string[]
+    /** What the element has now. */
+    shown: CSSStyleDeclaration
+  }
+
+  const { styleOf } = await import('./markup')
+  const { lookOf } = await import('./styles')
+
+  const currentOf = (value: string): string => {
+    // The browser says it in its own way.
+    const same: Record<string, string> = { normal: property === 'justify-content' ? 'start' : 'stretch', 'flex-start': 'start', 'flex-end': 'end', left: 'start', right: 'end' }
+    return same[value] ?? value
+  }
+  $: current = currentOf(shown.getPropertyValue(property))
+  $: isKnown = [...options, ''].includes(now) && options.includes(now || current)
+  /** Three lines for a text, and three pieces for what places them. */
+  const kind = property === 'text-align' ? 'lines' : 'flow'
+  const pieces = Array.from({ length: property === 'align-self' ? 1 : property === 'flex-wrap' ? 5 : 3 }, (_, index) => index)
+  const nameOf = (value: string): string => value.replaceAll('-', ' ').replace(/^./, (letter) => letter.toUpperCase())
+</script>
+
+<div class="value">
+  <span class="label">{{ label }}</span>
+  <div class="choices" role="group" :aria-label="label">
+    <button
+      :each="option in options" :key="option" type="button" :title="nameOf(option)" :aria-label="nameOf(option)" :aria-pressed="now === option"
+      :class="[property, { now: now === '' && current === option }]" @click="$emit('commit', now === option ? '' : option)"
+    ><span :class="kind" :style="styleOf(lookOf(property, option, shown))"><i :each="piece in pieces" :key="piece"></i></span></button>
+    <small :if="!isKnown">{{ now || current }}</small>
+  </div>
+</div>

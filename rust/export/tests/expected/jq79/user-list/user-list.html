@@ -1,0 +1,49 @@
+<!-- Generated from user-list.html. Do not edit. -->
+
+<script :setup="{ title, users, compact = false }"></script>
+
+<section class="list" :data-compact="compact" data-c-user-list=""
+  ><slot.header
+    ><h2 data-c-user-list="">{{ title }}</h2
+  ></slot.header
+  ><ul data-c-user-list=""
+    ><li :each="user in users" :key="user.id" data-c-user-list=""
+      ><button type="button" @click="$emit('select', user.id)" data-c-user-list="">{{ user.name }}</button
+      ><small :if="!compact" data-c-user-list="">{{ user.email }}</small
+    ></li
+  ></ul
+  ><slot.empty :if="!users.length">No users</slot.empty
+></section>
+
+<style>
+.list[data-c-user-list] {
+  color: var(--color-text);
+  font-family: var(--font);
+}
+.list ul[data-c-user-list] {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list[data-compact='true'] ul[data-c-user-list] {
+  gap: var(--space-1);
+}
+.list li[data-c-user-list] {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+.list button[data-c-user-list] {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.list small[data-c-user-list] {
+  color: var(--color-muted);
+}
+</style>

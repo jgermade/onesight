@@ -1,0 +1,84 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "onesight.fullname" . }}
+  labels:
+    {{- include "onesight.labels" . | nindent 4 }}
+spec:
+  # Only one works with the files and with the accounts: never two at once.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "onesight.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "onesight.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # It asks nothing to the cluster.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Something has to collect the processes that Chromium leaves, as --init does in Docker.
+      shareProcessNamespace: true
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: onesight
+          image: {{ include "onesight.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["/designs", "--serve", "--url", "https://{{ include "onesight.domain" . }}", "--port", "4310"]
+          ports:
+            - name: http
+              containerPort: 4310
+          startupProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 2
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 20
+            timeoutSeconds: 5
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: designs
+              mountPath: /designs
+              {{- with .Values.persistence.subPath }}
+              subPath: {{ . }}
+              {{- end }}
+            # The profiles of Chromium.
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: designs
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (include "onesight.fullname" .) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir: {}
+      {{- range $name := list "nodeSelector" "affinity" "tolerations" }}
+      {{- with index $.Values $name }}
+      {{ $name }}:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}

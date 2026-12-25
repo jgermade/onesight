@@ -1,0 +1,653 @@
+use std::collections::HashSet;
+use std::fmt;
+
+use indexmap::IndexMap;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value, json};
+
+use crate::ast::{Attribute, AttributeValue, ElementNode, Node, TextNode};
+use crate::css::{is_one_declaration, width_limit};
+use crate::diagnostics::FormatError;
+use crate::expression::{is_camel_case, parse_condition};
+use crate::json::print_json;
+use crate::parser::{is_attribute_name, parse};
+use crate::project::{ComponentSource, Edit, ProjectSource, diff_projects};
+use crate::serializer::{print_attribute, print_open_tag, serialize};
+use crate::stylesheet::{Block, CssError, CssNode, Kind, Stylesheet};
+use crate::text::{collapse, is_space, run, trim};
+use crate::tree::{
+    NodePath, TreeError, element_at, element_at_mut, indexed_children, insert_at, move_node, node_at, print_node_path, remove_at, require_content,
+};
+use crate::types::{Literal, Prop, Type, interface_ranges, parse_props, print_prop};
+use crate::validate::{ProjectDiagnostic, is_component_name, validate_project};
+
+/// Declarations to set by property; `None` removes one.
+pub type Declarations = IndexMap<String, Option<String>>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum NewValue {
+    Text(String),
+    /// `true` writes the bare name.
+    Flag(bool),
+}
+
+/// Changes to a component. In a list, every path refers to the document as the previous
+/// operations left it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum Operation {
+    /// Creates the component. `html` is its root element.
+    Create {
+        html: String,
+    },
+    /// Inserts markup before the child at `index`; at the end when it is omitted.
+    Insert {
+        parent: NodePath,
+        index: Option<usize>,
+        html: String,
+    },
+    /// `parent` and `index` refer to the document before the move.
+    Move {
+        node: NodePath,
+        parent: NodePath,
+        index: Option<usize>,
+    },
+    Remove {
+        node: NodePath,
+    },
+    /// `"{path}"` binds an expression and `None` removes it.
+    SetAttr {
+        node: NodePath,
+        name: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        value: Option<NewValue>,
+    },
+    /// Replaces a text or expression node, or the whole text of an element.
+    SetText {
+        node: NodePath,
+        text: String,
+    },
+    /// `media` is the query of an `@media` rule.
+    SetStyle {
+        selector: String,
+        media: Option<String>,
+        declarations: Declarations,
+    },
+    /// `fixture` is the value given to the cases that lack a required prop.
+    AddProp {
+        name: String,
+        #[serde(rename = "type")]
+        kind: String,
+        #[serde(default)]
+        optional: Option<bool>,
+        default: Option<Literal>,
+        #[serde(default, deserialize_with = "present")]
+        fixture: Option<Value>,
+    },
+    /// Adds a value to a string union prop, creating the prop (which then needs `default`)
+    /// and its `data-*` attribute on `node`, the root by default.
+    AddVariant {
+        prop: String,
+        value: String,
+        default: Option<String>,
+        node: Option<NodePath>,
+        declarations: Option<Declarations>,
+    },
+    /// Creates or replaces a fixture case; `None` removes it.
+    SetFixture {
+        name: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        fixture: Option<NewFixture>,
+    },
+    /// Creates or replaces a shared type. A member name ending in `?` is optional.
+    SetType {
+        name: String,
+        members: IndexMap<String, String>,
+    },
+}
+
+impl Operation {
+    /// As it is in `op`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Create { .. } => "create",
+            Self::Insert { .. } => "insert",
+            Self::Move { .. } => "move",
+            Self::Remove { .. } => "remove",
+            Self::SetAttr { .. } => "setAttr",
+            Self::SetText { .. } => "setText",
+            Self::SetStyle { .. } => "setStyle",
+            Self::AddProp { .. } => "addProp",
+            Self::AddVariant { .. } => "addVariant",
+            Self::SetFixture { .. } => "setFixture",
+            Self::SetType { .. } => "setType",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct NewFixture {
+    pub props: Map<String, Value>,
+    pub slots: Option<Map<String, Value>>,
+}
+
+/// `null` is a value too, and not the same as nothing.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperationError {
+    pub index: usize,
+    pub message: String,
+}
+
+impl fmt::Display for OperationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for OperationError {}
+
+/// Why an operation cannot be applied.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem(pub String);
+
+impl From<FormatError> for Problem {
+    fn from(error: FormatError) -> Self {
+        Self(error.0.message)
+    }
+}
+
+impl From<TreeError> for Problem {
+    fn from(error: TreeError) -> Self {
+        Self(error.0)
+    }
+}
+
+impl From<CssError> for Problem {
+    fn from(error: CssError) -> Self {
+        Self(error.to_string())
+    }
+}
+
+fn fail<T>(message: impl Into<String>) -> Result<T, Problem> {
+    Err(Problem(message.into()))
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct OperationResult {
+    pub project: ProjectSource,
+    /// What changed, file by file. `invert_edits` gives the undo.
+    pub edits: Vec<Edit>,
+    /// Problems that the operations introduced. A caller should not save when there are any.
+    pub introduced: Vec<ProjectDiagnostic>,
+}
+
+/// Applies operations to one component.
+pub fn apply_operations(project: &ProjectSource, component: &str, operations: &[Operation]) -> Result<OperationResult, OperationError> {
+    let mut current = project.clone();
+    for (index, operation) in operations.iter().enumerate() {
+        apply_one(&mut current, component, operation).map_err(|Problem(message)| OperationError { index, message })?;
+    }
+    Ok(OperationResult { edits: diff_projects(project, &current), introduced: introduced_problems(project, &current), project: current })
+}
+
+/// Problems of a project that another version of it did not have.
+pub fn introduced_problems(before: &ProjectSource, after: &ProjectSource) -> Vec<ProjectDiagnostic> {
+    let identify = |found: &ProjectDiagnostic| (found.file.clone(), found.diagnostic.code, found.diagnostic.message.clone());
+    let known: HashSet<_> = validate_project(before).diagnostics.iter().map(identify).collect();
+    validate_project(after).diagnostics.into_iter().filter(|found| !known.contains(&identify(found))).collect()
+}
+
+fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> Result<(), Problem> {
+    if let Operation::SetType { name, members } = operation {
+        project.types = set_type(&project.types, name, members)?;
+        return Ok(());
+    }
+    if let Operation::Create { html } = operation {
+        if project.components.contains_key(name) {
+            return fail(format!("The component \"{name}\" already exists."));
+        }
+        if !is_component_name(name) {
+            return fail(format!("\"{name}\" must be kebab-case with a hyphen."));
+        }
+        let mut nodes = parse(&format!("<template component=\"{name}\"></template>"))?;
+        if let Some(Node::Element(root)) = nodes.first_mut() {
+            insert_at(root, &[], 0, parse(html)?, "")?;
+        }
+        let fixtures = print_json(&json!({ "default": { "props": {} } }));
+        project.components.insert(name.into(), ComponentSource { html: serialize(&nodes) + "\n", css: String::new(), fixtures });
+        return Ok(());
+    }
+    let Some(source) = project.components.get_mut(name) else {
+        return fail(format!("There is no component \"{name}\". Start with the operation \"create\"."));
+    };
+    change_component(source, operation)
+}
+
+fn change_component(source: &mut ComponentSource, operation: &Operation) -> Result<(), Problem> {
+    let html = &source.html;
+    let end = |root: &ElementNode, parent: &[usize]| element_at(root, parent).map(|parent| indexed_children(parent).count());
+    match operation {
+        Operation::Insert { parent, index, html: added } => {
+            source.html = update_root(html, |root| {
+                let nodes = parse(added)?;
+                let index = index.map_or_else(|| end(root, parent), Ok)?;
+                Ok(insert_at(root, parent, index, nodes, "")?)
+            })?;
+        }
+        Operation::Move { node, parent, index } => {
+            source.html = update_root(html, |root| {
+                let index = index.map_or_else(|| end(root, parent), Ok)?;
+                Ok(move_node(root, node, parent, index)?)
+            })?;
+        }
+        Operation::Remove { node } => source.html = update_root(html, |root| Ok(remove_at(root, node)?))?,
+        Operation::SetAttr { node, name, value } => {
+            source.html = update_root(html, |root| set_attribute(element_at_mut(root, node)?, name, value.as_ref()))?;
+        }
+        Operation::SetText { node, text } => source.html = update_root(html, |root| set_text(root, node, text))?,
+        Operation::SetStyle { selector, media, declarations } => {
+            source.css = set_style(&source.css, selector, media.as_deref(), declarations)?;
+        }
+        Operation::AddProp { name, kind, optional, default, fixture } => {
+            add_prop(source, name, kind, optional.unwrap_or(false), default.as_ref(), fixture.as_ref())?;
+        }
+        Operation::AddVariant { prop, value, default, node, declarations } => {
+            add_variant(source, prop, value, default.as_deref(), node.as_deref(), declarations.as_ref())?;
+        }
+        Operation::SetFixture { name, fixture } => {
+            source.fixtures = update_fixtures(&source.fixtures, |cases| {
+                let Some(NewFixture { props, slots }) = fixture else {
+                    cases.shift_remove(name);
+                    return;
+                };
+                let mut case = json!({ "props": props });
+                if let Some(slots) = slots {
+                    case["slots"] = Value::Object(slots.clone());
+                }
+                cases.insert(name.clone(), case);
+            })?;
+        }
+        Operation::Create { .. } | Operation::SetType { .. } => return fail("This operation is not of a component."),
+    }
+    Ok(())
+}
+
+fn update_root(html: &str, update: impl FnOnce(&mut ElementNode) -> Result<(), Problem>) -> Result<String, Problem> {
+    let mut nodes = parse(html)?;
+    update(find_root(&mut nodes)?)?;
+    Ok(serialize(&nodes))
+}
+
+fn find_root(nodes: &mut [Node]) -> Result<&mut ElementNode, TreeError> {
+    let roots = nodes.iter_mut().filter_map(|node| if let Node::Element(element) = node { Some(element) } else { None });
+    let mut roots = roots.filter(|element| element.attribute("component").is_some());
+    roots.next().ok_or_else(|| TreeError::new("The file has no <template component=\"…\">."))
+}
+
+fn set_attribute(element: &mut ElementNode, name: &str, value: Option<&NewValue>) -> Result<(), Problem> {
+    let index = element.attributes.iter().position(|attribute| attribute.name == name);
+    let Some(value) = value else {
+        let Some(index) = index else { return fail(format!("<{}> has no attribute \"{name}\".", element.name)) };
+        element.attributes.remove(index);
+        return Ok(());
+    };
+    if !is_attribute_name(name) {
+        return fail(format!("\"{name}\" is not a valid attribute name."));
+    }
+    // Keep the attribute on its line, or put it where the last one is.
+    let neighbor = index.map_or_else(|| element.attributes.last(), |index| element.attributes.get(index));
+    let raw = neighbor.and_then(|attribute| attribute.raw.as_deref()).unwrap_or_default();
+    let lead = match run(raw, is_space) {
+        0 => " ",
+        length => &raw[..length],
+    };
+    let mut attribute = Attribute { name: name.into(), value: attribute_value(value)?, raw: None, span: None };
+    attribute.raw = Some(format!("{lead}{}", print_attribute(&attribute)));
+    match index {
+        Some(index) => element.attributes[index] = attribute,
+        None => element.attributes.push(attribute),
+    }
+    Ok(())
+}
+
+fn attribute_value(value: &NewValue) -> Result<AttributeValue, Problem> {
+    let NewValue::Text(value) = value else { return Ok(AttributeValue::Bare) };
+    let inner = value.strip_prefix('{').and_then(|text| text.strip_suffix('}')).filter(|text| !text.contains(['{', '}']));
+    let Some(inner) = inner else { return Ok(AttributeValue::Static { value: value.clone() }) };
+    match parse_condition(inner) {
+        Some(condition) => Ok(AttributeValue::Expression { condition }),
+        None => fail(format!("{value} is not a property path, optionally negated.")),
+    }
+}
+
+fn set_text(root: &mut ElementNode, path: &[usize], text: &str) -> Result<(), Problem> {
+    let nodes = parse(text)?;
+    if nodes.iter().any(|node| !matches!(node, Node::Text(_) | Node::Expression(_))) {
+        return fail("setText only takes text and {expressions}. Use insert for markup.");
+    }
+    let Some((_, parent_path)) = path.split_last() else { return fail("The component needs a root element, not text.") };
+    let raw = match node_at(root, path)? {
+        Node::Element(element) => {
+            require_content(element)?;
+            if element.children.iter().any(|child| matches!(child, Node::Element(_))) {
+                let path = print_node_path(path);
+                return fail(format!("Node {path} contains elements. Set the text of one of its children, or remove them."));
+            }
+            element_at_mut(root, path)?.children = nodes;
+            return Ok(());
+        }
+        Node::Comment(_) => return fail(format!("Node {} is a comment.", print_node_path(path))),
+        Node::Text(text) => text.raw.clone().unwrap_or_default(),
+        Node::Expression(_) => String::new(),
+    };
+    // The spaces around the text stay.
+    let start = run(&raw, is_space);
+    let end = raw.trim_end_matches(is_space).len().max(start);
+    let edge = |text: &str| (!text.is_empty()).then(|| Node::Text(TextNode::plain(text)));
+    let replacement = edge(&raw[..start]).into_iter().chain(nodes).chain(edge(&raw[end..]));
+    let parent = element_at_mut(root, parent_path)?;
+    let at = crate::tree::child_at(parent, path[path.len() - 1]).ok_or_else(|| Problem("There is no such node.".into()))?;
+    parent.children.splice(at..=at, replacement);
+    Ok(())
+}
+
+/// Sets declarations of one rule, and creates it if needed. `None` removes one.
+pub fn set_style(css: &str, selector: &str, media: Option<&str>, declarations: &Declarations) -> Result<String, Problem> {
+    let only = Stylesheet::parse(&format!("{selector}{{}}"))?;
+    if !matches!(&only.root.nodes[..], [node] if node.selector().is_some() && node.nodes().is_empty()) {
+        return fail(format!("\"{selector}\" is not one selector."));
+    }
+    if let Some(media) = media
+        && media.contains(['{', '}', ';'])
+    {
+        return fail(format!("\"{media}\" is not a media query."));
+    }
+    let mut sheet = Stylesheet::parse(css)?;
+    let name = collapse(selector);
+    let is_rule = |node: &CssNode| node.selector().is_some_and(|selector| collapse(selector) == name);
+    let media_at = media.map(|media| media_block(&mut sheet, media, &is_rule));
+    let container = match media_at {
+        Some(at) => sheet.root.nodes[at].block.get_or_insert_default(),
+        None => &mut sheet.root,
+    };
+
+    let mut rule = container.nodes.iter().rposition(is_rule);
+    let mut is_new = false;
+    let indent = if media_at.is_some() { "\n  " } else { "\n" };
+    for (property, value) in declarations {
+        let nodes = rule.and_then(|at| container.nodes[at].block.as_mut()).map(|block| &mut block.nodes);
+        let existing = nodes.as_ref().and_then(|nodes| nodes.iter().rposition(|node| node.as_declaration().is_some_and(|(name, _)| name == property)));
+        let Some(value) = value else {
+            let (Some(nodes), Some(existing)) = (nodes, existing) else { return fail(format!("\"{selector}\" does not set \"{property}\".")) };
+            nodes.remove(existing);
+            continue;
+        };
+        let text = trim(value);
+        let short = text.strip_suffix("!important");
+        let (text, is_important) = (short.map_or(text, |text| text.trim_end_matches(is_space)), short.is_some());
+        if let (Some(nodes), Some(existing)) = (nodes, existing) {
+            if let Kind::Declaration { value, important, .. } = &mut nodes[existing].kind {
+                value.set(text);
+                *important = is_important;
+            }
+            continue;
+        }
+        let at = *rule.get_or_insert_with(|| {
+            is_new = true;
+            let mut node = CssNode::rule(&name);
+            node.before = Some(if media_at.is_none() && container.nodes.is_empty() { String::new() } else { indent.into() });
+            node.between = Some(" ".into());
+            node.block = Some(Block { nodes: Vec::new(), after: Some(indent.into()), semicolon: Some(true) });
+            container.append(node);
+            container.nodes.len() - 1
+        });
+        let mut declaration = CssNode::declaration(property, text, is_important);
+        if is_new {
+            declaration.before = Some(format!("{indent}  "));
+        }
+        container.nodes[at].block.get_or_insert_default().append(declaration);
+    }
+
+    let is_empty = |node: &CssNode| node.nodes().is_empty();
+    match (media_at, rule) {
+        (Some(media_at), rule) => {
+            if let (Some(rule), Some(block)) = (rule, &mut sheet.root.nodes[media_at].block)
+                && is_empty(&block.nodes[rule])
+            {
+                block.nodes.remove(rule);
+            }
+            if is_empty(&sheet.root.nodes[media_at]) {
+                sheet.remove(media_at);
+            }
+        }
+        (None, Some(rule)) if is_empty(&sheet.root.nodes[rule]) => drop(sheet.remove(rule)),
+        _ => {}
+    }
+
+    let result = sheet.to_string();
+    // Values are printed as given: make sure that none of them closed the rule.
+    for (property, value) in declarations {
+        if let Some(value) = value
+            && !is_one_declaration(property, value)?
+        {
+            return fail(format!("\"{property}: {value}\" is not one CSS declaration."));
+        }
+    }
+    Stylesheet::parse(&result)?;
+    Ok(if result.is_empty() || result.ends_with('\n') { result } else { result + "\n" })
+}
+
+/// Where the `@media` rule for a query is, after creating it if needed.
+fn media_block(sheet: &mut Stylesheet, media: &str, is_rule: &impl Fn(&CssNode) -> bool) -> usize {
+    let query = collapse(media);
+    let nodes = &sheet.root.nodes;
+    let is_media = |node: &CssNode| node.as_at_rule().is_some_and(|(name, params)| name == "media" && collapse(params) == query);
+    // A new rule only wins over the one for every width if it goes after it.
+    let plain = nodes.iter().rposition(is_rule);
+    let is_after = |at: usize| plain.is_none_or(|plain| at > plain);
+    let blocks: Vec<usize> = (0..nodes.len()).filter(|at| is_media(&nodes[*at])).collect();
+    let found = blocks.iter().find(|at| nodes[**at].nodes().iter().any(is_rule)).or_else(|| blocks.iter().rfind(|at| is_after(**at)));
+    if let Some(at) = found {
+        return *at;
+    }
+    let mut node = CssNode::at_rule("media", &query, Vec::new());
+    node.before = Some("\n".into());
+    node.between = Some(" ".into());
+    if let Some(block) = &mut node.block {
+        block.after = Some("\n".into());
+    }
+    // And before the ones for narrower screens, which have to win over it.
+    let is_narrower = |node: &CssNode, limit: f64| {
+        node.as_at_rule().is_some_and(|(name, params)| name == "media" && width_limit(params).is_some_and(|narrow| narrow < limit))
+    };
+    let narrower = width_limit(media).and_then(|limit| (0..nodes.len()).find(|at| is_after(*at) && is_narrower(&nodes[*at], limit)));
+    if let Some(at) = narrower {
+        if at == 0 {
+            node.before = Some(String::new());
+            sheet.root.nodes[0].before = sheet.root.nodes.get(1).and_then(|next| next.before.clone());
+        }
+        sheet.root.nodes.insert(at, node);
+        return at;
+    }
+    if nodes.is_empty() {
+        node.before = Some(String::new());
+    }
+    sheet.root.append(node);
+    sheet.root.nodes.len() - 1
+}
+
+fn add_prop(source: &mut ComponentSource, name: &str, kind: &str, optional: bool, default: Option<&Literal>, fixture: Option<&Value>) -> Result<(), Problem> {
+    let default = default.map_or(String::new(), |default| match default {
+        Literal::Text(text) => format!(" = '{text}'"),
+        Literal::Number(number) => format!(" = {}", crate::json::print_number(*number)),
+        Literal::Flag(flag) => format!(" = {flag}"),
+    });
+    let text = format!("{name}{}: {kind}{default}", if optional { "?" } else { "" });
+    let mut props = parse_props(&text)?;
+    let (Some(prop), true) = (props.pop(), props.is_empty()) else { return fail(format!("\"{text}\" is not one prop.")) };
+    let name = prop.name.clone();
+    let is_required = !prop.optional && prop.default.is_none();
+    let html = update_props(&source.html, |props| {
+        props.push(prop);
+        Ok(())
+    })?;
+    if is_required {
+        let Some(value) = fixture else {
+            return fail(format!("\"{name}\" is required: give \"fixture\", its value in the existing fixtures."));
+        };
+        source.fixtures = update_fixtures(&source.fixtures, |cases| {
+            for props in cases.values_mut().filter_map(|case| case.get_mut("props")).filter_map(Value::as_object_mut) {
+                props.entry(&name).or_insert_with(|| value.clone());
+            }
+        })?;
+    }
+    source.html = html;
+    Ok(())
+}
+
+fn add_variant(
+    source: &mut ComponentSource,
+    name: &str,
+    value: &str,
+    default: Option<&str>,
+    node: Option<&[usize]>,
+    declarations: Option<&Declarations>,
+) -> Result<(), Problem> {
+    if !is_camel_case(name) {
+        return fail(format!("\"{name}\" must be camelCase."));
+    }
+    if value.is_empty() || !value.chars().all(crate::text::is_name) {
+        return fail(format!("\"{value}\" must be letters, digits, \"-\" or \"_\"."));
+    }
+    let html = update_props(&source.html, |props| {
+        let Some(existing) = props.iter_mut().find(|prop| prop.name == name) else {
+            let Some(default) = default else { return fail(format!("There is no prop \"{name}\": give \"default\" to create it.")) };
+            let mut values = vec![default.to_owned()];
+            if value != default {
+                values.push(value.into());
+            }
+            props.push(Prop { name: name.into(), kind: Type::Union { values }, optional: false, default: Some(Literal::Text(default.into())) });
+            return Ok(());
+        };
+        let Type::Union { values } = &mut existing.kind else { return fail(format!("\"{name}\" is not a union of strings.")) };
+        if values.iter().any(|other| other == value) {
+            return fail(format!("\"{name}\" already has the value \"{value}\"."));
+        }
+        values.push(value.into());
+        if let Some(default) = default {
+            existing.default = Some(Literal::Text(default.into()));
+        }
+        Ok(())
+    })?;
+
+    let mut nodes = parse(&html)?;
+    let root = find_root(&mut nodes)?;
+    let is_bound = |attribute: &Attribute| {
+        attribute.name.starts_with("data-")
+            && matches!(&attribute.value, AttributeValue::Expression { condition } if !condition.negated && condition.path == [name])
+    };
+    let first = root.children.iter().filter(|node| !crate::tree::is_space(node)).position(|node| matches!(node, Node::Element(_)));
+    let bound = if node.is_some() { None } else { find_element(root, &|element| element.attributes.iter().any(is_bound)) };
+    let Some(path) = node.map(<[usize]>::to_vec).or(bound).or(first.map(|first| vec![first])) else {
+        return fail("The component has no root element.");
+    };
+    let carrier = element_at_mut(root, &path)?;
+    let attribute = match carrier.attributes.iter().find(|attribute| is_bound(attribute)) {
+        Some(attribute) => attribute.name.clone(),
+        None => {
+            let kebab: String = name.chars().map(|c| if c.is_ascii_uppercase() { format!("-{}", c.to_ascii_lowercase()) } else { c.into() }).collect();
+            let attribute = format!("data-{kebab}");
+            set_attribute(carrier, &attribute, Some(&NewValue::Text(format!("{{{name}}}"))))?;
+            attribute
+        }
+    };
+    if let Some(declarations) = declarations {
+        let class = match carrier.attribute("class").map(|attribute| &attribute.value) {
+            Some(AttributeValue::Static { value }) => value.split(is_space).find(|class| !class.is_empty()),
+            _ => None,
+        };
+        let subject = class.map_or(carrier.name.clone(), |class| format!(".{class}"));
+        source.css = set_style(&source.css, &format!("{subject}[{attribute}='{value}']"), None, declarations)?;
+    }
+    source.html = serialize(&nodes);
+    Ok(())
+}
+
+/// The path of the first element that passes a test, each one before the ones inside it.
+fn find_element(root: &ElementNode, test: &impl Fn(&ElementNode) -> bool) -> Option<NodePath> {
+    indexed_children(root).enumerate().find_map(|(index, child)| {
+        let child = child.as_element()?;
+        if test(child) {
+            return Some(vec![index]);
+        }
+        let mut path = find_element(child, test)?;
+        path.insert(0, index);
+        Some(path)
+    })
+}
+
+fn update_props(html: &str, update: impl FnOnce(&mut Vec<Prop>) -> Result<(), Problem>) -> Result<String, Problem> {
+    update_root(html, |root| {
+        let mut props = match root.attribute("props").map(|attribute| &attribute.value) {
+            Some(AttributeValue::Static { value }) => parse_props(value)?,
+            _ => Vec::new(),
+        };
+        update(&mut props)?;
+        let text = props.iter().map(print_prop).collect::<Vec<_>>().join("; ");
+        // As a text, also when it would read as an expression.
+        set_attribute(root, "props", Some(&NewValue::Text(text)))
+    })
+}
+
+fn update_fixtures(source: &str, update: impl FnOnce(&mut Map<String, Value>)) -> Result<String, Problem> {
+    let mut cases: Value = serde_json::from_str(source).map_err(|error| Problem(format!("The fixtures are not valid JSON: {error}")))?;
+    let Some(object) = cases.as_object_mut() else { return fail("The fixtures are not an object of named cases.") };
+    update(object);
+    Ok(print_json(&cases))
+}
+
+fn set_type(source: &str, name: &str, members: &IndexMap<String, String>) -> Result<String, Problem> {
+    let lines: String = members.iter().map(|(member, kind)| format!("  {member}: {kind}\n")).collect();
+    let text = format!("export interface {name} {{\n{lines}}}");
+    if interface_ranges(&text)?.len() != 1 {
+        return fail(format!("\"{name}\" is not one interface."));
+    }
+    if let Some((start, end)) = interface_ranges(source)?.get(name) {
+        return Ok(format!("{}{text}{}", &source[..*start], &source[*end..]));
+    }
+    let source = source.trim_end_matches(is_space);
+    Ok(format!("{source}{}{text}\n", if source.is_empty() { "" } else { "\n\n" }))
+}
+
+/// One line per node with its path, for tools and people that need to address nodes.
+pub fn outline(html: &str) -> Result<String, Problem> {
+    fn visit(element: &ElementNode, path: &mut NodePath, lines: &mut Vec<String>) {
+        for (index, node) in indexed_children(element).enumerate() {
+            path.push(index);
+            push_line(node, path, lines);
+            if let Node::Element(element) = node {
+                visit(element, path, lines);
+            }
+            path.pop();
+        }
+    }
+    fn push_line(node: &Node, path: &[usize], lines: &mut Vec<String>) {
+        let mut text = String::new();
+        match node {
+            Node::Element(element) => print_open_tag(element, &mut text),
+            _ => text = serialize(std::slice::from_ref(node)),
+        }
+        lines.push(format!("{}{}  {}", "  ".repeat(path.len()), print_node_path(path), collapse(&text)));
+    }
+    let mut nodes = parse(html)?;
+    let root = find_root(&mut nodes)?;
+    let mut lines = Vec::new();
+    push_line(&Node::Element(ElementNode { children: Vec::new(), ..root.clone() }), &[], &mut lines);
+    visit(root, &mut NodePath::new(), &mut lines);
+    Ok(lines.join("\n"))
+}

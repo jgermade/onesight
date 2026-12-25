@@ -1,0 +1,34 @@
+<!-- Generated from x-compose.html. Do not edit. -->
+
+<script :setup="{ people, show, label }">
+  const XBox = await import('../x-box/x-box.html')
+</script>
+
+<div class="compose" data-c-x-compose=""
+  ><XBox></XBox
+  ><XBox>{{ show ? 'shown' : '' }}</XBox
+  ><XBox>{{ label }}</XBox
+  ><XBox><template :slot.icon></template></XBox
+  ><XBox><template :slot.icon
+      ><i :if="show" data-c-x-compose="">mine</i
+    ></template></XBox
+  ><XBox><slot.inner></slot.inner></XBox
+  ><XBox><slot>own fallback</slot></XBox
+  ><XBox
+    :open="true"
+    :count="7"
+    tone="b"
+    @toggle.stop="$emit('toggled', $event.detail ?? undefined)"
+    @step.stop="$emit('stepped', $event.detail)"
+  ><template :slot.icon><i data-c-x-compose="">mine</i> and text</template> Some <i data-c-x-compose="">content</i></XBox
+  ><Group :each="person in people" :key="person.id"
+    ><XBox :open="show" @step.stop="$emit('picked', person.id)">{{ person.name }}</XBox
+    ><XBox :each="tag in person.tags" :key="tag">{{ tag }}</XBox
+  ></Group
+></div>
+
+<template name="Group"><slot></slot></template>
+
+<style>
+.compose[data-c-x-compose] { font-size: 14px } i[data-c-x-compose] { color: purple; font-weight: bold } @media (min-width: 1px) { .compose > i[data-c-x-compose] { color: red } }
+</style>

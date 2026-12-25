@@ -1,0 +1,16 @@
+<template component="user-list" props="title: string; users: User[]; compact: boolean = false">
+  <section class="list" data-compact="{compact}">
+    <slot name="header"><h2>{title}</h2></slot>
+    <ul>
+      <template each="user of users" key="user.id">
+        <li>
+          <button type="button" on-click="select(user.id)">{user.name}</button>
+          <template if="!compact"><small>{user.email}</small></template>
+        </li>
+      </template>
+    </ul>
+    <template if="!users.length">
+      <slot name="empty">No users</slot>
+    </template>
+  </section>
+</template>

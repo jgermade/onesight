@@ -1,0 +1,90 @@
+<script :setup="{ current, isBusy }: Props" lang="ts">
+  import type { ImageGroup, SiteImage } from './images'
+
+  interface Props {
+    /** Address of the image that is shown now. */
+    current: string | undefined
+    isBusy: boolean
+  }
+
+  const AppIcon = await import('./AppIcon.html')
+  const { addressOf } = await import('./address')
+  const { choiceOf, groupImages, sizeOf } = await import('./images')
+
+  let images: readonly SiteImage[] | undefined
+  let problem: string | undefined
+  let search = ''
+  const isCurrent = ({ sizes }: ImageGroup): boolean => sizes.some(({ url }) => url === current)
+  /** The one that is shown now goes first. */
+  $: groups = $raw(groupImages(images ?? []).filter(({ name }) => name.toLowerCase().includes(search.trim().toLowerCase()))
+    .sort((a, b) => Number(isCurrent(b)) - Number(isCurrent(a))))
+  let dimensions: Record<string, string> = {}
+
+  const choose = async ({ sizes, url, isOfBrand }: ImageGroup): Promise<void> => {
+    problem = undefined
+    try {
+      if (isOfBrand) {
+        // The site needs a file of its own. The same one is not saved twice.
+        const file = await (await fetch(addressOf(url))).blob()
+        $emit('file', new File([file], decodeURIComponent(url.split('/').at(-1)!), { type: file.type }))
+      } else $emit('choose', choiceOf(await Promise.all(sizes.map(({ url }) => sizeOf(url, addressOf(url))))))
+    } catch {
+      problem = 'The browser cannot show that image.'
+    }
+  }
+  const onLoad = (event: Event, url: string): void => {
+    const { naturalWidth, naturalHeight } = event.currentTarget as HTMLImageElement
+    dimensions = { ...dimensions, [url]: `${naturalWidth} × ${naturalHeight}` }
+  }
+  const onFile = (event: Event): void => {
+    const input = event.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    if (file) $emit('file', file)
+    input.value = ''
+  }
+  const onDrop = (event: DragEvent): void => {
+    event.preventDefault()
+    event.stopPropagation()
+    const file = event.dataTransfer?.files[0]
+    if (file) $emit('file', file)
+  }
+  const onClick = (event: MouseEvent): void => {
+    // The space around it.
+    const dialog = event.currentTarget as HTMLDialogElement
+    if (event.target === dialog) dialog.close()
+  }
+  const weight = (bytes: number): string => (bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`)
+
+  await $mounted()
+  $self('dialog')?.showModal()
+  try {
+    const response = await fetch('api/images')
+    if (!response.ok) throw new Error(response.statusText)
+    images = $raw((await response.json()) as SiteImage[])
+  } catch {
+    problem = 'The images cannot be read now.'
+  }
+</script>
+
+<!-- Its keys are not for the selected element. -->
+<dialog class="images" aria-label="Choose an image" @close="$emit('close')" @keydown="$event.stopPropagation()" @click="onClick" @dragover="$event.preventDefault()" @drop="onDrop">
+  <div class="images-body">
+    <header>
+      <input type="search" aria-label="Find an image" placeholder="Find" autofocus :value="search" @input="search = $event.target.value">
+      <label class="action">{{ isBusy ? 'Adding…' : 'Add a file' }}<input type="file" accept="image/*" :disabled="isBusy" @change="onFile"></label>
+      <button type="button" class="action" @click="$event.target.closest('dialog').close()">Close</button>
+    </header>
+    <p :if="problem" class="problem" role="alert">{{ problem }}</p>
+    <ul aria-label="Images">
+      <li :each="group in groups" :key="group.url">
+        <button type="button" :aria-pressed="isCurrent(group)" :aria-label="group.name" :title="group.name" :disabled="isBusy" @click="choose(group)">
+          <span class="thumb"><img :src="addressOf(group.url)" alt="" loading="lazy" @load="onLoad($event, group.url)"></span>
+          <span class="name"><AppIcon :if="group.isOfBrand" name="brand" />{{ group.name.split('/').at(-1) }}</span>
+          <small>{{ dimensions[group.url] }} · {{ weight(group.bytes) }}{{ group.sizes.length > 1 ? ` · ${group.sizes.length} sizes` : '' }}</small>
+        </button>
+      </li>
+    </ul>
+    <p :if="images && groups.length === 0" class="note">{{ images.length === 0 ? 'The site has no images yet.' : 'No image has that name.' }}</p>
+    <p class="hint">You can also drop a file here, or on the canvas. A heavy photo is saved as WebP in two sizes.</p>
+  </div>
+</dialog>

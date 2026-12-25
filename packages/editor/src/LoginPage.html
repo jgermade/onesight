@@ -1,0 +1,109 @@
+<!-- To enter in a server, or to set it up the first time. -->
+<script :setup lang="ts">
+  const MailFields = await import('./MailFields.html')
+  const { ask, mailIn } = await import('./api')
+  const { HAS_PASSKEYS, canOffer, enterWithPasskey } = await import('./passkeys')
+
+  let step: 'setup' | 'email' | 'code' | undefined
+  let isSetup = false
+  let token = ''
+  let email = ''
+  let problem: string | undefined
+  let isBusy = false
+  let offer = new AbortController()
+
+  /** Only to a page of this server. */
+  const goOn = (): void => {
+    const next = new URL(new URLSearchParams(location.search).get('next') ?? '/', location.origin)
+    location.replace(next.origin === location.origin ? next.pathname + location.hash : '/')
+  }
+  const attempt = async (act: () => Promise<void>): Promise<void> => {
+    if (isBusy) return
+    isBusy = true
+    problem = undefined
+    try {
+      await act()
+    } catch (error) {
+      problem = (error as Error).message
+    } finally {
+      isBusy = false
+    }
+  }
+  const textIn = (event: Event, name: string): string => String(new FormData(event.target as HTMLFormElement).get(name) ?? '').trim()
+
+  const askForCode = async (): Promise<void> => {
+    step = 'code'
+    await $tick()
+    $self<HTMLInputElement>('.code')?.focus()
+  }
+
+  const setUp = (event: Event) => attempt(async () => {
+    token = textIn(event, 'token')
+    email = textIn(event, 'email')
+    await ask('api/account/setup', { token, email, mail: mailIn(event.target as HTMLFormElement) })
+    await askForCode()
+  })
+  const sendCode = (event: Event) => attempt(async () => {
+    email = textIn(event, 'email')
+    await ask('api/account/code', { email })
+    await askForCode()
+  })
+  const enter = (event: Event) => attempt(async () => {
+    const code = textIn(event, 'code')
+    await (isSetup ? ask('api/account/setup/code', { token, code }) : ask('api/account/enter', { email, code }))
+    goOn()
+  })
+  const usePasskey = () => attempt(async () => {
+    // The browser only takes one request at a time.
+    offer.abort()
+    offer = new AbortController()
+    if (await enterWithPasskey(false, offer.signal)) goOn()
+  })
+
+  await $mounted()
+  await attempt(async () => {
+    const account = await ask<{ email?: string; needsSetup?: boolean }>('api/account')
+    if (account.email) return goOn()
+    isSetup = account.needsSetup === true
+    step = isSetup ? 'setup' : 'email'
+  })
+  if (step === 'email' && (await canOffer())) {
+    // Nobody asked for it, so what fails is not told. The button is there.
+    if (await enterWithPasskey(true, offer.signal).catch(() => false)) goOn()
+  }
+</script>
+
+<div class="login">
+  <main>
+    <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+    <h1>{{ step === 'code' ? 'Look at your mail' : isSetup ? 'Set up this onesight' : 'Enter in onesight' }}</h1>
+    <form :if="step === 'setup'" class="form" aria-label="Set up" @submit.prevent="setUp">
+      <p class="hint">You will be its administrator. The code is where onesight started.</p>
+      <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+      <label>Setup code<input name="token" required autocomplete="off" autofocus></label>
+      <label>Your email<input name="email" type="email" required autocomplete="email"></label>
+      <MailFields />
+      <button type="submit" class="action primary" :disabled="isBusy">{{ isBusy ? 'Sending a code…' : 'Send me a code to try it' }}</button>
+    </form>
+    <div :elseif="step === 'email'">
+      <p class="hint">We send you a code. There are no passwords.</p>
+      <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+      <form class="form" aria-label="Enter" @submit.prevent="sendCode">
+        <label>Email<input name="email" type="email" required autocomplete="username webauthn" autofocus :value="email"></label>
+        <button type="submit" class="action primary" :disabled="isBusy">Send me a code</button>
+      </form>
+      <div :if="HAS_PASSKEYS">
+        <p class="or">or</p>
+        <button type="button" class="action wide" :disabled="isBusy" @click="usePasskey">Use a passkey</button>
+      </div>
+    </div>
+    <form :elseif="step === 'code'" class="form" aria-label="Enter with a code" @submit.prevent="enter">
+      <p class="hint">{{ isSetup ? `${email} has a code of six digits.` : `If ${email} has an account, it has a code of six digits now.` }} It lasts ten minutes.</p>
+      <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+      <label>Code<input class="code" name="code" required inputmode="numeric" pattern="\s*[0-9]{6}\s*" title="Six digits" autocomplete="one-time-code" autofocus></label>
+      <button type="submit" class="action primary" :disabled="isBusy">Enter</button>
+      <button type="button" class="action" @click="step = isSetup ? 'setup' : 'email', problem = undefined">Another email or another code</button>
+    </form>
+    <p :elseif="problem" class="alert" role="alert">{{ problem }}</p>
+  </main>
+</div>

@@ -1,0 +1,47 @@
+<script :setup="{ project, component, fixtures }: { project: CompiledProject; component: string; fixtures: Readonly<Record<string, Fixture>> }" lang="ts">
+  import type { CompiledProject, Fixture, Operation } from '@onesight/core'
+
+  $: unions = $raw((project.components.get(component)?.props ?? [])
+    .flatMap(({ name, type, default: value }) => (type.kind === 'union' ? [{ name, values: type.values, value }] : [])))
+
+  const NEW = ''
+  let chosen: string | undefined
+  const propOf = (name: string | undefined): string => (name === NEW || unions.some((union) => union.name === name) ? name! : unions[0]?.name ?? NEW)
+  $: prop = propOf(chosen)
+  let newName = 'variant'
+  let newDefault = 'default'
+  let added = ''
+
+  const capitalize = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+  const camel = (text: string): string => text.split(/[^A-Za-z0-9]+/).filter(Boolean).map((word, index) => (index ? capitalize(word) : word)).join('')
+
+  const submit = (): void => {
+    const value = added.trim()
+    const name = prop === NEW ? newName.trim() : prop
+    if (value === '' || name === '') return
+    // An example that shows it, so that it can be seen and styled.
+    const example = [camel(value), `${name}${capitalize(camel(value))}`].find((candidate) => !Object.hasOwn(fixtures, candidate))
+    const base = fixtures.default
+    const ops: Operation[] = [{ op: 'addVariant', prop: name, value, ...(prop === NEW && { default: newDefault.trim() }) }]
+    if (example && base) ops.push({ op: 'setFixture', name: example, fixture: { ...base, props: { ...base.props, [name]: value } } })
+    $emit('add', [ops, example])
+    added = ''
+  }
+</script>
+
+<section class="group">
+  <h3>Variants</h3>
+  <p :each="union in unions" :key="union.name" class="union"><span>{{ union.name }}</span> {{ union.values.join(', ') }}</p>
+  <form class="variant" aria-label="Add variant" @submit.prevent="submit">
+    <label :if="unions.length > 0">Property
+      <select :value="prop" @change="chosen = $event.target.value">
+        <option :each="union in unions" :key="union.name" :value="union.name">{{ union.name }}</option>
+        <option value="">New property</option>
+      </select>
+    </label>
+    <label :if="prop === NEW">Name <input :value="newName" autocomplete="off" spellcheck="false" @input="newName = $event.target.value"></label>
+    <label :if="prop === NEW">Default <input :value="newDefault" autocomplete="off" spellcheck="false" @input="newDefault = $event.target.value"></label>
+    <label>Value <input :value="added" autocomplete="off" spellcheck="false" placeholder="featured" @input="added = $event.target.value"></label>
+    <button type="submit" class="action">Add variant</button>
+  </form>
+</section>

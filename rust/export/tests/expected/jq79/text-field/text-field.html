@@ -1,0 +1,39 @@
+<!-- Generated from text-field.html. Do not edit. -->
+
+<script :setup="{ id, label, value, error, required = false }"></script>
+
+<div class="field" data-c-text-field=""
+  ><label :for="id" data-c-text-field="">{{ label }} <span :if="required" class="mark" data-c-text-field="">(required)</span></label
+  ><input
+    :id="id"
+    type="text"
+    :value="value"
+    :required="required"
+    @input="$emit('change', $event.currentTarget.value)"
+    @blur="$emit('leave')"
+    data-c-text-field=""
+  ><p :if="error" class="error" role="alert" data-c-text-field="">{{ error }}</p
+  ><slot.hint :if="!error"></slot.hint
+></div>
+
+<style>
+.field[data-c-text-field] {
+  display: grid;
+  gap: var(--space-1);
+  color: var(--color-text);
+  font-family: var(--font);
+}
+.field input[data-c-text-field] {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  padding: var(--space-2);
+  font: inherit;
+}
+.mark[data-c-text-field] {
+  color: var(--color-muted);
+}
+.error[data-c-text-field] {
+  margin: 0;
+  color: var(--color-danger);
+}
+</style>

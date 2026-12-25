@@ -1,0 +1,18 @@
+---
+// Generated from tab-bar.html. Do not edit.
+import type { Tab } from '../types'
+import './tab-bar.css'
+
+interface Props {
+  label: string
+  tabs: Tab[]
+  orientation?: 'horizontal' | 'vertical'
+}
+
+const { label, tabs, orientation = 'horizontal' } = Astro.props
+---
+
+<nav class="tabs" aria-label={label} data-orientation={orientation} data-c-tab-bar=""
+  >{tabs.map((tab) => <button type="button" class="tab" aria-pressed={String(tab.active)} data-c-tab-bar="">{tab.label}{' '}{tab.badge ? <span class="badge" data-c-tab-bar="">{tab.badge}</span> : null}</button>)
+  }<slot name="actions"></slot
+></nav>

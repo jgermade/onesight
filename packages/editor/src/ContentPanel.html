@@ -1,0 +1,53 @@
+<script :setup="{ node, path, project }: { node: Node; path: NodePath; project: CompiledProject | undefined }" lang="ts">
+  import type { CompiledProject, Node, NodePath } from '@onesight/core'
+
+  const AddPair = await import('./AddPair.html')
+  const ValueField = await import('./ValueField.html')
+  const { BOOLEAN_ATTRIBUTES } = await import('@onesight/core')
+  const { textOf, textSource } = await import('./tree')
+
+  $: text = textOf(node)
+  $: signature = node.type === 'element' && node.name.includes('-') ? $raw(project?.components.get(node.name)?.props) : undefined
+
+  const attributesOf = (from: Node, props: typeof signature) => (from.type !== 'element' ? [] : from.attributes.map(({ name, value }) => {
+    const type = props?.find((prop) => prop.name === name)?.type
+    const { condition } = value.kind === 'expression' ? value : { condition: undefined }
+    return {
+      name,
+      isBare: value.kind === 'bare',
+      value: condition ? `{${condition.negated ? '!' : ''}${condition.path.join('.')}}` : value.kind === 'static' ? value.value : '',
+      options: type?.kind === 'union' ? type.values : undefined,
+    }
+  }))
+  $: attributes = $raw(attributesOf(node, signature))
+  $: unused = $raw((signature ?? []).map(({ name }) => name).filter((name) => !attributes.some((attribute) => attribute.name === name)))
+
+  const setText = (value: string): void => {
+    $emit('change', [{ op: 'setText', node: path, text: textSource(value) }])
+  }
+  const setAttribute = (name: string, value: string | true | null): void => {
+    $emit('change', [{ op: 'setAttr', node: path, name, value }])
+  }
+  const addAttribute = ([name, value]: [string, string]): void => {
+    const isBoolean = BOOLEAN_ATTRIBUTES.has(name) ||
+      signature?.some((prop) => prop.name === name && prop.type.kind === 'boolean') === true
+    setAttribute(name, value === '' && isBoolean ? true : value)
+  }
+</script>
+
+<section :if="text !== undefined" class="group">
+  <h3>Text</h3>
+  <ValueField label="Content" look="stacked content" :now="text" :multiline="true" @commit="setText($event.detail)" />
+  <p class="hint">Write {name} to show a property.</p>
+</section>
+<section :if="node.type === 'element'" class="group">
+  <h3>{{ signature ? 'Properties' : 'Attributes' }}</h3>
+  <div :each="attribute in attributes" :key="attribute.name" class="removable">
+    <ValueField
+      :label="attribute.name" :now="attribute.value" :options="attribute.options"
+      :placeholder="attribute.isBare ? 'on' : undefined" @commit="setAttribute(attribute.name, $event.detail)"
+    />
+    <button type="button" :aria-label="`Remove ${attribute.name}`" @click="setAttribute(attribute.name, null)">×</button>
+  </div>
+  <AddPair title="Add attribute" :names="unused" @add="addAttribute($event.detail)" />
+</section>

@@ -1,0 +1,20 @@
+{
+  "name": "@onesight/core",
+  "version": "0.0.0",
+  "private": true,
+  "license": "(MIT OR Apache-2.0)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "imports": {
+    "#wasm": {
+      "onesight-inline": "./src/wasm/inline.ts",
+      "browser": "./src/wasm/browser.ts",
+      "default": "./src/wasm/node.ts"
+    }
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json"
+  }
+}

@@ -1,0 +1,1 @@
+dt, :global(dt:is([data-c-x-terms='blocks'] *)) { color: red } dd > a, :global(dd > a:is([data-c-x-terms='blocks'] *)) { color: teal }

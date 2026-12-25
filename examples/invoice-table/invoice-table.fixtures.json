@@ -1,0 +1,32 @@
+{
+  "default": {
+    "props": {
+      "total": "1,350.00 €",
+      "lines": [
+        { "id": "l1", "concept": "Design", "quantity": 3, "amount": "900.00 €" },
+        {
+          "id": "l2",
+          "concept": "Review",
+          "quantity": 1,
+          "amount": "450.00 €",
+          "note": "Remote session"
+        }
+      ]
+    }
+  },
+  "removable": {
+    "props": {
+      "total": "900.00 €",
+      "removable": true,
+      "lines": [{ "id": "l1", "concept": "Design", "quantity": 3, "amount": "900.00 €" }]
+    }
+  },
+  "empty": { "props": { "total": "0.00 €", "lines": [] } },
+  "customSlots": {
+    "props": { "total": "0.00 €", "lines": [] },
+    "slots": {
+      "caption": "<caption>Invoice 2026-041</caption>",
+      "footer": "<tr><td colspan=\"4\">Draft</td></tr>"
+    }
+  }
+}

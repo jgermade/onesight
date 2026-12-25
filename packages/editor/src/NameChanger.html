@@ -1,0 +1,71 @@
+<!-- Renames or deletes something that others use, and says first what changes with it. -->
+<script :setup="{ kind, name, what, others }: Props" lang="ts">
+  import type { NamedKind, Uses } from './project'
+
+  interface Props {
+    kind: NamedKind
+    name: string
+    what: 'rename' | 'remove'
+    /** The values that can take the place of this one. */
+    others?: readonly string[]
+  }
+
+  const { componentName } = await import('./names')
+
+  let uses: Uses | undefined
+  const list = (items: readonly string[]): string => new Intl.ListFormat('en').format(items)
+  const times = (count: number): string => (count === 1 ? 'once' : `${count} times`)
+  const reachOf = (found: Uses | undefined): string => {
+    if (!found) return ''
+    const { count, components, projects, isCopy } = found
+    if (isCopy && what === 'remove') return 'It is the one of this app. The one of the brand comes back.'
+    const where = kind === 'component' ? `Used in ${list(components)}` : `Used ${times(count)}`
+    return count === 0 ? 'Nothing uses it.' : `${where}${projects.length > 1 ? `. It is shared by ${list(projects)}` : ''}.`
+  }
+  $: reach = reachOf(uses)
+  /** A component that others use has nothing to go in its place. */
+  $: isBlocked = what === 'remove' && kind === 'component' && uses !== undefined && uses.count > 0 && !uses.isCopy
+  $: needsOther = what === 'remove' && kind === 'value' && (uses?.count ?? 0) > 0
+
+  let typed: string = name
+  const wantedOf = (text: string): string => (kind === 'component' ? componentName(text) : text === '' || text.startsWith('--') ? text : `--${text}`)
+  $: wanted = wantedOf(typed.trim())
+  let instead = ''
+  $: canChange = what === 'rename' ? wanted !== '' && wanted !== name : uses !== undefined && !isBlocked && (!needsOther || instead !== '')
+  const submit = (): void => {
+    if (!canChange) return
+    if (what === 'rename') $emit('change', { action: 'rename', kind, name, to: wanted })
+    else $emit('change', needsOther ? { action: 'replace', name, to: instead } : { action: 'remove', kind, name })
+  }
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape') return
+    event.stopPropagation()
+    $emit('cancel')
+  }
+
+  await $mounted()
+  $self('input')?.focus()
+  $self('input')?.select()
+  // Without it, the change can still be made: the server knows whether it is possible.
+  uses = await fetch(`api/uses?${new URLSearchParams({ kind, name })}`).then((response) => (response.ok ? response.json() : undefined), () => undefined)
+</script>
+
+<form class="changer" :aria-label="`${what === 'rename' ? 'Rename' : 'Delete'} ${name}`" @submit.prevent="submit" @keydown="onKeydown">
+  <input :if="what === 'rename'" :value="typed" aria-label="New name" autocomplete="off" spellcheck="false" maxlength="80" @input="typed = $event.target.value">
+  <small :if="what === 'rename' && wanted !== '' && wanted !== typed.trim()">It will be “{{ wanted }}”.</small>
+  <p class="hint">{{ reach }}{{ isBlocked ? ' Take it out of there first.' : '' }}</p>
+  <label :if="needsOther">
+    Use in its place
+    <select :value="instead" @change="instead = $event.target.value">
+      <option value="" disabled>Choose one</option>
+      <option :each="other in others" :key="other">{{ other }}</option>
+    </select>
+  </label>
+  <p :if="uses && uses.outside.length > 0 && !isBlocked" class="outside">
+    Change it by hand in {{ list(uses.outside.slice(0, 5)) }}{{ uses.outside.length > 5 ? ` and ${uses.outside.length - 5} more` : '' }}: that code is not of onesight.
+  </p>
+  <span class="buttons">
+    <button :if="!isBlocked" type="submit" class="action primary" :disabled="!canChange">{{ what === 'rename' ? 'Rename' : needsOther ? 'Replace and delete' : 'Delete' }}</button>
+    <button type="button" class="action" @click="$emit('cancel')">Cancel</button>
+  </span>
+</form>

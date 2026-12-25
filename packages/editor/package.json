@@ -1,0 +1,16 @@
+{
+  "name": "@onesight/editor",
+  "version": "0.0.0",
+  "private": true,
+  "license": "(MIT OR Apache-2.0)",
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@fontsource-variable/onest": "5.3.2",
+    "@onesight/core": "0.0.0",
+    "@onesight/render": "0.0.0"
+  }
+}

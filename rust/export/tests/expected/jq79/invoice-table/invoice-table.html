@@ -1,0 +1,68 @@
+<!-- Generated from invoice-table.html. Do not edit. -->
+
+<script :setup="{ lines, total, removable = false }">
+  const AppButton = await import('../app-button/app-button.html')
+</script>
+
+<table class="invoice" data-c-invoice-table=""
+  ><template is="slot.caption"></template
+  ><thead data-c-invoice-table=""
+    ><tr data-c-invoice-table=""
+      ><th scope="col" data-c-invoice-table="">Concept</th
+      ><th scope="col" class="number" data-c-invoice-table="">Quantity</th
+      ><th scope="col" class="number" data-c-invoice-table="">Amount</th
+      ><th :if="removable" scope="col" data-c-invoice-table="">Actions</th
+    ></tr
+  ></thead
+  ><tbody data-c-invoice-table=""
+    ><template :each="line in lines" :key="line.id"
+      ><tr data-c-invoice-table=""
+        ><td data-c-invoice-table="">{{ line.concept }}</td
+        ><td class="number" data-c-invoice-table="">{{ line.quantity }}</td
+        ><td class="number" data-c-invoice-table="">{{ line.amount }}</td
+        ><td :if="removable" data-c-invoice-table=""
+          ><AppButton variant="secondary" size="sm" @press.stop="$emit('remove', line.id)">Remove</AppButton
+        ></td
+      ></tr
+      ><tr :if="line.note" class="note" data-c-invoice-table=""
+        ><td colspan="4" data-c-invoice-table="">{{ line.note }}</td
+      ></tr
+    ></template
+    ><template is="slot.empty" :if="!lines.length"
+      ><tr data-c-invoice-table=""
+        ><td colspan="4" data-c-invoice-table="">No lines</td
+      ></tr
+    ></template
+  ></tbody
+  ><tfoot data-c-invoice-table=""
+    ><template is="slot.footer"
+      ><tr data-c-invoice-table=""
+        ><th scope="row" colspan="2" data-c-invoice-table="">Total</th
+        ><td class="number" data-c-invoice-table="">{{ total }}</td
+        ><td :if="removable" data-c-invoice-table=""></td
+      ></tr
+    ></template
+  ></tfoot
+></table>
+
+<style>
+.invoice[data-c-invoice-table] {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--color-text);
+  font-family: var(--font);
+}
+.invoice th[data-c-invoice-table],
+.invoice td[data-c-invoice-table] {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  text-align: start;
+}
+.invoice .number[data-c-invoice-table] {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.invoice .note td[data-c-invoice-table] {
+  color: var(--color-muted);
+}
+</style>

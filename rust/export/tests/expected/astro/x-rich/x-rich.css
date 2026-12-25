@@ -1,0 +1,2 @@
+/* Generated from x-rich.css. Do not edit. */
+.rich em:is([data-c-x-rich], [data-c-x-rich='rich'] *) { color: red } .title > strong:is([data-c-x-rich], [data-c-x-rich='rich'] *), h3 a:is([data-c-x-rich], [data-c-x-rich='rich'] *):hover, .rich a:is([data-c-x-rich], [data-c-x-rich='rich'] *) { color: green; letter-spacing: 2px } em:is([data-c-x-rich], [data-c-x-rich='rich'] *)::after { content: '!' }

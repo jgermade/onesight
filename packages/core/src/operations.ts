@@ -1,0 +1,65 @@
+import type { NodePath } from './tree.js'
+import type { Literal } from './types.js'
+
+/**
+ * Changes to a component. In a list, every path refers to the document as the
+ * previous operations left it.
+ */
+export type Operation =
+  /** Creates the component. `html` is its root element. */
+  | { readonly op: 'create'; readonly html: string }
+  /** Inserts markup before the child at `index`; at the end when it is omitted. */
+  | { readonly op: 'insert'; readonly parent: NodePath; readonly index?: number | undefined; readonly html: string }
+  /** `parent` and `index` refer to the document before the move. */
+  | { readonly op: 'move'; readonly node: NodePath; readonly parent: NodePath; readonly index?: number | undefined }
+  | { readonly op: 'remove'; readonly node: NodePath }
+  /** `"{path}"` binds an expression, `true` writes the bare name and `null` removes it. */
+  | { readonly op: 'setAttr'; readonly node: NodePath; readonly name: string; readonly value: string | true | null }
+  /** Replaces a text or expression node, or the whole text of an element. */
+  | { readonly op: 'setText'; readonly node: NodePath; readonly text: string }
+  /** `null` removes the declaration. `media` is the query of an `@media` rule. */
+  | {
+      readonly op: 'setStyle'
+      readonly selector: string
+      readonly media?: string | undefined
+      readonly declarations: Readonly<Record<string, string | null>>
+    }
+  /** `fixture` is the value given to the cases that lack a required prop. */
+  | {
+      readonly op: 'addProp'
+      readonly name: string
+      readonly type: string
+      readonly optional?: boolean | undefined
+      readonly default?: Literal | undefined
+      readonly fixture?: unknown
+    }
+  /**
+   * Adds a value to a string union prop, creating the prop (which then needs
+   * `default`) and its `data-*` attribute on `node`, the root by default.
+   */
+  | {
+      readonly op: 'addVariant'
+      readonly prop: string
+      readonly value: string
+      readonly default?: string | undefined
+      readonly node?: NodePath | undefined
+      readonly declarations?: Readonly<Record<string, string | null>> | undefined
+    }
+  /** Creates or replaces a fixture case; `null` removes it. */
+  | {
+      readonly op: 'setFixture'
+      readonly name: string
+      readonly fixture: {
+        readonly props: Readonly<Record<string, unknown>>
+        readonly slots?: Readonly<Record<string, string>> | undefined
+      } | null
+    }
+  /** Creates or replaces a shared type. A member name ending in `?` is optional. */
+  | { readonly op: 'setType'; readonly name: string; readonly members: Readonly<Record<string, string>> }
+
+export class OperationError extends Error {
+  constructor(readonly index: number, message: string) {
+    super(message)
+    this.name = 'OperationError'
+  }
+}

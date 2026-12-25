@@ -1,0 +1,55 @@
+<!-- What the project shares with others: its brand. -->
+<script :setup="{ brand, component, isBusy }: { brand: Brand | undefined; component: string | undefined; isBusy: boolean }" lang="ts">
+  import type { Brand } from './project'
+
+  const { addressOf } = await import('./address')
+  const AppIcon = await import('./AppIcon.html')
+
+  let name = ''
+  let isNaming = false
+  let found: readonly { name: string; path: string }[] = []
+  const find = async (now: Brand | undefined): Promise<void> => {
+    if (now) return
+    // Without the list, one can still be created.
+    found = await fetch('api/brands').then((response) => (response.ok ? response.json() : []), () => [])
+  }
+  $: find(brand)
+
+  const startNaming = async (): Promise<void> => {
+    isNaming = true
+    await $tick()
+    $self<HTMLInputElement>('form input')?.focus()
+  }
+  const onFile = (event: Event): void => {
+    const input = event.currentTarget as HTMLInputElement
+    const file = input.files?.[0]
+    if (file) $emit('logo', file)
+    input.value = ''
+  }
+</script>
+
+<section :if="brand" class="group brand" aria-label="Brand">
+  <div class="title">
+    <h3><AppIcon name="brand" />{{ brand.name }}</h3>
+    <label class="adder">{{ isBusy ? 'Adding…' : 'Add a logo' }}<input type="file" accept="image/*" :disabled="isBusy" @change="onFile"></label>
+  </div>
+  <ul :if="brand.images.length > 0" class="logos" aria-label="Images of the brand">
+    <li :each="url in brand.images" :key="url"><img :src="addressOf(url)" :alt="decodeURIComponent(url.split('/').at(-1) ?? '')"></li>
+  </ul>
+  <p class="hint">What has <AppIcon name="brand" /> is of the brand: a change in it is for all of its apps.</p>
+  <div :if="component" class="sharing">
+    <span><b>{{ component }}</b> {{ brand.components.includes(component) ? 'is of the brand.' : 'is only in this app.' }}</span>
+    <button :if="brand.components.includes(component)" type="button" class="action" @click="$emit('act', { action: 'copy', component })">Make a copy only for this app</button>
+    <button :else type="button" class="action" @click="$emit('act', { action: 'share', component })">Share it with the brand</button>
+  </div>
+</section>
+<section :else class="group brand" aria-label="Brand">
+  <div class="title"><h3>Brand</h3></div>
+  <p class="hint">Apps of one brand share its values, logos and components.</p>
+  <button :each="known in found" :key="known.path" type="button" class="action" :title="known.path" @click="$emit('act', { action: 'use', path: known.path })">Use {{ known.name }}</button>
+  <form :if="isNaming" class="naming" aria-label="New brand" @submit.prevent="$emit('act', { action: 'create', name })">
+    <input :value="name" aria-label="Name of the brand" placeholder="Name of the brand" autocomplete="off" @input="name = $event.target.value">
+    <button type="submit" class="action" :disabled="name.trim() === ''">Create</button>
+  </form>
+  <button :else type="button" class="action" @click="startNaming()">Create a brand</button>
+</section>

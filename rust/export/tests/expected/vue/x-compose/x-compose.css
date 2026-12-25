@@ -1,0 +1,1 @@
+.compose { font-size: 14px } i { color: purple; font-weight: bold } @media (min-width: 1px) { .compose > i { color: red } }

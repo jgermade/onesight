@@ -1,0 +1,20 @@
+{
+  "name": "@onesight/render",
+  "version": "0.0.0",
+  "private": true,
+  "license": "(MIT OR Apache-2.0)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "check": "tsc -p tsconfig.json",
+    "build": "node build-page.js"
+  },
+  "dependencies": {
+    "@onesight/core": "0.0.0"
+  },
+  "devDependencies": {
+    "@a11y-checker/sdk": "^0.2.5"
+  }
+}

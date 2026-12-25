@@ -1,0 +1,173 @@
+<script :setup="{ node, element, root, css, tokens, rendered, rule, media }: Props" lang="ts">
+  import type { Node, StyleRule } from '@onesight/core'
+  import type { Offered, ValueKind } from './design'
+  import type { Rendered } from './rendered'
+  import type { Target } from './rules'
+  import type { StyleGroup } from './styles'
+
+  interface Props {
+    node: Node & { type: 'element' }
+    /** The element in the canvas. */
+    element: Element
+    root: Node | undefined
+    css: string
+    tokens: string
+    rendered: Rendered
+    /** The rule chosen for the element, here or in the canvas. */
+    rule: string | undefined
+    /** Query for the changes, if they are not for every width. */
+    media: string | undefined
+  }
+
+  const AddPair = await import('./AddPair.html')
+  const BoxDrawing = await import('./BoxDrawing.html')
+  const ChoiceField = await import('./ChoiceField.html')
+  const ValueField = await import('./ValueField.html')
+  const { styleRules } = await import('@onesight/core')
+  const { offeredFor } = await import('./design')
+  const { keyOf, ownSelector, ruleGiving } = await import('./rules')
+  const every = $raw((await import('./styles')).STYLE_GROUPS)
+  const { classesOf } = await import('./tree')
+
+  /** `:hover` and the like cannot match now, but their rules are for this element. */
+  const matches = (selector: string): boolean => {
+    try {
+      return element.matches(selector.replace(/:{1,2}(?:hover|focus-visible|focus-within|focus|active|before|after|placeholder)\b/g, '') || '*')
+    } catch {
+      return false
+    }
+  }
+
+  $: rules = $raw(styleRules(css).filter(({ selector }) => matches(selector)))
+  $: suggestion = ownSelector(node, root)
+  /** The plain look, not the one of a variant or a state. */
+  $: plain = $raw(rules.findLast(({ selector, media }) => media === undefined && !/[[:]/.test(selector)))
+  $: narrow = media === undefined ? undefined : $raw({ selector: plain?.selector ?? suggestion, media })
+
+  const targetsOf = (known: readonly StyleRule[], own: string, small: Target | undefined): Target[] => {
+    const quotes = (selector: string): string => selector.replaceAll('"', "'")
+    const taken = new Set(known.filter(({ media }) => media === undefined).map(({ selector }) => quotes(selector)))
+    // Its plain look, and the one of each variant that the example shows.
+    const variants = node.attributes.flatMap(({ name, value }) => {
+      const shown = name.startsWith('data-') && value.kind === 'expression' ? element.getAttribute(name) : null
+      return shown === null || !/^[\w-]+$/.test(shown) ? [] : [`${own}[${name}='${shown}']`]
+    })
+    const added = small && !known.some((candidate) => keyOf(candidate) === keyOf(small)) ? [small] : []
+    return [...known, ...added, ...[own, ...classesOf(node).slice(1).map((name) => `.${name}`), ...variants].filter((selector) => !taken.has(selector)).map((selector) => ({ selector }))]
+  }
+  $: targets = $raw(targetsOf(rules, suggestion, narrow))
+
+  const isNew = (option: Target): boolean => !(rules as readonly Target[]).includes(option)
+
+  let chosen: string | undefined = rule
+  const follow = (key: string | undefined): void => { if (key !== undefined) chosen = key }
+  $: follow(rule)
+  $: target = $raw(targets.find((candidate) => keyOf(candidate) === chosen) ?? narrow ?? plain ?? { selector: suggestion })
+  $: targetKey = keyOf(target)
+  $: current = $raw(rules.find((candidate) => keyOf(candidate) === targetKey))
+  $: affected = rendered.matching(target.selector).length
+
+  $: computedStyle = element.ownerDocument.defaultView!.getComputedStyle(element)
+  /** What the element has now, which is another after each change. */
+  const shownOf = (property: string, ..._: readonly unknown[]): string => computedStyle.getPropertyValue(property)
+  const offeredNow = (kind: ValueKind | undefined, ..._: readonly unknown[]): readonly Offered[] => (kind ? $raw(offeredFor(kind, tokens, computedStyle)) : [])
+
+  const groupsOf = (rule: StyleRule | undefined, ..._: readonly unknown[]): readonly StyleGroup[] => {
+    const parent = element.parentElement
+    const outer = parent ? element.ownerDocument.defaultView!.getComputedStyle(parent).display : ''
+    const display = rule?.declarations.get('display') ?? computedStyle.display
+    return every.filter(({ when }) => {
+      if (when === 'flex' || when === 'grid') return display.includes(when)
+      return when === undefined || outer.includes(when === 'inFlex' ? 'flex' : 'grid')
+    })
+  }
+  // What is being typed for a rule is not for another one.
+  $: groups = $raw(groupsOf(current).map((group) => ({ ...group, key: `${group.name} ${targetKey}` })))
+  const othersOf = (rule: StyleRule | undefined, known: readonly StyleGroup[]): (readonly [string, string])[] => {
+    const shown = new Set(known.flatMap(({ fields }) => fields.map(({ property }) => property)))
+    return [...(rule?.declarations ?? [])].filter(([property]) => !shown.has(property))
+  }
+  $: others = $raw([{ key: targetKey, declarations: othersOf(current, groups) }])
+
+  $: isPlain = !node.attributes.some(({ name }) => name === 'class')
+  /** Whether another class would tell it apart from the other nodes with this rule. */
+  $: isShared = affected > 1 && classesOf(node).length > 0
+
+  let problem: string | undefined
+  const forget = (() => {
+    let last: string | undefined
+    // Not when the CSS arrives: it can be the one of an earlier change.
+    return (key: string): void => {
+      if (key !== last) problem = undefined
+      last = key
+    }
+  })()
+  $: forget(targetKey)
+
+  const tellWrong = (property: string, text: string): void => {
+    problem = `"${text}" is not a value for ${property}.`
+  }
+  const saveIn = ({ selector, media }: Target, declarations: Record<string, string | null>): void => {
+    problem = undefined
+    $emit('change', [{ op: 'setStyle', selector, ...(media !== undefined && { media }), declarations }])
+  }
+  const setStyle = (property: string, value: string): void => {
+    problem = undefined
+    const text = value.trim()
+    if (text === '' && !current?.declarations.has(property)) return
+    if (text !== '' && !property.startsWith('--') && !CSS.supports(property, text.replace(/\s*!important$/, ''))) return tellWrong(property, text)
+    // The rule goes away with its last declaration: keep pointing at it.
+    chosen = targetKey
+    saveIn(target, { [property]: text === '' ? null : text })
+  }
+  /** For the drawing: where the value is now, unless the user chose a rule. Another one could win. */
+  const ruleFor = (kind: 'margin' | 'padding') => {
+    if (chosen !== undefined) return { target, declarations: current?.declarations ?? new Map<string, string>() }
+    return ruleGiving({ css, element, node, root, media, rule: undefined }, (declarations) => [...declarations.keys()].some((name) => name === kind || name.startsWith(`${kind}-`)))
+  }
+  $: spaces = $raw({ margin: ruleFor('margin'), padding: ruleFor('padding') })
+
+  const choose = (event: Event): void => {
+    chosen = (event.currentTarget as HTMLSelectElement).value
+    $emit('rule', chosen)
+  }
+</script>
+
+<section class="group">
+  <h3>Styles</h3>
+  <div class="value stacked">
+    <label for="rule">Rule</label>
+    <select id="rule" :value="targetKey" @change="choose">
+      <option :each="option in targets" :key="keyOf(option)" :value="keyOf(option)">{{ keyOf(option) }}{{ isNew(option) ? ' (new)' : '' }}</option>
+    </select>
+  </div>
+  <p :if="affected > 1" class="hint">Changes {{ affected }} nodes.</p>
+  <button :if="isPlain || isShared" type="button" class="action" @click="$emit('alone')">Add a class to style it alone</button>
+  <p :if="problem" class="problem" role="alert">{{ problem }}</p>
+</section>
+<section :each="group in groups" :key="group.key" class="group" :aria-label="group.name">
+  <h4>{{ group.name }}</h4>
+  <BoxDrawing
+    :if="group.name === 'Size and spacing'" :element="element" :css="css" :spaces="spaces" :rendered="rendered" :offered="offeredNow('space', css)"
+    @change="saveIn($event.detail.target, $event.detail.declarations)" @wrong="tellWrong($event.detail.property, $event.detail.value)"
+  />
+  <div :each="field in group.fields" :key="field.property" style="display: contents">
+    <ChoiceField
+      :if="field.keywords" :property="field.property" :label="field.label" :now="current?.declarations.get(field.property) ?? ''" :options="field.keywords" :shown="computedStyle"
+      @commit="setStyle(field.property, $event.detail)"
+    />
+    <ValueField
+      :else :label="field.label" :now="current?.declarations.get(field.property) ?? ''"
+      :placeholder="shownOf(field.property, css, rendered)" :swatch="field.tokens === 'color' ? shownOf(field.property, css, rendered) : undefined"
+      :kind="field.tokens" :offered="offeredNow(field.tokens, css)" @commit="setStyle(field.property, $event.detail)"
+    />
+  </div>
+</section>
+<section :each="other in others" :key="other.key" class="group" aria-label="Other styles">
+  <h4>Other</h4>
+  <div :each="declaration in other.declarations" :key="declaration[0]" class="removable">
+    <ValueField :label="declaration[0]" :now="declaration[1]" @commit="setStyle(declaration[0], $event.detail)" />
+    <button type="button" :aria-label="`Remove ${declaration[0]}`" @click="setStyle(declaration[0], '')">×</button>
+  </div>
+  <AddPair title="Add style" @add="setStyle($event.detail[0], $event.detail[1])" />
+</section>

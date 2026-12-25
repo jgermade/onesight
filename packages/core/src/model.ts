@@ -1,0 +1,139 @@
+import type { Path } from './expression.js'
+import type { NodePath } from './tree.js'
+import type { Literal, Member, Prop, RichKind, Type } from './types.js'
+import type { ProjectDiagnostic } from './validate.js'
+
+/**
+ * The model is what the preview and every exporter work from. Whitespace is already
+ * condensed, comments are gone, and paths know their type and which steps may be
+ * missing, so that all outputs share one interpretation of the format.
+ */
+export interface ResolvedPath {
+  readonly path: Path
+  /** For each step of the path, whether its value may be missing. */
+  readonly optional: readonly boolean[]
+  readonly type: Type
+}
+
+export interface ResolvedCondition extends ResolvedPath {
+  readonly negated: boolean
+}
+
+export type ModelArgument =
+  | { readonly kind: 'path'; readonly path: ResolvedPath }
+  | { readonly kind: 'value' }
+  | { readonly kind: 'checked' }
+
+export interface ModelHandler {
+  /** DOM event, or event of the instance. */
+  readonly on: string
+  readonly emit: string
+  readonly argument?: ModelArgument
+}
+
+export type ModelValue<T> =
+  | { readonly kind: 'static'; readonly value: T }
+  | { readonly kind: 'expression'; readonly condition: ResolvedCondition }
+
+export interface ModelAttribute {
+  readonly name: string
+  /** `true` for a boolean attribute that is present. */
+  readonly value: ModelValue<string | true>
+}
+
+export interface ModelProp {
+  readonly name: string
+  readonly value: ModelValue<Literal>
+}
+
+export interface ModelFill {
+  readonly slot: string
+  readonly children: readonly ModelNode[]
+}
+
+export interface ModelElement {
+  readonly kind: 'element'
+  readonly at: NodePath
+  readonly name: string
+  readonly attributes: readonly ModelAttribute[]
+  readonly handlers: readonly ModelHandler[]
+  readonly children: readonly ModelNode[]
+}
+
+export interface ModelInstance {
+  readonly kind: 'instance'
+  readonly at: NodePath
+  readonly component: string
+  readonly props: readonly ModelProp[]
+  readonly handlers: readonly ModelHandler[]
+  readonly fills: readonly ModelFill[]
+}
+
+/**
+ * `at` is the node of the document that a node of the model comes from. It is empty for
+ * what operations cannot address: spaces between nodes, and static HTML.
+ */
+export type ModelNode =
+  | { readonly kind: 'text'; readonly at: NodePath; readonly value: string }
+  | { readonly kind: 'expression'; readonly at: NodePath; readonly path: ResolvedPath }
+  /** Text with markup. It is always the only child of an element. */
+  | { readonly kind: 'rich'; readonly at: NodePath; readonly path: ResolvedPath }
+  | ModelElement
+  | ModelInstance
+  | { readonly kind: 'if'; readonly at: NodePath; readonly condition: ResolvedCondition; readonly children: readonly ModelNode[] }
+  | {
+      readonly kind: 'each'
+      readonly at: NodePath
+      readonly variable: string
+      readonly list: ResolvedPath
+      readonly key: ResolvedPath
+      readonly children: readonly ModelNode[]
+    }
+  | { readonly kind: 'slot'; readonly at: NodePath; readonly slot: string; readonly children: readonly ModelNode[] }
+
+export interface ComponentModel {
+  readonly name: string
+  readonly props: readonly Prop[]
+  readonly slots: readonly string[]
+  readonly events: ReadonlyMap<string, Member | undefined>
+  readonly root: ModelElement
+  readonly css: string
+  /** The kinds of rich text that its elements hold. */
+  readonly rich: readonly RichKind[]
+}
+
+export interface CompiledProject {
+  readonly types: string
+  readonly typeNames: readonly string[]
+  readonly tokens: string
+  readonly components: ReadonlyMap<string, ComponentModel>
+}
+
+export type CompileResult =
+  | { readonly ok: true; readonly project: CompiledProject }
+  | { readonly ok: false; readonly diagnostics: readonly ProjectDiagnostic[] }
+
+/** Prints a path as JavaScript, with `?.` after each step that may be missing. */
+export function printAccess({ path, optional }: ResolvedPath): string {
+  return path.map((name, index) => (index === 0 ? name : `${optional[index - 1] ? '?.' : '.'}${name}`)).join('')
+}
+
+/** `user-list` → `UserList`. */
+export function pascalCase(name: string): string {
+  return name.split('-').map((part) => part[0]!.toUpperCase() + part.slice(1)).join('')
+}
+
+/** Value of the scope attribute: the kind of rich text that an element shows, because the CSS needs to know. */
+export function scopeValue({ children }: ModelElement): '' | RichKind {
+  const type = children[0]?.kind === 'rich' ? children[0].path.type : undefined
+  return type?.kind === 'rich' ? type.holds : ''
+}
+
+/** Every node, at any depth. */
+export function* walkModel(nodes: readonly ModelNode[]): Generator<ModelNode> {
+  for (const node of nodes) {
+    yield node
+    if (node.kind === 'instance') for (const fill of node.fills) yield* walkModel(fill.children)
+    else if ('children' in node) yield* walkModel(node.children)
+  }
+}

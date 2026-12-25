@@ -1,0 +1,306 @@
+# Component format
+
+Version 1. Changes to the syntax need a decision in `RECORD/`.
+
+## Files
+
+One directory per component. The file name, the directory and the `component`
+attribute are the same name.
+
+```
+components/
+├── tokens.css                  shared design tokens (CSS custom properties)
+├── types.ts                    shared data types
+└── user-list/
+    ├── user-list.html
+    ├── user-list.css
+    └── user-list.fixtures.json
+```
+
+## Example
+
+```html
+<template component="user-list" props="title: string; users: User[]; compact: boolean = false">
+  <section class="list" data-compact="{compact}">
+    <slot name="header"><h2>{title}</h2></slot>
+    <ul>
+      <template each="user of users" key="user.id">
+        <li>
+          <button type="button" on-click="select(user.id)">{user.name}</button>
+          <template if="!compact"><small>{user.email}</small></template>
+        </li>
+      </template>
+    </ul>
+    <template if="!users.length">
+      <slot name="empty">No users</slot>
+    </template>
+  </section>
+</template>
+```
+
+## Component
+
+- A file holds exactly one `<template component="…" props="…">`.
+- The name is kebab-case with at least one hyphen (`app-button`). Exporters turn it
+  into PascalCase where the framework wants it.
+- The component has exactly one root element: not text, `<slot>` or `<template>`.
+- `<script>`, `<style>`, inline `style` and native `on…` attributes are errors, and so are
+  `ref`, `v-*` and `data-c-*`, which the exported code uses.
+- `<textarea>` has no content; its text is the `value` attribute.
+
+## Props
+
+```ebnf
+props   = prop , { ";" , prop } , [ ";" ] ;
+prop    = name , [ "?" ] , ":" , type , [ "=" , literal ] ;
+type    = "string" | "number" | "boolean" | "RichText" | "RichBlocks" | union | TypeName | type , "[]" ;
+union   = string , { "|" , string } ;
+literal = string | number | "true" | "false" ;
+string  = "'" , { character } , "'" | '"' , { character } , '"' ;   (* no escapes *)
+```
+
+- Names are camelCase. A prop is required unless it has `?` or a default, not both.
+- Props, slots and exported event handlers share one namespace, because in React all
+  three are props. A prop `header` and a slot `header`, or a prop `onSelect` and an
+  event `select`, are an error.
+- `children`, `class`, `key`, `ref`, `style` and JavaScript's reserved words cannot
+  name a prop or a loop variable.
+- An array holds a primitive or a declared type, not a union.
+
+## Data types
+
+`types.ts` holds the types that props refer to, one file per project.
+
+- Only `export interface` declarations: no imports, `extends`, generics or functions.
+- Members use the prop types above and may be optional (`note?: string`).
+- A type name that is not declared there, or a path through a member that does not
+  exist (`user.emial`), is a validation error.
+
+## Expressions
+
+```ebnf
+condition = [ "!" ] , path ;
+path      = name , { "." , name } ;
+```
+
+- That is the whole language: no calls, operators, indexes or literals.
+- The first name is a prop or an `each` variable in scope.
+- A path through a missing value is `undefined`; it never throws.
+- `length` is valid on arrays and strings. Truthiness is JavaScript's: `0`, `''`,
+  `null` and `undefined` are false, and an empty array is **true** (use `users.length`).
+
+**Consequence:** nothing can be compared. "The selected tab" cannot be
+`tab.id === selected`; the data carries the answer (`tab.active`).
+See `examples/tab-bar`.
+
+## Text
+
+- `{path}` in text prints a string or number; `null` and `undefined` print nothing.
+- A `RichText` prop is a string with markup, limited to `<em>`, `<strong>`, `<br>` and
+  `<a href target rel>` without other attributes, and with `http`, `https`, `mailto`, `tel`
+  or relative addresses. `{path}` to one must be the only content of an HTML element, and it
+  cannot go in an attribute. `<`, and `&` before a letter, are written `&lt;` and `&amp;`.
+  Rules of the component that end in one of those tags (`h1 em`) reach it. Fixtures and the
+  texts of a site are checked. **Exported code writes the string as it is: never pass it
+  text written by users.**
+- A `RichBlocks` prop is for a whole text, such as an article or a legal notice. It holds `<p>`,
+  `<h2>` to `<h4>`, `<ul>`, `<ol>`, `<dl>` and `<blockquote>`, with the tags of a `RichText` and
+  `<code>` inside them, and there is no text out of a block. Everything else is as in a `RichText`,
+  and its element must be one that can hold blocks, such as a `<div>`: not a `<p>` or a heading.
+  Neither type takes a value of the other.
+- A boolean, object or array in text is a validation error: Vue prints `true` and
+  React prints nothing.
+- Literal braces are written `&#123;` and `&#125;`, and a literal `<` is `&lt;`.
+- Named references are limited to `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;` and
+  `&nbsp;`. For anything else write the character or a numeric reference.
+
+## Attributes
+
+- A value is either static or exactly one `{condition}`. Mixing (`"card {size}"`)
+  is an error; use `data-*` and CSS instead.
+- Names are the HTML names (`class`, `for`). Exporters rename them if needed.
+
+| Value | Boolean attribute (`disabled`, `checked`, …) | `data-*`, `aria-*` | Any other |
+|---|---|---|---|
+| `null`, `undefined` | absent | absent | absent |
+| `false` | absent | `"false"` | validation error |
+| `true` | present | `"true"` | validation error |
+| string, number | validation error | written | written |
+
+Boolean attributes are the HTML list plus `hidden`. Written statically, they take no
+value: `disabled="false"` is an error, because HTML reads it as disabled.
+
+An expression in `value` or `checked` is the current state of a field. A static one is
+only its initial state.
+
+## Conditionals
+
+`<template if="condition">…</template>`. There is no `else` in this version: write a
+second `if` with the negated condition.
+
+## Lists
+
+`<template each="item of path" key="item.id">…</template>`
+
+- `key` is required and starts with the loop variable; for primitives it is the variable.
+- A loop variable that shadows a name in scope is an error. There is no index.
+- `each` and `if` are not combined on one `<template>`; nest them.
+
+## Slots
+
+- `<slot></slot>` is the default slot and `<slot name="header">…</slot>` a named one.
+  Names are camelCase; children are the fallback.
+- Each name appears at most once in a component.
+- A slot inside `each` is an error. To customize rows, use a component inside the list.
+- A component cannot ask whether a slot was filled. Hide an empty wrapper with CSS
+  (`.footer:empty { display: none }`).
+- A slot that was filled never shows its fallback, even if the content renders nothing.
+- Slot content belongs to whoever writes it: the component's scoped CSS does not
+  reach it. Fallback content belongs to the component.
+
+## Events
+
+`on-<dom-event>="<component-event>(<argument>)"`
+
+- `on-click="select(user.id)"` declares that a click makes the component emit
+  `select` with that value. It says nothing about what happens next.
+- Zero or one argument: a path, or an event value. One is the limit because jq79's
+  `$emit` carries a single payload.
+- `$value` is the current value of an `input`, `textarea` or `select`, and `$checked`
+  the state of an `input`. They are valid only as an event argument.
+- `on-submit` always prevents the native submission. There are no modifiers.
+- Event names are camelCase. The payload type is inferred; two elements emitting the
+  same event must agree on it.
+
+## Composition
+
+A tag with a hyphen is an instance of the component with that name.
+
+```html
+<user-card user="{user}" compact="true" on-select="open($value)">
+  <template slot="header"><h3>{user.name}</h3></template>
+  Default slot content
+</user-card>
+```
+
+- Attributes are props, written with their declared name. Only declared props are
+  accepted: no `class` or `data-*`. A missing required prop is an error.
+- A static value is read as the prop's declared type (`compact="true"` is a boolean,
+  and so is `compact` alone).
+- `on-<component-event>` listens to the instance; `$value` is the event's argument.
+- `<template slot="name">` fills a named slot; the other children fill the default one.
+  Filling a slot the component does not declare is an error.
+- An optional value cannot be passed to a required prop.
+- Slot content is evaluated in the scope of the component that writes it, and is
+  styled by that component's CSS.
+- An unknown component, or a cycle between components, is an error. An instance
+  cannot be the root element.
+
+## Whitespace
+
+Frameworks disagree, so the format decides (these are Vue's `condense` rules):
+
+1. A run of whitespace becomes one space.
+2. Whitespace alone is dropped at the start and end of an element, and between two
+   tags when it contains a line break.
+3. Anything else is kept: `{user.name}` + line break + `<small>` has a space between.
+4. `<pre>` and `<textarea>` are left as written.
+
+This affects rendering only. The source keeps its whitespace.
+
+## Styles
+
+- `<name>.css` is plain CSS, scoped to the elements the component writes. `@keyframes`
+  are scoped too.
+- Tokens are custom properties from `tokens.css`: `var(--color-accent)`.
+- A **variant** is a prop reflected in a `data-*` attribute and matched in CSS:
+  `size: 'sm' | 'md' = 'md'`, `data-size="{size}"`, `.button[data-size='sm']`.
+
+## Fixtures
+
+Named cases; `default` is required. A case gives `props` and, optionally, `slots` as
+static HTML. Each case must satisfy the declared props, without unknown members.
+
+```json
+{
+  "default": { "props": { "title": "Team", "users": [] } },
+  "customHeader": {
+    "props": { "title": "Team", "users": [] },
+    "slots": { "header": "<h1>Everyone</h1>" }
+  }
+}
+```
+
+A value inside `props`, at any depth, may come from the texts of a site instead:
+
+```json
+{ "default": { "props": { "title": { "$content": "components/Hero.yml#title" }, "users": [] } } }
+```
+
+After `#` goes the key, with `.` between names and list indexes (`facts.0.label`). It may be
+a text, a list or an object; without `#`, it is the whole file. It must satisfy the type of
+the prop in every language. Where the files are is in `onesight.json`. Exported code has no
+trace of this: the site passes its own texts as props.
+
+## Parsing and serializing
+
+- `parse → serialize` returns the same bytes for an unmodified document: quotes,
+  whitespace, attribute order, entities and comments included.
+- After an operation, only the touched nodes are printed in canonical form.
+- HTML nesting rules are not applied. Tags close explicitly, except HTML void
+  elements; `<slot />` is an error. Names keep their case, which SVG needs.
+- Comments are kept in the document and not exported.
+
+## Exporter obligations
+
+Exporters and the preview work from the model that `compileProject` builds, which has
+whitespace, types and optional paths already resolved. `tests/parity` runs the preview,
+Vue, React, Svelte, jq79 and Astro in Chromium and compares DOM, pixels and events.
+
+| Case | Difference | What the exporter does |
+|---|---|---|
+| Whitespace | JSX drops line breaks, Svelte makes them a space, jq79 keeps all | Print text and its neighbors on one line; Svelte and jq79: break lines inside the tags |
+| `if="users.length"` | `0 && …` prints `0` in React | Ternary |
+| Path through a missing value | Throws in Vue and React | `?.` where a step is optional |
+| Missing optional boolean prop | Vue makes it `false` | Default of `undefined` |
+| Filled slot that renders nothing | Vue shows the fallback | Vue: an empty text in the slot |
+| `value` and `checked` without a listener | React warns | Empty `onChange` |
+| A slot filled with its own name | In Svelte, a snippet hides the prop of the same name | Svelte: declare the snippet before the tag |
+| `<template if>`, `<template each>` | jq79 does not render a nested `<template>` | jq79: move the directive onto each child, or a `Group` component |
+| Props named `value`, `text`, … | jq79 reads them as directives | jq79: `:props="{ value: … }"` |
+| Events of a component | In jq79 they also go up through the DOM | jq79: `.stop` where they are heard |
+| `<slot>` in `<table>` | jq79 parses as HTML, which moves it out of the table | jq79: `<template is="slot.name">`, which needs a version later than 0.9.2 |
+
+Known differences that remain. The first three are reported as warnings on export:
+
+- **Vue:** scoped styles also reach the root element of a child component.
+- **React:** `change` on a text field fires with every keystroke. Prefer `on-input`.
+- **React:** some DOM events do not exist, such as `fullscreenchange`.
+- **React:** `focus` and `blur` bubble, so on a container they also fire for its children.
+- **React:** a field with a `value` expression goes back to it if the parent does not
+  update it. In Vue and the preview the typed text stays.
+- **Svelte:** elements where HTML does not allow them, such as a `<div>` in a `<p>`, do
+  not compile.
+- **jq79:** event names are written `page-change`, because HTML does not keep their case.
+- **jq79:** each component has a box, `<c79-user-card>`, with `display: contents`. CSS that
+  depends on what is next to the root element, such as `.item + .item`, does not match.
+  Reported on export.
+- **jq79:** a slot, a component or a list of several elements in a table or a `<select>`
+  needs a version later than 0.9.2. Reported on export.
+
+- **jq79:** links in a `RichText` or a `RichBlocks` lose `target`, and their `rel` is `noopener noreferrer`.
+- **jq79:** it leaves out the `<dl>` of a `RichBlocks`, with its content. Reported on export.
+- **Astro:** the output is HTML without JavaScript, so nothing listens to the events of a
+  component. Reported on export. A script of the page can listen to the elements.
+- **Astro:** the value of a `<select>` only chooses an `<option>` with a value that is written
+  in the same component. Reported on export.
+
+## Examples
+
+| Example | Covers |
+|---|---|
+| [`app-button`](../examples/app-button/app-button.html) | Variants, default slot, boolean attribute, event without argument |
+| [`user-list`](../examples/user-list/user-list.html) | List, named slots with fallback, conditionals, event with argument |
+| [`invoice-table`](../examples/invoice-table/invoice-table.html) | Table with slots, lists and conditionals where HTML would not allow them; composition |
+| [`tab-bar`](../examples/tab-bar/tab-bar.html) | Selection without comparisons, `aria-*` |
+| [`text-field`](../examples/text-field/text-field.html) | Form value in an event, optional props |

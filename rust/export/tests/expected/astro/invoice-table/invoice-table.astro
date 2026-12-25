@@ -1,0 +1,67 @@
+---
+// Generated from invoice-table.html. Do not edit.
+import type { InvoiceLine } from '../types'
+import AppButton from '../app-button/app-button.astro'
+import './invoice-table.css'
+
+interface Props {
+  lines: InvoiceLine[]
+  total: string
+  removable?: boolean
+}
+
+const { lines, total, removable = false } = Astro.props
+---
+
+<table class="invoice" data-c-invoice-table=""
+  ><slot name="caption"></slot
+  ><thead data-c-invoice-table=""
+    ><tr data-c-invoice-table=""
+      ><th scope="col" data-c-invoice-table="">Concept</th
+      ><th scope="col" class="number" data-c-invoice-table="">Quantity</th
+      ><th scope="col" class="number" data-c-invoice-table="">Amount</th
+      >{removable ? <th scope="col" data-c-invoice-table="">Actions</th> : null
+    }</tr
+  ></thead
+  ><tbody data-c-invoice-table=""
+    >{lines.map((line) => (
+      <Fragment
+        ><tr data-c-invoice-table=""
+          ><td data-c-invoice-table="">{line.concept}</td
+          ><td class="number" data-c-invoice-table="">{line.quantity}</td
+          ><td class="number" data-c-invoice-table="">{line.amount}</td
+          >{removable ? (
+            <td data-c-invoice-table=""
+              ><AppButton variant="secondary" size="sm">
+                <Fragment>Remove</Fragment>
+              </AppButton
+            ></td>
+          ) : null
+        }</tr
+        >{line.note ? (
+          <tr class="note" data-c-invoice-table=""
+            ><td colspan="4" data-c-invoice-table="">{line.note}</td
+          ></tr>
+        ) : null
+      }</Fragment>
+    ))
+    }{!lines.length ? (
+      <Fragment
+        ><slot name="empty"
+          ><tr data-c-invoice-table=""
+            ><td colspan="4" data-c-invoice-table="">No lines</td
+          ></tr
+        ></slot
+      ></Fragment>
+    ) : null
+  }</tbody
+  ><tfoot data-c-invoice-table=""
+    ><slot name="footer"
+      ><tr data-c-invoice-table=""
+        ><th scope="row" colspan="2" data-c-invoice-table="">Total</th
+        ><td class="number" data-c-invoice-table="">{total}</td
+        >{removable ? <td data-c-invoice-table=""></td> : null
+      }</tr
+    ></slot
+  ></tfoot
+></table>

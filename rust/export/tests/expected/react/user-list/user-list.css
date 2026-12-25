@@ -1,0 +1,31 @@
+/* Generated from user-list.css. Do not edit. */
+.list[data-c-user-list] {
+  color: var(--color-text);
+  font-family: var(--font);
+}
+.list ul[data-c-user-list] {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list[data-compact='true'] ul[data-c-user-list] {
+  gap: var(--space-1);
+}
+.list li[data-c-user-list] {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+.list button[data-c-user-list] {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.list small[data-c-user-list] {
+  color: var(--color-muted);
+}
