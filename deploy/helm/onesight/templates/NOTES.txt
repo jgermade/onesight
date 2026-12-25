@@ -1,0 +1,16 @@
+onesight will be at https://{{ include "onesight.domain" . }}/
+{{- if not .Values.ingress.enabled }}
+
+There is no ingress: send that address, with its Host and with HTTPS, to the service {{ include "onesight.fullname" . }}, port {{ .Values.service.port }}.
+{{- end }}
+
+The first time, the code to make your account is here. It lasts an hour, and there is another one each time that it starts:
+
+  kubectl logs -n {{ .Release.Namespace }} deploy/{{ include "onesight.fullname" . }}
+{{- if and .Values.persistence.enabled (not .Values.persistence.existingClaim) }}
+
+Your designs and the accounts are in the volume {{ include "onesight.fullname" . }}, which stays when you uninstall it.
+{{- else if not .Values.persistence.enabled }}
+
+WARNING: there is no volume. The designs and the accounts are lost with the pod.
+{{- end }}

@@ -57,9 +57,10 @@ cargo fmt --check
 cargo test
 ```
 
-`setup.sh` installs a release, as a program or in Docker, and `tests/setup.test.ts` runs it with false commands. The workflow
+`setup.sh` installs a release, as a program, in Docker or in Kubernetes, and `tests/setup.test.ts` runs it with false commands. The workflow
 `Release` makes one: it is started by hand on `main`, raises the version of `rust/Cargo.toml`, and publishes the programs, the
-image and `setup.sh`. `docker build .` makes the image from the code.
+image, the chart and `setup.sh`. `docker build .` makes the image from the code. The chart is in `deploy/helm/onesight`; with Helm, check it with
+`helm lint --strict deploy/helm/onesight -f deploy/helm/onesight/ci/full-values.yaml`, and with `minimal-values.yaml`.
 
 Without `npm run build` the program compiles anyway, and says what it lacks when it is needed.
 `rust/export/tests/expected` has the code that the exporters must write. After a change on purpose,

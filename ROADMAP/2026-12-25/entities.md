@@ -40,5 +40,6 @@ It is the way of `deploymatic`, by the same author, so that both are installed a
 
 ## Next
 
-- A chart of Helm, for the same `--serve`.
+- A chart of Helm, for the same `--serve` (done: `deploy/helm/onesight`).
+- onesight as a dependency of a project, with `npx` or as a crate.
 - Whether the designs of a server go to git by themselves, and in whose name.

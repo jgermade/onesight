@@ -276,7 +276,8 @@ describe('images', () => {
     const box = (await preview('img').boundingBox())!
     await page.mouse.dblclick(box.x + 20, box.y + 50)
     await dialog().waitFor()
-    expect(await dialog().getByRole('listitem').count()).toBe(2)
+    // They are asked for when it opens.
+    await expect.poll(() => dialog().getByRole('listitem').count()).toBe(2)
     expect(await dialog().getByRole('button', { name: 'photos/old.svg' }).getAttribute('aria-pressed')).toBe('true')
     await dialog().getByLabel('Find an image').fill('new')
     await expect.poll(() => dialog().getByRole('listitem').count()).toBe(1)

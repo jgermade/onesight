@@ -22,8 +22,8 @@ use crate::files::{load_layers, load_project, read_brand_name};
 use crate::findings::problems_in;
 use crate::images::{ImageError, list_brand_images, list_images, save_brand_image, save_image};
 use crate::local::{
-    Access, Answer, Events, MAX_BODY, Request, Running, Service, body_of, json_of, not_found, read_json, refused, send, send_asset, send_error, send_json,
-    send_text, serve,
+    Access, Answer, Events, MAX_BODY, Request, Running, Service, beat, body_of, json_of, not_found, read_json, refused, send, send_asset, send_error,
+    send_json, send_text, serve,
 };
 use crate::mcp;
 use crate::names::{NameChange, NamedKind, uses_of};
@@ -282,7 +282,7 @@ impl Editor {
                 editor.selections.close(id);
             }
         };
-        Events { messages, on_close: Some(Box::new(on_close)) }.into_response()
+        Events { messages, on_close: Some(Box::new(on_close)), beat: beat() }.into_response()
     }
 
     /// Answers with the new state, or with `{ error }` when nothing was saved.

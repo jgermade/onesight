@@ -15,6 +15,8 @@ beforeEach(async () => {
   // What the script calls, with a note of each call. `curl` is the real one, except for asking to the program.
   await command('docker', 'echo "docker $*" >>"$HOME/calls"; [ -e "$HOME/docker" ] || exit 1; case "$1" in inspect) [ -e "$HOME/container" ] || exit 1; case "$*" in *Config.Image*) cat "$HOME/container" ;; *Mounts*) echo "$HOME/designs" ;; *PortBindings*) echo 4400/tcp ;; esac ;; esac')
   await command('systemctl', 'echo "systemctl $*" >>"$HOME/calls"; [ -e "$HOME/systemd" ]')
+  await command('helm', 'echo "helm $*" >>"$HOME/calls"; case "$1" in list) cat "$HOME/chart" 2>/dev/null ;; esac; exit 0')
+  await command('kubectl', '[ -e "$HOME/cluster" ] || exit 1; case "$1" in config) echo mine ;; logs) echo "use this code" ;; esac')
   await command('curl', 'case "$*" in *http://127.0.0.1:*) exit 0 ;; *) PATH="${PATH#*:}" exec curl "$@" ;; esac')
   await command('cosign', 'echo "cosign $1" >>"$HOME/calls"; [ ! -e "$HOME/forged" ]')
   for (const version of ['v1.0.0', 'v1.1.0']) await release(version)
@@ -116,8 +118,35 @@ describe('the container', () => {
   })
 })
 
+describe('the chart', () => {
+  const upgrade = (version: string) => `helm upgrade --install onesight oci://ghcr.io/jgermade/charts/onesight --version ${version} --namespace design --create-namespace --reset-then-reuse-values --wait --timeout 5m`
+  const helm = (...options: string[]) => setup(...options, '--method', 'helm', '--namespace', 'design')
+
+  it('is installed with its address, updated with what it had, and uninstalled', async () => {
+    await having('cluster')
+    expect((await helm('install', '--version', 'v1.0.0')).text).toContain('It needs an address')
+    await calls()
+    const { code, text } = await helm('install', '--version', 'v1.0.0', '--domain', 'design.example.com', '--ingress-class', 'nginx', '--tls-issuer', 'letsencrypt')
+    expect([code, text]).toEqual([0, expect.stringMatching(/The cluster is mine, and the namespace design\.[^]*use this code/)])
+    expect(await calls()).toContain(`${upgrade('1.0.0')} --set domain=design.example.com --set ingress.enabled=true --set ingress.className=nginx --set-string ingress.annotations.cert-manager\\.io/cluster-issuer=letsencrypt --set ingress.tlsSecret=onesight-tls\n`)
+
+    await writeFile(join(home, 'chart'), '[{"name":"onesight","namespace":"design","status":"deployed","chart":"onesight-1.0.0","app_version":"v1.0.0"}]')
+    expect((await helm('update', '--version', 'v1.1.0')).text).toContain('onesight is now v1.1.0. It was v1.0.0.')
+    expect(await calls()).toContain(`${upgrade('1.1.0')}\n`)
+    await helm('uninstall')
+    expect(await calls()).toContain('helm uninstall onesight --namespace design --wait\n')
+  })
+
+  it('needs a cluster, and names that Kubernetes takes', async () => {
+    expect((await helm('install', '--domain', 'a.example.com')).text).toContain('It needs helm and kubectl')
+    await having('cluster')
+    expect((await helm('install', '--domain', 'https://a.example.com')).text).toContain('is not a name for Kubernetes')
+    expect((await helm('install', '--domain', 'a.example.com', '--tls-secret', 'a')).text).toContain('Give --ingress-class too.')
+  })
+})
+
 it('says what is wrong in the options', async () => {
-  expect((await setup('install', '--method', 'snap')).text).toContain('The method is binary or docker.')
+  expect((await setup('install', '--method', 'snap')).text).toContain('The method is binary, docker or helm.')
   expect((await setup('install', '--port', '80;ls')).text).toContain('is not a port')
   expect((await setup('install', '--version', '../v1')).text).toContain('is not a version')
   expect((await setup('install', '--version', 'v1.0.0', '--directory', join(home, 'a$(ls)'))).text).toContain('The directory cannot have')

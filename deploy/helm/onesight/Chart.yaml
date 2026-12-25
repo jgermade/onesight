@@ -1,0 +1,10 @@
+apiVersion: v2
+name: onesight
+description: A visual editor for the components and pages of your sites, for several people, with an MCP server.
+type: application
+# The workflow of releases writes both.
+version: 0.0.0
+appVersion: "v0.0.0"
+home: https://github.com/jgermade/onesight
+sources:
+  - https://github.com/jgermade/onesight

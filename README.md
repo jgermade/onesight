@@ -12,7 +12,7 @@ assistant such as Claude can design with you in the same files.
 
 ## Install
 
-In Linux and macOS (Apple silicon), as a program or in Docker:
+In Linux and macOS (Apple silicon), as a program or in Docker, and in Kubernetes for several people:
 
 ```sh
 curl -fsSL https://github.com/jgermade/onesight/releases/latest/download/setup.sh | sh
@@ -68,5 +68,15 @@ docker run -d --name onesight --init --user "$(id -u):$(id -g)" \
   -p 127.0.0.1:4310:4310 -v ~/designs:/designs ghcr.io/jgermade/onesight /designs --serve --url https://design.example.com
 docker logs onesight   # the code of the first time
 ```
+
+In Kubernetes, with [the chart](deploy/helm/onesight/README.md), or with `setup.sh install --method helm`, which asks for what it needs:
+
+```sh
+helm install onesight oci://ghcr.io/jgermade/charts/onesight --namespace onesight --create-namespace \
+  --set domain=design.example.com --set ingress.enabled=true --set ingress.className=nginx --set ingress.tlsSecret=design-example-com-tls
+kubectl logs -n onesight deploy/onesight
+```
+
+A proxy has to let through images of up to 30 MB: in nginx, `client_max_body_size 32m`.
 
 [`STACK.md`](STACK.md) has every option, and how to build it. For agents and people who work here, the rules are in [`AGENTS.md`](AGENTS.md).

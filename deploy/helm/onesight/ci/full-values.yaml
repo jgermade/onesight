@@ -1,0 +1,30 @@
+# The checks of the chart use it: with everything.
+domain: design.example.com
+image:
+  digest: sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+imagePullSecrets:
+  - name: registry
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: 32m
+  tlsSecret: design-example-com-tls
+service:
+  annotations: {example.com/a: b}
+persistence:
+  storageClass: fast
+  subPath: designs
+  annotations: {example.com/a: b}
+podAnnotations: {example.com/a: b}
+podLabels: {team: design}
+nodeSelector: {kubernetes.io/arch: arm64}
+tolerations:
+  - {key: design, operator: Exists}
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: design, operator: Exists}

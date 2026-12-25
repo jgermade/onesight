@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tokio::time::{Interval, interval_at};
 use url::Url;
 
 use crate::site::Asset;
@@ -250,11 +251,20 @@ pub struct Events {
     pub messages: tokio::sync::mpsc::UnboundedReceiver<Bytes>,
     /// Runs when the window closes.
     pub on_close: Option<Box<dyn FnOnce() + Send>>,
+    pub beat: Interval,
+}
+
+/// Proxies close what says nothing for a minute.
+pub fn beat() -> Interval {
+    const EVERY: Duration = Duration::from_secs(25);
+    interval_at(tokio::time::Instant::now() + EVERY, EVERY)
 }
 
 impl Events {
     pub fn into_response(self) -> Response<Body> {
         let response = Response::builder().header(header::CONTENT_TYPE, "text/event-stream").header(header::CACHE_CONTROL, "no-store");
+        // Nginx keeps the messages until there are many.
+        let response = response.header("x-accel-buffering", "no");
         response.body(Body::new(self)).expect("the headers are written here")
     }
 }
@@ -264,7 +274,11 @@ impl HttpBody for Events {
     type Error = std::convert::Infallible;
 
     fn poll_frame(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Result<http_body::Frame<Bytes>, Self::Error>>> {
-        self.messages.poll_recv(context).map(|message| message.map(|message| Ok(http_body::Frame::data(message))))
+        let message = match self.messages.poll_recv(context) {
+            Poll::Pending => self.beat.poll_tick(context).map(|_| Some(Bytes::from_static(b":\n\n"))),
+            ready => ready,
+        };
+        message.map(|message| message.map(|message| Ok(http_body::Frame::data(message))))
     }
 }
 
