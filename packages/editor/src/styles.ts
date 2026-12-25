@@ -19,7 +19,7 @@ const JUSTIFY = ['start', 'center', 'end', 'space-between', 'space-around', 'spa
 
 export const STYLE_GROUPS: readonly StyleGroup[] = [
   { name: 'Layout', fields: [
-    { property: 'display', label: 'Display', keywords: ['block', 'flex', 'grid', 'inline', 'inline-block', 'inline-flex', 'inline-grid', 'none'] },
+    { property: 'display', label: 'Display', keywords: ['block', 'flex', 'grid', 'inline-block', 'none'] },
   ] },
   { name: 'Flex container', when: 'flex', fields: [
     { property: 'flex-direction', label: 'Direction', keywords: ['row', 'column', 'row-reverse', 'column-reverse'] },
@@ -62,6 +62,22 @@ export const STYLE_GROUPS: readonly StyleGroup[] = [
     { property: 'border-radius', label: 'Radius', tokens: 'other' },
   ] },
 ]
+
+/** How an option is drawn: the styles of a small box with some pieces in it. */
+export function lookOf(property: string, value: string, style: CSSStyleDeclaration): Record<string, string> {
+  if (property === 'text-align') return { display: 'grid', 'justify-items': value === 'justify' ? 'stretch' : value }
+  if (property === 'display') {
+    const looks: Record<string, Record<string, string>> = {
+      block: { display: 'grid' }, flex: { display: 'flex' }, grid: { display: 'grid', 'grid-template-columns': '1fr 1fr' },
+      'inline-block': { display: 'grid', 'justify-items': 'start' }, none: { display: 'grid', opacity: '0.25' },
+    }
+    return looks[value] ?? {}
+  }
+  if (property === 'justify-items') return { display: 'grid', 'justify-items': value }
+  if (property === 'align-self') return { display: 'flex', 'align-items': value }
+  const isColumn = property !== 'flex-direction' && style.display.includes('flex') && style.flexDirection.startsWith('column')
+  return { display: 'flex', ...(isColumn && { 'flex-direction': 'column' }), [property]: value }
+}
 
 /** The custom properties of `tokens.css`, as `var(…)`. */
 export function tokensOf(css: string): Record<'color' | 'other', string[]> {

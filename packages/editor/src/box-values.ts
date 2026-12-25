@@ -1,5 +1,5 @@
-/** Values of a box that can be pulled in the canvas. */
-export type Kind = 'radius' | 'padding' | 'gap' | 'width' | 'max-width' | 'height' | 'min-height' | 'font-size' | 'line-height'
+/** Values of a box that can be pulled in the canvas, or changed in its drawing. */
+export type Kind = 'radius' | 'padding' | 'margin' | 'gap' | 'width' | 'max-width' | 'height' | 'min-height' | 'font-size' | 'line-height'
 
 /** Keys that change what a handle does while they are held. */
 export interface Held {
@@ -29,6 +29,10 @@ export const FAMILIES: Readonly<Record<Kind, Family>> = {
   padding: {
     shorthand: 'padding', pairs: { 'padding-block': [0, 2], 'padding-inline': [3, 1] }, isLinked: false,
     parts: ['padding-top', 'padding-right', 'padding-bottom', 'padding-left'],
+  },
+  margin: {
+    shorthand: 'margin', pairs: { 'margin-block': [0, 2], 'margin-inline': [3, 1] }, isLinked: false,
+    parts: ['margin-top', 'margin-right', 'margin-bottom', 'margin-left'],
   },
   gap: { shorthand: 'gap', pairs: {}, isLinked: true, parts: ['row-gap', 'column-gap'] },
   width: single('width'), 'max-width': single('max-width'), height: single('height'), 'min-height': single('min-height'),
@@ -148,7 +152,7 @@ export interface Token {
 }
 
 const NAMES: Readonly<Record<Kind, RegExp>> = {
-  radius: /radius|round|corner/, padding: /spac|gap|gutter|pad/, gap: /spac|gap|gutter|pad/,
+  radius: /radius|round|corner/, padding: /spac|gap|gutter|pad/, margin: /spac|gap|gutter|margin/, gap: /spac|gap|gutter|pad/,
   width: /width|container|measure/, 'max-width': /width|container|measure/, height: /height/, 'min-height': /height/,
   'font-size': /font|text|size|fs/, 'line-height': /line|leading/,
 }

@@ -68,6 +68,8 @@ const row = (id: string) => page.locator(`[data-node="${id}"]`)
 const field = (label: string) => page.getByLabel('Inspector').getByLabel(label, { exact: true })
 const style = (selector: string, property: string): Promise<string> =>
   preview(selector).first().evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property)
+/** One of the drawn options of a style. */
+const choice = (label: string, name: string) => field(label).getByRole('button', { name, exact: true })
 async function fill(label: string, value: string): Promise<void> {
   await field(label).fill(value)
   await field(label).press('Enter')
@@ -557,11 +559,11 @@ describe('editing', () => {
     await row('0.1.0.0').click()
     expect(await field('Rule').inputValue()).toBe('.list li')
     expect(await field('Gap').inputValue()).toBe('var(--space-2)')
-    await field('Direction').selectOption('column')
+    await choice('Direction', 'Column').click()
     await expect.poll(() => style('li', 'flex-direction')).toBe('column')
     await fill('Gap', '20px')
     await expect.poll(() => style('li', 'row-gap')).toBe('20px')
-    await field('Display').selectOption('grid')
+    await choice('Display', 'Grid').click()
     await fill('Columns', '1fr 2fr')
     await expect.poll(() => style('li', 'display')).toBe('grid')
     expect(await field('Direction').count()).toBe(0)
@@ -636,6 +638,41 @@ describe('editing', () => {
     expect(await field('Content').inputValue()).toBe('{nope}')
   })
 
+  it('changes the space in the drawing of the box', async () => {
+    await open('app-button')
+    await pick('button')
+    const css = (): Promise<string> => file('app-button/app-button.css')
+    await fill('Padding top', '20')
+    await expect.poll(() => style('button', 'padding-top')).toBe('20px')
+    // In the rule that gives it, and still one declaration.
+    expect(await css()).toMatch(/data-size='md'\] \{\s+padding: 20px var\(--space-4\) var\(--space-2\);/)
+    expect(await css()).not.toContain('padding-top')
+    await field('Padding left').fill('10')
+    await field('Padding left').press('Shift+Enter')
+    await expect.poll(css).toMatch(/padding: (?:10px|0\.625rem);/)
+    await field('Margin top').press('Shift+ArrowUp')
+    await expect.poll(css).toContain('margin-top: 10px;')
+    await field('Margin top').press('ArrowDown')
+    await expect.poll(css).toContain('margin-top: 9px;')
+    await fill('Margin left', 'auto')
+    await expect.poll(css).toContain('margin-left: auto;')
+    await fill('Margin top', 'nope')
+    await page.getByLabel('Inspector').getByRole('alert').waitFor()
+    await fill('Margin top', '')
+    await expect.poll(css).not.toContain('margin-top')
+    expect(await css()).toContain('margin-left: auto;')
+  })
+
+  it('takes a drawn option away with another click', async () => {
+    await open('user-list')
+    await pick('h2')
+    await choice('Align', 'Center').click()
+    await expect.poll(() => style('h2', 'text-align')).toBe('center')
+    await expect.poll(() => choice('Align', 'Center').getAttribute('aria-pressed')).toBe('true')
+    await choice('Align', 'Center').click()
+    await expect.poll(() => file('user-list/user-list.css')).not.toContain('text-align')
+  })
+
   it('keeps quick changes in order, and what is being typed', async () => {
     await open('user-list')
     await row('0.1.0.0').click()
@@ -698,7 +735,7 @@ describe('structure', () => {
     await preview('.card > p + button').waitFor()
 
     await row('0').click()
-    await field('Display').selectOption('grid')
+    await choice('Display', 'Grid').click()
     await expect.poll(() => style('.card', 'display')).toBe('grid')
     const form = page.getByRole('form', { name: 'Add variant' })
     await form.getByLabel('Value').fill('featured')

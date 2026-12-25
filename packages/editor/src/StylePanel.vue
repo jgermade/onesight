@@ -3,11 +3,13 @@ import type { Node, NodePath, Operation, StyleRule } from '@onesight/core'
 import { styleRules } from '@onesight/core'
 import { computed, ref, watch } from 'vue'
 import AddPair from './AddPair.vue'
+import BoxDrawing from './BoxDrawing.vue'
+import ChoiceField from './ChoiceField.vue'
 import ValueField from './ValueField.vue'
 import type { Rendered } from './rendered'
 import type { StyleField, StyleGroup } from './styles'
 import type { Target } from './rules'
-import { keyOf, ownSelector } from './rules'
+import { keyOf, ownSelector, ruleGiving } from './rules'
 import { STYLE_GROUPS, tokensOf } from './styles'
 import { classesOf } from './tree'
 
@@ -90,18 +92,34 @@ watch(() => [props.css, target.value], () => { problem.value = undefined })
 
 const valueOf = ({ property }: StyleField): string => rule.value?.declarations.get(property) ?? ''
 
+function tellWrong(property: string, text: string): void {
+  problem.value = `"${text}" is not a value for ${property}.`
+}
 function setStyle(property: string, value: string): void {
   problem.value = undefined
   const text = value.trim()
   if (text === '' && !rule.value?.declarations.has(property)) return
   if (text !== '' && !property.startsWith('--') && !CSS.supports(property, text.replace(/\s*!important$/, ''))) {
-    problem.value = `"${text}" is not a value for ${property}.`
+    tellWrong(property, text)
     return
   }
+  save({ [property]: text === '' ? null : text })
+}
+/** For the drawing: where the value is now, unless the user chose a rule. Another one could win. */
+function ruleFor(kind: 'margin' | 'padding') {
+  if (chosen.value !== undefined) return { target: target.value, declarations: rule.value?.declarations ?? new Map<string, string>() }
+  return ruleGiving({ ...props, rule: undefined }, (declarations) => [...declarations.keys()].some((name) => name === kind || name.startsWith(`${kind}-`)))
+}
+function saveIn({ selector, media }: Target, declarations: Record<string, string | null>): void {
+  problem.value = undefined
+  emit('change', [{ op: 'setStyle', selector, ...(media !== undefined && { media }), declarations }])
+}
+function save(changes: Record<string, string | null>): void {
+  problem.value = undefined
   // The rule goes away with its last declaration: keep pointing at it.
   chosen.value = keyOf(target.value)
   const { selector, media } = target.value
-  emit('change', [{ op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: { [property]: text === '' ? null : text } }])
+  emit('change', [{ op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: changes }])
 }
 
 function choose(event: Event): void {
@@ -127,11 +145,18 @@ function choose(event: Event): void {
   </section>
   <section v-for="group in groups" :key="`${group.name} ${keyOf(target)}`" class="group" :aria-label="group.name">
     <h4>{{ group.name }}</h4>
-    <ValueField
-      v-for="field in group.fields" :key="field.property" :label="field.label" :value="valueOf(field)"
-      :placeholder="computedStyle.getPropertyValue(field.property)" :swatch="field.tokens === 'color' ? computedStyle.getPropertyValue(field.property) : undefined" :closed="field.keywords !== undefined"
-      :options="field.keywords ?? (field.tokens && tokens[field.tokens])" @commit="setStyle(field.property, $event)"
-    />
+    <BoxDrawing v-if="group.name === 'Size and spacing'" :element="element" :css="css" :rule-for="ruleFor" @change="saveIn" @wrong="tellWrong" />
+    <template v-for="field in group.fields" :key="field.property">
+      <ChoiceField
+        v-if="field.keywords" :property="field.property" :label="field.label" :value="valueOf(field)" :options="field.keywords" :shown="computedStyle"
+        @commit="setStyle(field.property, $event)"
+      />
+      <ValueField
+        v-else :label="field.label" :value="valueOf(field)"
+        :placeholder="computedStyle.getPropertyValue(field.property)" :swatch="field.tokens === 'color' ? computedStyle.getPropertyValue(field.property) : undefined"
+        :options="field.tokens && tokens[field.tokens]" @commit="setStyle(field.property, $event)"
+      />
+    </template>
   </section>
   <section :key="keyOf(target)" class="group" aria-label="Other styles">
     <h4>Other</h4>
