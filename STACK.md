@@ -105,7 +105,8 @@ Double click a text of the site to change it in place, also when it is inside th
 a page. In a `RichText`, Ctrl+B, Ctrl+I and
 Ctrl+K (or the tools above it) set strong, emphasis and link, and Shift+Enter breaks the line.
 
-A quick menu next to the element (`W` opens it) has its background, text, border and effects.
+A quick menu next to the element (`W` opens it) has its background, text, border, effects and,
+if it has children, how they are placed: rows, columns, a grid and their alignment.
 Each icon shows what the element has now. Pointing at an option previews it and a click saves
 it; the colors and shadows offered are the custom properties of the project and the site.
 "Only this one" gives the element a class of its own when its rule is shared.
@@ -134,6 +135,9 @@ In the canvas:
 
 "Desktop" is 1280 pixels wide, with the zoom that fits. A click on the percentage goes between
 the real size and that one.
+
+A size written with `clamp()`, `min()` or `max()` still follows the screen after pulling it: only
+the part that decides it at this width changes.
 
 With the focus on a handle, the arrows change it by 1 and Page Up and Page Down by 10.
 

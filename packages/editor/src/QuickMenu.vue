@@ -2,7 +2,8 @@
 import type { Node, Operation } from '@onesight/core'
 import { setStyle } from '@onesight/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
-import { lengthOf } from './box-values'
+import { lengthOf, splitValue } from './box-values'
+import { fluidTo, measureOn } from './fluid'
 import type { Rendered } from './rendered'
 import type { Target } from './rules'
 import { keyOf, ruleGiving } from './rules'
@@ -110,11 +111,42 @@ const effects = computed<Item>(() => {
     ],
   }
 })
+/** How the children are placed. */
+function layoutOf(style: CSSStyleDeclaration): Item {
+  const direction = style.flexDirection
+  const pick = (name: string, property: string, choices: readonly (readonly [string, string])[], look: (value: string) => Record<string, string>): Field =>
+    ({ name, kind: 'options', setting: single(property), shown: property, options: options(choices, look) })
+  const sides = (name: string, property: string, values: readonly string[]): Field => pick(
+    name, property, values.map((value) => [value, `${name} ${value.replace('-', ' ')}`] as const),
+    (value) => ({ display: 'flex', 'flex-direction': direction, [property]: value }),
+  )
+  const isFlex = style.display.includes('flex')
+  const isGrid = style.display.includes('grid')
+  return {
+    name: 'Layout',
+    fields: [
+      pick('Display', 'display', [['block', 'Block'], ['flex', 'Flex'], ['grid', 'Grid']], (value) =>
+        value === 'flex' ? { display: 'flex' } : { display: 'grid', 'grid-template-columns': value === 'grid' ? '1fr 1fr' : '1fr' }),
+      ...isFlex ? [
+        pick('Direction', 'flex-direction', [['row', 'Row'], ['column', 'Column']], (value) => ({ display: 'flex', 'flex-direction': value })),
+        sides('Justify', 'justify-content', ['start', 'center', 'end', 'space-between']),
+      ] : [],
+      ...isGrid ? [
+        pick('Columns', 'grid-template-columns', [1, 2, 3, 4].map((count) => [columns(count), `${count} column${count > 1 ? 's' : ''}`] as const),
+          (value) => ({ display: 'grid', 'grid-template-columns': value })),
+      ] : [],
+      ...isFlex || isGrid ? [sides('Items', 'align-items', ['stretch', 'start', 'center', 'end'])] : [],
+    ],
+  }
+}
+const columns = (count: number): string => (count === 1 ? 'minmax(0, 1fr)' : `repeat(${count}, minmax(0, 1fr))`)
+
 const items = computed(() => {
+  void props.layout
   // Another component sets its own styles.
   if (props.node.name.includes('-')) return []
   const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
-  return [BACKGROUND, ...hasText ? [TEXT] : [], BORDER, effects.value]
+  return [BACKGROUND, ...hasText ? [TEXT] : [], BORDER, effects.value, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
 })
 /** `var(--name)` without the function. */
 const nameOf = (reference: string): string => reference.slice(4, -1)
@@ -125,6 +157,11 @@ const menu = useTemplateRef<HTMLElement>('menu')
 const panel = useTemplateRef<HTMLElement>('panel')
 
 const styleNow = (): CSSStyleDeclaration => props.element.ownerDocument.defaultView!.getComputedStyle(props.element)
+function looksLike(style: CSSStyleDeclaration): Record<string, string> {
+  if (style.display.includes('flex')) return { display: 'flex', 'flex-direction': style.flexDirection }
+  const isSplit = style.display.includes('grid') && splitValue(style.gridTemplateColumns).length > 1
+  return { display: 'grid', 'grid-template-columns': isSplit ? '1fr 1fr' : '1fr' }
+}
 const shown = computed(() => {
   void props.layout
   void props.css
@@ -133,6 +170,7 @@ const shown = computed(() => {
   return {
     of: new Map(items.value.flatMap(({ fields }) => fields.map((field) => [field.name, read(field.shown)]))),
     background: read('background'), color: read('color'), shadow: read('box-shadow'), opacity: read('opacity'),
+    layout: looksLike(style),
     border: `${Math.min(4, Number.parseFloat(read('border-top-width')))}px ${read('border-top-style')} ${read('border-top-color')}`,
   }
 })
@@ -205,11 +243,15 @@ function amountFor(field: Field, amount: string): string {
   const sizeOf = (element: Element): number => Number.parseFloat(view.getComputedStyle(element).fontSize)
   // The `em` of a font size is the one of the parent.
   const sizes = { root: sizeOf(props.element.ownerDocument.documentElement), own: sizeOf(props.element.parentElement ?? props.element) }
-  return lengthOf(Number(amount), states.value.get(field.name)!.written, sizes)
+  const { written } = states.value.get(field.name)!
+  return fluidTo(written, Number(amount), {
+    measure: measureOn(props.element, field.shown), write: (pixels, before) => lengthOf(pixels, before, sizes),
+  }) ?? lengthOf(Number(amount), written, sizes)
 }
 
 const isPressed = ({ name }: Field, { value }: Option): boolean =>
-  states.value.get(name)!.written === value || shown.value.of.get(name) === value
+  // The browser gives the columns in pixels.
+  (name === 'Columns' && splitValue(shown.value.of.get(name) ?? '').length === [1, 2, 3, 4].find((count) => columns(count) === value)) || states.value.get(name)!.written === value || shown.value.of.get(name) === value
 
 /* Where it goes. It stays there while it is open, although the element changes its size. */
 interface Box { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number }
@@ -234,6 +276,7 @@ watch(() => [props.layout, props.element, props.zoom], look, { flush: 'post' })
 
 const BAR = 36
 const PANEL = 264
+const BAR_WIDTH = 310
 /** Room for the handles around the element. */
 const AROUND = 28
 /** Under a small one, the handle of its height is further. */
@@ -245,7 +288,7 @@ const bar = computed(() => {
   const below = bottom + UNDER
   const isBelow = above < view.value.top && below + BAR <= view.value.bottom
   const inside = Math.max(top, view.value.top) + 8
-  const x = Math.max(view.value.left + 4, Math.min(left, view.value.right - PANEL - 4))
+  const x = Math.max(view.value.left + 4, Math.min(left, view.value.right - BAR_WIDTH - 4))
   return { x, y: above >= view.value.top ? above : isBelow ? below : inside, isBelow }
 })
 /** Next to the bar, and off the element if there is room: what changes has to be seen. */
@@ -341,6 +384,7 @@ onUnmounted(() => {
         <span v-if="item.name === 'Background'" class="tool checks"><i :style="{ background: shown.background }"></i></span>
         <span v-else-if="item.name === 'Text'" class="letter" :style="{ '--color': shown.color }">A</span>
         <span v-else-if="item.name === 'Border'" class="tool line" :style="{ border: shown.border }"></span>
+        <span v-else-if="item.name === 'Layout'" class="flow" :style="shown.layout"><i></i><i></i><i></i></span>
         <span v-else class="tool card"><i :style="{ boxShadow: shown.shadow, opacity: shown.opacity }"></i></span>
       </button>
       <slot></slot>
@@ -377,6 +421,7 @@ onUnmounted(() => {
           >
             <span v-if="field.name === 'Weight'" :style="option.look">Ag</span>
             <span v-else-if="field.name === 'Align'" class="lines" :style="option.look"><i></i><i></i><i></i></span>
+            <span v-else-if="open.name === 'Layout'" class="flow" :style="option.look"><i></i><i></i><i></i><i v-if="field.name === 'Columns'"></i></span>
             <span v-else :class="field.name === 'Shadow' ? 'sample' : 'stroke'" :style="option.look"></span>
           </button>
         </div>

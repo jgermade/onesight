@@ -4,6 +4,8 @@ import { setStyle } from '@onesight/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import type { Bases, Held, Kind } from './box-values'
 import { FAMILIES, changeOf, lengthOf, partsFor, pixelsOf, snapTo, splitValue, tokensFor, valueOf, valuesIn } from './box-values'
+import type { Fluid } from './fluid'
+import { argumentsOf, fluidTo, measureOn } from './fluid'
 import type { Rendered } from './rendered'
 import type { Target } from './rules'
 import { keyOf, ruleGiving } from './rules'
@@ -181,12 +183,17 @@ interface Change {
   readonly declarations: StyleRule['declarations']
   /** What the rule sets now for this handle. */
   readonly written: string | undefined
+  readonly fluid: Fluid
 }
 
-function ruleFor({ kind, part }: Pick<Handle, 'kind' | 'part'>): Pick<Change, 'target' | 'declarations' | 'written'> {
+function ruleFor({ kind, part }: Pick<Handle, 'kind' | 'part'>): Omit<Change, 'key' | 'handle'> {
   const found = ruleGiving(props, (declarations) =>
     valuesIn(kind, declarations)[part] !== undefined || ((kind === 'font-size' || kind === 'line-height') && declarations.has('font')))
-  return { ...found, written: valuesIn(kind, found.declarations)[part] }
+  const fluid: Fluid = {
+    measure: measureOn(props.element, FAMILIES[kind].parts[part]!),
+    write: (pixels, before) => valueOf(kind, pixels, before, basesFor(kind)),
+  }
+  return { ...found, written: valuesIn(kind, found.declarations)[part], fluid }
 }
 
 /** The change in course. It is seen in the canvas and saved when it ends. */
@@ -221,7 +228,10 @@ function finish(isSaved: boolean): void {
 }
 
 /** The value for some pixels: a token if there is one near, unless Alt is held. */
-function valueFor({ handle, written }: Change, pixels: number, isFree: boolean): string {
+function valueFor({ handle, written, fluid }: Change, pixels: number, isFree: boolean): string {
+  // It has to keep following the screen.
+  const adapted = written && argumentsOf(written) && fluidTo(written, Math.min(handle.max, Math.max(handle.min ?? 0, pixels)), fluid)
+  if (adapted) return adapted
   const amount = Math.min(handle.max, Math.max(handle.min ?? 0, pixels))
   const bases = basesFor(handle.kind)
   const token = isFree ? undefined : snapTo(amount, tokensFor(handle.kind, props.tokens, bases))
@@ -343,7 +353,7 @@ function onKeydown(event: KeyboardEvent, handle: Handle): void {
     event.stopPropagation()
     const change = active.value ?? begin(handle)
     const now = active.value ? pixelsOf(active.value.value, basesFor(handle.kind)) ?? handle.pixels : handle.pixels
-    return show(change, valueOf(handle.kind, Math.min(handle.max, Math.max(handle.min ?? 0, Math.round(now) + step)), change.written, basesFor(handle.kind)), held.value)
+    return show(change, valueFor(change, Math.round(now) + step, true), held.value)
   }
   if (event.ctrlKey || event.metaKey || event.altKey) return
   if (key === 'Enter' || key === ' ') {

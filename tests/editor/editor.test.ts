@@ -678,6 +678,7 @@ describe('structure', () => {
 
   it('keeps blocks out of paragraphs and says why a component cannot be used', async () => {
     await open('tab-bar')
+    await page.getByText('need other data').click()
     expect(await palette('user-list').isDisabled()).toBe(true)
     expect(await palette('user-list').getAttribute('title')).toContain('"users"')
     await open('user-list')
@@ -853,6 +854,20 @@ describe('handles', () => {
     await page.keyboard.press('Enter')
     await expect.poll(() => css('app-button')).toContain('line-height: 1.5;')
     await expect.poll(() => style('button', 'line-height')).toBe('36px')
+  })
+
+  it('keep a size that follows the screen', async () => {
+    const before = await css('user-list')
+    await writeFile(join(directory, 'user-list/user-list.css'), `${before}h2 {\n  font-size: clamp(1rem, 5vw, 4rem);\n}\n`)
+    await open('user-list')
+    // The canvas is 632 wide.
+    await expect.poll(() => style('h2', 'font-size')).toBe('31.6px')
+    await pick('h2')
+    await pull('Font size', 0, -6)
+    await expect.poll(async () => Math.round(Number.parseFloat(await style('h2', 'font-size')))).toBe(38)
+    await page.mouse.up()
+    await expect.poll(() => css('user-list')).toContain('font-size: clamp(1rem, 5.95vw, 4rem);')
+    expect(await preview('h2').getAttribute('style')).toBeNull()
   })
 
   it('change the gap, and tell how many nodes it is for', async () => {
@@ -1097,6 +1112,26 @@ describe('quick menu', () => {
     await menu().getByRole('button', { name: 'Medium' }).click()
     await menu().getByRole('slider', { name: 'Opacity' }).fill('50')
     await expect.poll(() => css('app-button')).toMatch(/box-shadow: 0 4px 12px[^;]+;[^}]*opacity: 0\.5/)
+  })
+
+  it('places the children', async () => {
+    await open('user-list')
+    await row('0.1').click()
+    await menu().getByRole('button', { name: 'Layout' }).click()
+    expect(await menu().getByRole('button', { name: 'Grid' }).getAttribute('aria-pressed')).toBe('true')
+    expect(await menu().getByRole('button', { name: '1 column' }).getAttribute('aria-pressed')).toBe('true')
+    await menu().getByRole('button', { name: '2 columns' }).click()
+    await expect.poll(() => css('user-list')).toContain('grid-template-columns: repeat(2, minmax(0, 1fr));')
+    await expect.poll(() => menu().getByRole('button', { name: '2 columns' }).getAttribute('aria-pressed')).toBe('true')
+    await menu().getByRole('button', { name: 'Flex' }).click()
+    await menu().getByRole('button', { name: 'Justify space between' }).click()
+    await expect.poll(() => style('ul', 'justify-content')).toBe('space-between')
+    await expect.poll(() => css('user-list')).toContain('display: flex;')
+    // A text has nothing to place. The menu of the list is over it.
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await pick('h2')
+    await expect.poll(() => menu().getByRole('button', { name: 'Layout' }).count()).toBe(0)
   })
 
   it('can change only one of several', async () => {

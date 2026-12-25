@@ -48,6 +48,9 @@ ul { list-style: none; }
 .palette button { padding: 3px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); cursor: grab; }
 .palette button:hover:enabled { background: var(--backdrop); }
 .palette button:disabled { color: var(--muted); cursor: not-allowed; }
+.palette details { flex-basis: 100%; color: var(--muted); }
+.palette details button { margin: 6px 6px 0 0; }
+.palette summary { cursor: pointer; }
 .palette .instance:enabled { color: var(--accent); }
 .chip { position: fixed; top: -100px; padding: 3px 8px; border-radius: 5px; background: var(--accent); color: var(--surface); }
 
@@ -185,6 +188,11 @@ ul { list-style: none; }
 .tool.card { padding: 4px; background: #dfe3e7; }
 .tool.card i { border-radius: 2px; background: #fff; }
 .letter { width: 20px; border-bottom: 4px solid var(--color); font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 1px 0 #8a929b; }
+
+.flow { gap: 2px; box-sizing: border-box; width: 22px; height: 18px; }
+.options .flow { width: 100%; height: 20px; }
+.flow i { min-width: 4px; min-height: 4px; border-radius: 1px; background: currentColor; }
+.options .flow i { min-width: 6px; }
 
 .rich-tools {
   position: absolute; z-index: 3; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: #1d2024; color: #fff; color-scheme: dark;
