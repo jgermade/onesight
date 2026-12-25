@@ -11,6 +11,8 @@ import type { Rendered } from './rendered'
 import type { Pseudo, Target } from './rules'
 import { activeRules, keyOf, ownSelector, ruleGiving, withoutPseudo } from './rules'
 import type { Page, Setting } from './settings'
+import type { Decoration } from './decor'
+import { decorations, holderFor, placeInside } from './decor'
 import { aroundImage, background, backgroundImage, border, imageShade, single, space } from './settings'
 import type { ValueKind } from './design'
 import { offeredFor, shortLength } from './design'
@@ -41,7 +43,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** The styles with a change that is not saved yet, or `undefined` to go back. */
   preview: [css: string | undefined]
-  save: [op: Operation]
+  save: [ops: readonly Operation[]]
   /** Give the element a class of its own, for the next changes. */
   alone: []
   /** Ask for an image of the site. */
@@ -60,7 +62,7 @@ interface Option {
 }
 interface Field {
   readonly name: string
-  readonly kind: 'color' | 'image' | 'shade' | 'options' | 'range'
+  readonly kind: 'color' | 'image' | 'shade' | 'options' | 'range' | 'decoration'
   readonly setting: Setting
   /** Where the browser tells the value. */
   readonly shown: string
@@ -190,11 +192,14 @@ const computedOf = (name: Pseudo | undefined): CSSStyleDeclaration => props.elem
 /** The box that is changed: the element, or one that its styles add to it. */
 const pseudo = ref<Pseudo>()
 const styled = computed(() => ({ ...props, pseudo: pseudo.value }))
-const boxes = computed(() => {
-  void props.layout
-  void props.css
-  return (['::before', '::after'] as const).filter((name) => !['none', 'normal'].includes(computedOf(name).content))
-})
+const boxesNow = (): Pseudo[] => (['::before', '::after'] as const).filter((name) => !['none', 'normal'].includes(computedOf(name).content))
+/** The boxes of the element, and how it holds them, without what is being tried. */
+const boxes = shallowRef(boxesNow())
+const holdingNow = (): Pick<CSSStyleDeclaration, 'position' | 'isolation' | 'zIndex'> => {
+  const { position, isolation, zIndex } = computedOf(undefined)
+  return { position, isolation, zIndex }
+}
+let holding = holdingNow()
 watch(boxes, (found) => { if (pseudo.value && !found.includes(pseudo.value)) setBox(undefined) })
 function setBox(name: Pseudo | undefined): void {
   pseudo.value = pseudo.value === name ? undefined : name
@@ -255,16 +260,80 @@ function layoutOf(style: CSSStyleDeclaration): Item {
 }
 const columns = (count: number): string => (count === 1 ? 'minmax(0, 1fr)' : `repeat(${count}, minmax(0, 1fr))`)
 
+/** A box that the styles add has no text to give it a size. */
+const sizeOfBox = (style: CSSStyleDeclaration): Item => ({
+  name: 'Size',
+  fields: [
+    ...['absolute', 'fixed'].includes(style.position) ? [{
+      name: 'Place', kind: 'options' as const, setting: placeInside, shown: 'content',
+      options: options([['top left', 'Top left'], ['top', 'Top'], ['top right', 'Top right'], ['left', 'Left'], ['all', 'All of it'], ['right', 'Right'], ['bottom left', 'Bottom left'], ['bottom', 'Bottom'], ['bottom right', 'Bottom right']], (value): Record<string, string> => ({
+        ...Object.fromEntries((value === 'all' ? ['top', 'right', 'bottom', 'left'] : value.split(' ')).map((side) => [side, '0'])),
+        ...(value === 'top' || value === 'bottom' ? { left: '0', right: '0', width: 'auto' } : value === 'left' || value === 'right' ? { top: '0', bottom: '0', height: 'auto' } : value === 'all' ? { width: 'auto', height: 'auto' } : {}),
+      })),
+    }] : [],
+    { name: 'Width', kind: 'range', setting: single('width'), shown: 'width', min: 0, max: 200 },
+    { name: 'Height', kind: 'range', setting: single('height'), shown: 'height', min: 0, max: 200 },
+  ],
+})
+const DECORATION: Item = { name: 'Decoration', fields: [{ name: 'Add', kind: 'decoration', setting: single('content'), shown: 'content' }] }
+/** With the color that the design has for what stands out, if its name says so. */
+const decor = computed(() => {
+  const all = colorsOf(props.tokens, computedOf(undefined))
+  return decorations((all.find(({ reference }) => /accent|primary|brand/.test(reference)) ?? all[0])?.reference ?? 'currentColor')
+})
+/** The rules for a new box, in every width: in one of them it would have no styles in the others. */
+function operationsFor(decoration: Decoration): (Operation & { op: 'setStyle' })[] {
+  const name = boxes.value.includes('::before') ? '::after' : '::before'
+  const every = { ...props, media: undefined }
+  const holder = holderFor(decoration, holding)
+  const own = ruleGiving(every, () => false).target.selector
+  return [
+    ...Object.keys(holder).length > 0 ? [{ op: 'setStyle' as const, selector: own, declarations: holder }] : [],
+    { op: 'setStyle', selector: (splitArguments(own) ?? [own]).map((part) => part + name).join(', '), declarations: decoration.declarations },
+  ]
+}
+const styledWith = (ops: readonly (Operation & { op: 'setStyle' })[]): string =>
+  ops.reduce((css, { selector, media, declarations }) => setStyle(css, selector, media, declarations), props.css)
+function tryDecoration(decoration: Decoration): void {
+  isTrying = true
+  emit('preview', styledWith(operationsFor(decoration)))
+}
+async function addDecoration(decoration: Decoration): Promise<void> {
+  const ops = operationsFor(decoration)
+  const name = ops.at(-1)!.selector.endsWith('::before') ? '::before' : '::after'
+  isTrying = false
+  emit('save', ops)
+  leave()
+  // It is what will be changed next.
+  const stop = watch(boxes, (found) => {
+    if (!found.includes(name)) return
+    stop()
+    if (!pseudo.value) setBox(name)
+  }, { immediate: true, flush: 'post' })
+}
+/** Takes the box away, with its rules if they are only for it. */
+function removeBox(name: Pseudo): void {
+  const ops = activeRules(props.css, props.element, name).map(({ selector, media, declarations }): Operation & { op: 'setStyle' } => {
+    const isAlone = (splitArguments(selector) ?? [selector]).every((part) => part.endsWith(name))
+    return isAlone
+      ? { op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: Object.fromEntries([...declarations.keys()].map((property) => [property, null])) }
+      : { op: 'setStyle', selector: ownSelector(props.node, props.root) + name, declarations: { content: 'none' } }
+  })
+  setBox(undefined)
+  // If they are of the site, it is only hidden here.
+  emit('save', ops.length > 0 ? ops : [{ op: 'setStyle', selector: ownSelector(props.node, props.root) + name, declarations: { content: 'none' } }])
+}
+
 const items = computed(() => {
   void props.layout
   // Another component sets its own styles.
   if (props.node.name.includes('-')) return []
   if (pseudo.value) {
     const text = styleNow().content === '""' ? [] : [COLOR, { name: 'Type', fields: [WEIGHT] }]
-    return [backgroundOf(styleNow()), ...text, borderOf(), cornersOf(), shadow.value, OPACITY]
+    return [backgroundOf(styleNow()), ...text, sizeOfBox(styleNow()), borderOf(), cornersOf(), shadow.value, OPACITY]
   }
   const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
-  return [backgroundOf(styleNow()), ...hasText ? [COLOR, typeOf()] : [], spacesOf(styleNow()), borderOf(), cornersOf(), shadow.value, OPACITY, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
+  return [backgroundOf(styleNow()), ...hasText ? [COLOR, typeOf()] : [], spacesOf(styleNow()), borderOf(), cornersOf(), shadow.value, OPACITY, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : [], ...hasText && boxes.value.length < 2 ? [DECORATION] : []]
 })
 /** `var(--name)` without the function. */
 const nameOf = (reference: string): string => reference.slice(4, -1)
@@ -315,7 +384,13 @@ function readPage(): Page {
 /** As the element is without what is being tried, which would seem to be there already. */
 const page = shallowRef(readPage())
 let isTrying = false
-watch(() => [props.layout, props.css, props.element, side.value, pseudo.value], () => { if (!isTrying) page.value = readPage() })
+watch(() => [props.layout, props.css, props.element, side.value, pseudo.value], () => {
+  if (isTrying) return
+  page.value = readPage()
+  holding = holdingNow()
+  const found = boxesNow()
+  if (found.join() !== boxes.value.join()) boxes.value = found
+})
 
 interface State {
   readonly target: Target
@@ -330,7 +405,8 @@ const states = computed(() => new Map(open.value?.fields.map(({ name, setting })
   return [name, { target, declarations, written: setting.read(declarations, page.value) ?? '', canRemove }]
 })))
 const rules = computed(() => {
-  const targets = new Map([...states.value.values()].map(({ target }) => [keyOf(target), target]))
+  const added = open.value === DECORATION ? [ruleGiving({ ...props, media: undefined }, () => false).target] : [...states.value.values()].map(({ target }) => target)
+  const targets = new Map(added.map((target) => [keyOf(target), target]))
   return [...targets].map(([key, { selector }]) => ({ key, count: props.rendered.matching(withoutPseudo(selector)).length }))
 })
 const isShared = computed(() => rules.value.some(({ count }) => count > 1))
@@ -363,7 +439,7 @@ function pick(field: Field, value: string): void {
   if (wrong.value) return
   const op = operationFor(field, value)
   isTrying = false
-  if (op) emit('save', op)
+  if (op) emit('save', [op])
   else goBack()
 }
 const valueOf = (event: Event): string => (event.currentTarget as HTMLInputElement).value.trim()
@@ -565,6 +641,8 @@ onUnmounted(() => {
         <span v-else-if="item.name === 'Type'" :style="{ fontWeight: shown.weight }">Aa</span>
         <span v-else-if="item.name === 'Layout'" class="flow" :style="shown.layout"><i></i><i></i><i></i></span>
         <AppIcon v-else-if="item.name === 'Corners'" name="corners" />
+        <AppIcon v-else-if="item.name === 'Decoration'" name="decoration" />
+        <AppIcon v-else-if="item.name === 'Size'" name="size" />
         <AppIcon v-else-if="item.name === 'Opacity'" name="opacity" />
         <span v-else class="tool card"></span>
       </button>
@@ -572,6 +650,7 @@ onUnmounted(() => {
         v-for="name in boxes" :key="name" type="button" class="box" :aria-pressed="pseudo === name" :title="`Change ${name} and not the element`"
         @pointerenter="open || showBox(name)" @pointerleave="open || goBack()" @click="setBox(name)"
       >{{ name }}</button>
+      <button v-if="pseudo" type="button" class="box" :aria-label="`Remove ${pseudo}`" :title="`Remove ${pseudo}`" @click="removeBox(pseudo)"><AppIcon name="trash" /></button>
       <slot></slot>
     </div>
     <div v-if="open" ref="panel" :key="open.name" class="quick-panel" role="group" :aria-label="open.name" :style="at(place)">
@@ -618,6 +697,12 @@ onUnmounted(() => {
           />
           <small v-else-if="image && addressIn(image) === undefined">It has several layers or positions. Change it as text.</small>
         </template>
+        <div v-else-if="field.kind === 'decoration'" class="options decorations">
+          <button
+            v-for="decoration in decor" :key="decoration.name" type="button" :title="decoration.name" :aria-label="decoration.name"
+            @pointerenter="tryDecoration(decoration)" @pointerleave="goBack" @click="addDecoration(decoration)"
+          ><span :class="{ flat: !decoration.isPlaced }"><i :style="{ ...decoration.declarations, 'z-index': 'auto', background: 'currentColor' }"></i>{{ decoration.isPlaced ? '' : 'Ag' }}</span></button>
+        </div>
         <ShadeEditor
           v-else-if="field.kind === 'shade'" :value="states.get(field.name)!.written" :suggested="shadeColor" :colors="colors"
           @preview="preview(field, $event)" @back="goBack" @save="pick(field, $event)"
@@ -634,6 +719,7 @@ onUnmounted(() => {
             <span v-else-if="field.name === 'Shape'" class="corner" :style="option.look"></span>
             <span v-else-if="field.name === 'Fit'" class="photo"><i :style="option.look"></i></span>
             <span v-else-if="field.name === 'Position'" class="dot"></span>
+            <span v-else-if="field.name === 'Place'" class="inside"><i :style="option.look"></i></span>
             <span v-else-if="open.name === 'Layout'" class="flow" :style="option.look"><i></i><i></i><i></i><i v-if="field.name === 'Columns'"></i></span>
             <span v-else :class="field.name === 'Shadow' ? 'sample' : 'stroke'" :style="option.look"></span>
           </button>

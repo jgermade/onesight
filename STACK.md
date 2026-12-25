@@ -134,6 +134,8 @@ that they come from, and there in every language that shows the same image. A fi
 that dialog, or dropped on the canvas: over an image it replaces it, and elsewhere it is inserted. A
 photo of more than 300 KB is saved as WebP, 800 and 1600 pixels wide at most.
 
+"Decoration" adds a bar, a layer behind, a dot or a line to the element, as a `::before` or
+`::after`, which then can be changed, placed, sized and removed from the same bar.
 The border can be changed in one side, and the corners one by one.
 
 "Check" runs the accessibility check of the `check_accessibility` tool with every example, again

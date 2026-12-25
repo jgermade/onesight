@@ -63,7 +63,7 @@ const count = (outcome: Finding['outcome']): number => findings.value?.filter((f
 </script>
 
 <template>
-  <section class="checks" aria-label="Accessibility">
+  <section class="check-panel" aria-label="Accessibility">
     <header>
       <h2>Accessibility</h2>
       <span role="status">{{ isBusy ? 'Checking…' : findings ? `${count('violation')} to fix, ${count('incomplete')} to review` : '' }}</span>

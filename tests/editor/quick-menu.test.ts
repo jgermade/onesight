@@ -187,7 +187,7 @@ describe('quick menu', () => {
     expect(await menu().getByRole('button', { name: '::before' }).count()).toBe(0)
     await page.keyboard.press('Escape')
     await pick('h2')
-    const after = menu().getByRole('button', { name: '::after' })
+    const after = menu().getByRole('button', { name: '::after', exact: true })
     const outline = (): Promise<string> => preview('h2').evaluate((element) => getComputedStyle(element, '::after').outlineStyle)
     await after.hover()
     await expect.poll(outline).toBe('dashed')
@@ -205,6 +205,36 @@ describe('quick menu', () => {
     await after.click()
     await menu().getByRole('button', { name: 'Background' }).click()
     expect(await menu().getByRole('textbox', { name: 'Value: Background' }).inputValue()).toBe('')
+  })
+
+  it('adds a decoration, places it and takes it away', async () => {
+    await open('user-list')
+    const before = await css('user-list')
+    await pick('h2')
+    await menu().getByRole('button', { name: 'Decoration' }).click()
+    const box = (property: string): Promise<string> =>
+      preview('h2').evaluate((element, name) => getComputedStyle(element, '::before').getPropertyValue(name), property)
+    await menu().getByRole('button', { name: 'Bar at the left' }).hover()
+    await expect.poll(() => box('width')).toBe('4px')
+    expect(await css('user-list')).toBe(before)
+    await menu().getByRole('button', { name: 'Bar at the left' }).click()
+    await expect.poll(() => css('user-list')).toContain('position: relative;')
+    expect(await css('user-list')).toMatch(/\.list h2::before \{[^}]*background: var\(--color-accent\);/)
+    // It is the one that is changed now.
+    await expect.poll(() => menu().getByRole('button', { name: '::before', exact: true }).getAttribute('aria-pressed')).toBe('true')
+    await menu().getByRole('button', { name: 'Size', exact: true }).click()
+    expect(await menu().getByRole('button', { name: 'Left', exact: true }).getAttribute('aria-pressed')).toBe('true')
+    await menu().getByRole('slider', { name: 'Width' }).fill('10')
+    await expect.poll(() => box('width')).toBe('10px')
+    await menu().getByRole('button', { name: 'Bottom', exact: true }).click()
+    await expect.poll(() => css('user-list')).toMatch(/\.list h2::before \{[^}]*height: 8px;/)
+    await expect.poll(() => box('height')).toBe('8px')
+    expect(await box('top')).not.toBe('0px')
+
+    await page.keyboard.press('Escape')
+    await menu().getByRole('button', { name: 'Remove ::before' }).click()
+    await expect.poll(() => css('user-list')).not.toContain('::before')
+    await expect.poll(() => menu().getByRole('button', { name: '::before' }).count()).toBe(0)
   })
 
   it('changes text, border and effects', async () => {

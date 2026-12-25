@@ -205,10 +205,10 @@ function setPreview(css: string | undefined): void {
 function setHint(text: string): void {
   hint.value = text
 }
-async function saveStyle(op: Operation): Promise<void> {
+async function saveStyle(change: Operation | readonly Operation[]): Promise<void> {
   const shown = previewCss.value
   savingCss.value = shown
-  if (component.value) await apply(component.value, [op])
+  if (component.value) await apply(component.value, 'op' in change ? [change] : change)
   if (savingCss.value === shown) savingCss.value = undefined
   // If it was not saved, the canvas goes back. Another change may have started meanwhile.
   if (previewCss.value === shown) previewCss.value = undefined
