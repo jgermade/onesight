@@ -9,7 +9,8 @@ The format:
   may negate. There are no other expressions: no comparisons, calls or indexes. When a choice
   depends on a comparison, the data must carry it, as in tab.active.
 - A prop of type RichText is a string that may have <em>, <strong>, <br> and <a href="">. {title} with
-  one is the only content of its element: <h1>{title}</h1>.
+  one is the only content of its element: <h1>{title}</h1>. A RichBlocks also has <p>, <h2> to <h4>, lists,
+  <blockquote> and <code>, all without attributes, and goes in a <div> or alike: <div>{body}</div>.
 - <template if="path"> or <template if="!path">. There is no else.
 - <template each="user of users" key="user.id">. The key is required.
 - <slot></slot> and <slot name="footer">fallback</slot>, each once and never inside a list.

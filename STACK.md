@@ -105,6 +105,9 @@ height. Pull one, or click it (or focus it and type) to write any CSS value:
 Double click a text to change it in place, or press Enter with its element selected: one that is
 written in the component, or one of the site, also when it is inside the sections of a page. In a `RichText`, Ctrl+B, Ctrl+I and
 Ctrl+K (or the tools above it) set strong, emphasis and link, and Shift+Enter breaks the line.
+A `RichBlocks` also has tools for paragraphs, headings, lists and quotes. There, Enter starts another
+paragraph or item, Tab puts an item inside the one before, what is pasted is cleaned, and Escape
+or Ctrl+Enter ends and saves.
 
 With nothing selected (the "Design" button), the inspector has the values of the design system:
 colors, spaces, corners, text sizes, fonts, shadows and widths, sorted by what they are and what

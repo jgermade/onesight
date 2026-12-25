@@ -2,6 +2,7 @@ import postcss from 'postcss'
 import type { AtRule, ChildNode, Declaration, Root, Rule } from 'postcss'
 import selectorParser from 'postcss-selector-parser'
 import { FormatError } from './diagnostics.js'
+import type { RichKind } from './rich-text.js'
 import { RICH_TAGS } from './rich-text.js'
 
 /** Attribute that marks the elements a component writes. */
@@ -26,10 +27,10 @@ export function checkCss(css: string): void {
  * `@keyframes` a name of their own. Only the last compound of a selector is marked,
  * as Vue does: `.list li` becomes `.list li[data-c-user-list]`.
  *
- * The tags of a rich text carry no attribute. With `hasRichText`, a rule for one of them
- * also reaches those inside an element whose attribute says that it holds one.
+ * The tags of a rich text carry no attribute. A rule for one of them also reaches those
+ * inside an element whose attribute says that it holds one, of the kinds in `rich`.
  */
-export function scopeCss(css: string, component: string, hasRichText = false): string {
+export function scopeCss(css: string, component: string, rich: readonly RichKind[] = []): string {
   const attribute = scopeAttribute(component)
   const root = parseCss(css)
   const keyframes = new Set<string>()
@@ -51,9 +52,9 @@ export function scopeCss(css: string, component: string, hasRichText = false): s
       const last = lastCompound(selector)
       // Pseudo-classes and pseudo-elements stay after the attribute.
       const anchor = last.filter((node) => node.type !== 'pseudo' && node.type !== 'comment').at(-1)
-      const isRich = hasRichText && isRichTag(last)
-      const mark = isRich
-        ? selectorParser.pseudo({ value: `:is([${attribute}], [${attribute}='rich'] *)` })
+      const kinds = kindsFor(last, rich)
+      const mark = kinds.length > 0
+        ? selectorParser.pseudo({ value: `:is([${attribute}], ${insideOf(component, kinds)})` })
         : selectorParser.attribute({ attribute, value: undefined, raws: {} })
       if (anchor) {
         selector.insertAfter(anchor, mark)
@@ -75,19 +76,19 @@ export function scopeCss(css: string, component: string, hasRichText = false): s
  * For frameworks that scope the CSS on their own: each rule for a tag of a rich text gets
  * another selector for the ones inside it, in the form that `wrap` gives.
  */
-export function extendToRichText(css: string, component: string, wrap: (selector: string) => string): string {
+export function extendToRichText(css: string, component: string, rich: readonly RichKind[], wrap: (selector: string) => string): string {
   const root = parseCss(css)
-  const inside = selectorParser.pseudo({ value: `:is([${scopeAttribute(component)}='rich'] *)` })
   root.walkRules((rule) => {
     if (isKeyframe(rule)) return
     const added: string[] = []
     selectorParser((selectors) => {
       selectors.each((selector) => {
         const last = lastCompound(selector)
-        if (!isRichTag(last)) return
+        const kinds = kindsFor(last, rich)
+        if (kinds.length === 0) return
         const copy = selector.clone() as selectorParser.Selector
         const anchor = lastCompound(copy).filter((node) => node.type !== 'pseudo' && node.type !== 'comment').at(-1)!
-        copy.insertAfter(anchor, inside.clone() as selectorParser.Pseudo)
+        copy.insertAfter(anchor, selectorParser.pseudo({ value: `:is(${insideOf(component, kinds)})` }))
         added.push(wrap(copy.toString().trim()))
       })
     }).processSync(rule.selector)
@@ -96,8 +97,13 @@ export function extendToRichText(css: string, component: string, wrap: (selector
   return root.toString()
 }
 
-function isRichTag(compound: readonly selectorParser.Node[]): boolean {
-  return compound.some((node) => node.type === 'tag' && RICH_TAGS.has(node.value))
+/** The kinds that may have the tag of a compound. */
+function kindsFor(compound: readonly selectorParser.Node[], rich: readonly RichKind[]): RichKind[] {
+  return rich.filter((kind) => compound.some((node) => node.type === 'tag' && RICH_TAGS[kind].has(node.value)))
+}
+
+function insideOf(component: string, kinds: readonly RichKind[]): string {
+  return kinds.map((kind) => `[${scopeAttribute(component)}='${kind}'] *`).join(', ')
 }
 
 export interface StyleRule {

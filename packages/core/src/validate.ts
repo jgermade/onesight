@@ -8,7 +8,8 @@ import { FormatError } from './diagnostics.js'
 import type { Condition, Path } from './expression.js'
 import { parseHandler, printCondition, printPath } from './expression.js'
 import { parse } from './parser.js'
-import { richTextProblem } from './rich-text.js'
+import type { RichKind } from './rich-text.js'
+import { BLOCK_HOLDERS, richTextProblem } from './rich-text.js'
 import { DEFAULT_SLOT, meaningOf, staticValue } from './semantics.js'
 import type { Member, Members, Prop, Type, TypeTable } from './types.js'
 import {
@@ -269,17 +270,22 @@ function validateComponent(
         }
         for (const attribute of node.attributes) attempt(() => checkAttribute(node, attribute, context))
         const isDrawing = context.insideDrawing || node.name === 'svg' || node.name === 'math'
-        if (!isDrawing && node.name !== 'pre' && isRichText(node, context)) return
+        const rich = isDrawing || node.name === 'pre' ? undefined : richKindIn(node, context)
+        if (rich === 'blocks' && !BLOCK_HOLDERS.has(node.name)) {
+          report('misplaced-rich-text', `A <${node.name}> cannot hold paragraphs or lists. Put the RichBlocks in a <div>.`, node.span)
+        }
+        if (rich) return
         return visitAll(node.children, isDrawing ? { ...context, insideDrawing: true } : context)
       }
     }
   }
 
-  /** Whether all that an element holds is one rich text. */
-  function isRichText({ children }: ElementNode, { scope }: Context): boolean {
+  /** The kind of rich text that an element holds, if it is all that it holds. */
+  function richKindIn({ children }: ElementNode, { scope }: Context): RichKind | undefined {
     const [only, ...rest] = children.filter((node) => !isBlank(node))
-    if (only?.type !== 'expression' || only.condition.negated || rest.length > 0) return false
-    return resolvePath(only.condition.path, scope, types)?.type.kind === 'rich'
+    if (only?.type !== 'expression' || only.condition.negated || rest.length > 0) return undefined
+    const type = resolvePath(only.condition.path, scope, types)?.type
+    return type?.kind === 'rich' ? type.holds : undefined
   }
 
   function checkAttribute(element: ElementNode, attribute: Attribute, context: Context): void {
@@ -435,7 +441,7 @@ function acceptsText(type: Type, text: string | undefined): boolean {
     case 'union':
       return type.values.includes(text)
     case 'rich':
-      return richTextProblem(text) === undefined
+      return richTextProblem(text, type.holds) === undefined
     default:
       return false
   }
@@ -499,8 +505,8 @@ function validateFixtures(
   function valueProblem(prop: Prop, value: unknown, language: string | undefined): string | undefined {
     try {
       const resolved = resolveContent(value, content, language)
-      const markup = prop.type.kind === 'rich' && typeof resolved === 'string' ? richTextProblem(resolved) : undefined
-      if (markup) return `is not a valid RichText. ${markup}`
+      const markup = prop.type.kind === 'rich' && typeof resolved === 'string' ? richTextProblem(resolved, prop.type.holds) : undefined
+      if (markup) return `is not a valid ${printType(prop.type)}. ${markup}`
       return matchesType(resolved, prop.type, types) ? undefined : `is not a valid ${printType(prop.type)}.`
     } catch (error) {
       if (error instanceof ContentError) return `has no value. ${error.message}`

@@ -42,7 +42,7 @@ const MATHML = 'http://www.w3.org/1998/Math/MathML'
 
 /** Tokens and the scoped CSS of every component. */
 export function renderStyles(project: CompiledProject): string {
-  const styles = [...project.components.values()].map(({ name, css, hasRichText }) => scopeCss(css, name, hasRichText))
+  const styles = [...project.components.values()].map(({ name, css, rich }) => scopeCss(css, name, rich))
   return [project.tokens, ...styles].join('\n')
 }
 

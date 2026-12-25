@@ -15,7 +15,7 @@ export function exportSvelte(project: CompiledProject): ExportResult {
   for (const model of project.components.values()) {
     files[`${model.name}/${model.name}.svelte`] = printComponent(model)
     // Svelte's own scoped styles also drop rules that it believes unused.
-    files[`${model.name}/${model.name}.css`] = `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name, model.hasRichText)}`
+    files[`${model.name}/${model.name}.css`] = `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name, model.rich)}`
   }
   return { files, warnings: [] }
 }

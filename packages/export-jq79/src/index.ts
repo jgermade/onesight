@@ -39,6 +39,7 @@ export function exportJq79(project: CompiledProject): ExportResult {
     if (printer.usesTemplate) {
       warnings.push(`${model.name}: a slot, a component or a list of several elements in a table or a <select> needs a version of jq79 later than 0.9.2.`)
     }
+    if (model.rich.includes('blocks')) warnings.push(`${model.name}: jq79 leaves out the definition lists (<dl>) of a RichBlocks.`)
     warnings.push(...positionWarnings(model))
   }
   return { files, warnings }
@@ -50,7 +51,7 @@ function printComponent(model: ComponentModel, printer: Printer): string {
   const props = model.props.map((prop) => (prop.default === undefined ? prop.name : `${prop.name} = ${printLiteral(prop.default)}`))
   const imports = instances.sort().map((name) => `  const ${pascalCase(name)} = await import('../${name}/${name}.html')\n`)
   const signature = props.length > 0 ? `:setup="{ ${props.join(', ')} }"` : ':setup'
-  const css = scopeCss(model.css, model.name, model.hasRichText).trim()
+  const css = scopeCss(model.css, model.name, model.rich).trim()
   return [
     `<!-- Generated from ${model.name}.html. Do not edit. -->`,
     `<script ${signature}>${imports.length > 0 ? `\n${imports.join('')}` : ''}</script>`,

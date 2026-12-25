@@ -53,7 +53,7 @@ components/
 ```ebnf
 props   = prop , { ";" , prop } , [ ";" ] ;
 prop    = name , [ "?" ] , ":" , type , [ "=" , literal ] ;
-type    = "string" | "number" | "boolean" | "RichText" | union | TypeName | type , "[]" ;
+type    = "string" | "number" | "boolean" | "RichText" | "RichBlocks" | union | TypeName | type , "[]" ;
 union   = string , { "|" , string } ;
 literal = string | number | "true" | "false" ;
 string  = "'" , { character } , "'" | '"' , { character } , '"' ;   (* no escapes *)
@@ -103,6 +103,11 @@ See `examples/tab-bar`.
   Rules of the component that end in one of those tags (`h1 em`) reach it. Fixtures and the
   texts of a site are checked. **Exported code writes the string as it is: never pass it
   text written by users.**
+- A `RichBlocks` prop is for a whole text, such as an article or a legal notice. It holds `<p>`,
+  `<h2>` to `<h4>`, `<ul>`, `<ol>`, `<dl>` and `<blockquote>`, with the tags of a `RichText` and
+  `<code>` inside them, and there is no text out of a block. Everything else is as in a `RichText`,
+  and its element must be one that can hold blocks, such as a `<div>`: not a `<p>` or a heading.
+  Neither type takes a value of the other.
 - A boolean, object or array in text is a validation error: Vue prints `true` and
   React prints nothing.
 - Literal braces are written `&#123;` and `&#125;`, and a literal `<` is `&lt;`.
@@ -283,7 +288,8 @@ Known differences that remain. The first three are reported as warnings on expor
 - **jq79:** a slot, a component or a list of several elements in a table or a `<select>`
   needs a version later than 0.9.2. Reported on export.
 
-- **jq79:** links in a `RichText` lose `target`, and their `rel` is `noopener noreferrer`.
+- **jq79:** links in a `RichText` or a `RichBlocks` lose `target`, and their `rel` is `noopener noreferrer`.
+- **jq79:** it leaves out the `<dl>` of a `RichBlocks`, with its content. Reported on export.
 - **Astro:** the output is HTML without JavaScript, so nothing listens to the events of a
   component. Reported on export. A script of the page can listen to the elements.
 - **Astro:** the value of a `<select>` only chooses an `<option>` with a value that is written

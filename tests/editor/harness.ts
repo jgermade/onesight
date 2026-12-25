@@ -74,8 +74,13 @@ export async function pick(selector: string): Promise<void> {
 export const file = (path: string): Promise<string> => readFile(join(directory, path), 'utf8')
 export const row = (id: string) => page.locator(`[data-node="${id}"]`)
 export const field = (label: string) => page.getByLabel('Inspector').getByLabel(label, { exact: true })
-export const style = (selector: string, property: string): Promise<string> =>
-  preview(selector).first().evaluate((element, name) => getComputedStyle(element).getPropertyValue(name), property)
+export async function style(selector: string, property: string): Promise<string> {
+  // An element of a preview that was drawn again in the meantime has no styles.
+  for (let tries = 0; ; tries++) {
+    const found = await preview(selector).first().evaluate((element, name) => (element.isConnected ? getComputedStyle(element).getPropertyValue(name) : null), property)
+    if (found !== null || tries === 5) return found ?? ''
+  }
+}
 /** One of the drawn options of a style. */
 export const choice = (label: string, name: string) => field(label).getByRole('button', { name, exact: true })
 export async function fill(label: string, value: string): Promise<void> {

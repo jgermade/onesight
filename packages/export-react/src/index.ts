@@ -17,7 +17,7 @@ export function exportReact(project: CompiledProject): ExportResult {
   for (const model of project.components.values()) {
     const printer = new Printer(model.name)
     files[`${model.name}/${model.name}.tsx`] = printComponent(model, printer)
-    files[`${model.name}/${model.name}.css`] = `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name, model.hasRichText)}`
+    files[`${model.name}/${model.name}.css`] = `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name, model.rich)}`
     warnings.push(...printer.warnings)
   }
   return { files, warnings }

@@ -47,6 +47,21 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
       more: { props: { title: 'plain {{ x }} { y }', note: '', label: '&copy; <br />', people: [{ id: 'a', bio: '<em>A</em>' }, { id: 'b', bio: 'B' }] } },
     }),
   },
+  'x-blocks': {
+    html: `<template component="x-blocks" props="body: RichBlocks; title: RichText; more?: RichBlocks">
+      <article><h2>{title}</h2><div class="body">{body}</div><section>{more}</section><p>own <em>em</em></p><ul><li>own</li></ul></article>
+    </template>`,
+    css: `h2 { color: red } p { color: green; margin: 3px } .body li { color: blue } .body h3, code { letter-spacing: 2px } ul { padding: 9px } blockquote { border: 1px solid }`,
+    fixtures: JSON.stringify({
+      default: { props: { title: 'a <em>b</em>', body: '<p>One <strong>two</strong> <code>x &lt; y</code></p>\n<h3>R&amp;D</h3>\n<ul>\n<li>a</li>\n<li>b\n<ol><li>c</li></ol></li></ul>', more: '<blockquote><p>q<br>r</p></blockquote>' } },
+      less: { props: { title: 'x', body: '' } },
+    }),
+  },
+  'x-terms': {
+    html: `<template component="x-terms" props="body: RichBlocks"><section>{body}</section></template>`,
+    css: `dt { color: red } dd > a { color: teal }`,
+    fixtures: JSON.stringify({ default: { props: { body: '<dl>\n<dt>T</dt><dd><a href="mailto:a@b.c">a@b.c</a></dd>\n</dl>' } } }),
+  },
   'x-text': {
     html: `<template component="x-text" props="person: Person; zero: number; empty: string; missing?: string">
       <div>

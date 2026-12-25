@@ -11,6 +11,8 @@ import { chooseEffect, dragged, endDrag, startDrag } from './place'
 import type { Rendered } from './rendered'
 import { renderedFrom } from './rendered'
 import type { Mark } from './rich'
+import type { BlockName } from './blocks'
+import { BLOCK_TOOLS, blockAt, lineAt, richBlocksFrom, setBlock } from './blocks'
 import { markAround, richTextFrom, toggleMark } from './rich'
 import { contains, idOf } from './tree'
 
@@ -154,7 +156,7 @@ function onLoad(): void {
 function boxesOf(path: NodePath | undefined): Box[] {
   void layout.value
   if (!path) return []
-  const nodes = [...origins].filter(([, at]) => contains(path, at)).map(([node]) => node)
+  const nodes = [...origins].filter(([node, at]) => node.isConnected && contains(path, at)).map(([node]) => node)
   const inside = new Set(nodes)
   const isOutermost = (node: Node): boolean => {
     for (let parent = node.parentNode; parent; parent = parent.parentNode) if (inside.has(parent)) return false
@@ -334,7 +336,7 @@ function richHolder(node: Node): Element | undefined {
   for (let element = node.parentElement; element; element = element.parentElement) {
     // The tags of the markup have no scope of any component.
     const scope = [...element.attributes].find(({ name }) => name.startsWith('data-c-'))
-    if (scope) return scope.value === 'rich' ? element : undefined
+    if (scope) return scope.value === 'rich' || scope.value === 'blocks' ? element : undefined
   }
   return undefined
 }
@@ -379,27 +381,35 @@ defineExpose({
 
 function onDblclick(event: MouseEvent): void {
   const node = textUnder(event)
-  if (node) editInPlace(node)
+  if (node) editInPlace(node, { x: event.offsetX, y: event.offsetY })
   else emit('edit')
 }
 
 /** A text with markup that is being edited: where its tools go, and what they do. */
-const richEdit = shallowRef<{ box: Box; marks: ReadonlySet<Mark>; toggle: (mark: Mark, address?: string) => void; focus: () => void; address: string }>()
+const richEdit = shallowRef<{ box: Box; marks: ReadonlySet<Mark>; toggle: (mark: Mark, address?: string) => void; focus: () => void; address: string
+  /** Of a text with paragraphs and lists: what its line is. */
+  blocks?: { now: BlockName | undefined; set: (name: BlockName) => void } }>()
 /** The address that is being written for a link. */
 const linkAddress = ref<string>()
 
 /** Lets the user type over the text itself, with its own font and space. */
-function editInPlace(node: Text): void {
+function editInPlace(node: Text, point?: { x: number; y: number }): void {
   const page = node.ownerDocument
   const { before, save } = editable(node)!
   const holder = richHolder(node)
   const isRich = holder !== undefined
-  const field = page.createElement('span')
+  const hasBlocks = holder !== undefined && [...holder.attributes].some(({ name, value }) => name.startsWith('data-c-') && value === 'blocks')
+  const written = (): string => (hasBlocks ? richBlocksFrom(field) : isRich ? richTextFrom(field) : (field.textContent ?? '').replace(/\s*\n\s*/g, ' '))
+  // Blocks are edited in their own element: another one between them could change their styles.
+  const field = hasBlocks ? holder as HTMLElement : page.createElement('span')
   field.contentEditable = isRich ? 'true' : 'plaintext-only'
   field.setAttribute('role', 'textbox')
   field.setAttribute('aria-label', 'Text')
-  field.style.cssText = `outline: none; cursor: text; white-space: ${isRich ? 'normal' : 'pre-wrap'}`
-  if (isRich) {
+  if (!hasBlocks) field.style.cssText = `outline: none; cursor: text; white-space: ${isRich ? 'normal' : 'pre-wrap'}`
+  if (hasBlocks) {
+    field.style.outline = 'none'
+    page.execCommand('defaultParagraphSeparator', false, 'p')
+  } else if (isRich) {
     field.append(...holder.childNodes)
     holder.append(field)
   } else {
@@ -408,16 +418,20 @@ function editInPlace(node: Text): void {
   }
   // It stands for the text in the marks too. The text of another component has no place here.
   const [at, items] = [origins.get(node), itemsOf.get(node)]
-  if (at && items) {
+  if (at && items && !hasBlocks) {
     for (const [other, path] of origins) if (idOf(path) === idOf(at) && (other === node || field.contains(other))) origins.delete(other)
     origins.set(field, at)
     itemsOf.set(field, items)
   }
-  const initial = isRich ? richTextFrom(field) : before
+  const initial = isRich ? written() : before
   isEditing.value = true
   field.focus()
   const selection = page.getSelection()!
+  // It can be long: it goes where the click was, and does not take the whole place of what there is.
+  const clicked = hasBlocks && point ? page.caretRangeFromPoint(point.x, point.y) : null
   selection.selectAllChildren(field)
+  if (hasBlocks) selection.collapseToStart()
+  if (clicked && field.contains(clicked.startContainer)) selection.collapse(clicked.startContainer, clicked.startOffset)
 
   const update = (): void => {
     measure()
@@ -425,7 +439,7 @@ function editInPlace(node: Text): void {
     const range = selection.getRangeAt(0)
     if (!field.contains(range.commonAncestorContainer)) return
     const around = MARKS.filter((mark) => markAround(range, mark, field))
-    const { left, top, width, height } = holder.getBoundingClientRect()
+    const { left, top, width, height } = ((hasBlocks && lineAt(range, holder)) || holder).getBoundingClientRect()
     richEdit.value = {
       box: { left, top, width, height }, marks: new Set(around), address: markAround(range, 'a', field)?.getAttribute('href') ?? '',
       // The selection is lost while the address is written.
@@ -439,6 +453,11 @@ function editInPlace(node: Text): void {
         toggleMark(selection, mark, field, address)
         update()
       },
+      ...(hasBlocks && { blocks: { now: blockAt(range, holder), set: (name) => {
+        richEdit.value?.focus()
+        setBlock(page, selection.getRangeAt(0), holder, name)
+        update()
+      } } }),
     }
   }
   // A click must not follow the link or press the button that has the text.
@@ -453,9 +472,9 @@ function editInPlace(node: Text): void {
     page.removeEventListener('selectionchange', update)
     richEdit.value = undefined
     linkAddress.value = undefined
-    const text = isRich ? richTextFrom(field) : (field.textContent ?? '').replace(/\s*\n\s*/g, ' ')
+    const text = written()
     // The text stays in view until its answer arrives.
-    if (isSaved && text !== initial) await save(text)
+    if (isSaved && text !== initial) await save(hasBlocks && before.endsWith('\n') ? `${text}\n` : text)
     isEditing.value = false
     render()
   }
@@ -465,6 +484,14 @@ function editInPlace(node: Text): void {
   field.addEventListener('paste', (event) => {
     if (!isRich) return
     event.preventDefault()
+    const html = hasBlocks ? event.clipboardData?.getData('text/html') : ''
+    if (html) {
+      // In a document of its own, where nothing of it runs.
+      const clean = richBlocksFrom(new DOMParser().parseFromString(html, 'text/html').body)
+      page.execCommand('insertHTML', false, /^<p>((?:(?!<\/p>)[^])*)<\/p>$/.exec(clean)?.[1] ?? clean)
+      return
+    }
+    if (hasBlocks) return void page.execCommand('insertText', false, event.clipboardData?.getData('text/plain') ?? '')
     page.execCommand('insertText', false, event.clipboardData?.getData('text/plain').replace(/\s*\n\s*/g, ' ') ?? '')
   })
   field.addEventListener('keydown', (event) => {
@@ -473,6 +500,16 @@ function editInPlace(node: Text): void {
     if (mark) {
       event.preventDefault()
       useMark(mark)
+      return
+    }
+    if (hasBlocks) {
+      // Enter is another paragraph. What was written is not lost by leaving: there is an undo.
+      const isDone = event.key === 'Escape' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))
+      const isIndent = event.key === 'Tab' && ['ul', 'ol'].includes(blockAt(selection.getRangeAt(0), field) ?? '')
+      if (!isDone && !isIndent) return
+      event.preventDefault()
+      if (isDone) void finish(true)
+      else page.execCommand(event.shiftKey ? 'outdent' : 'indent')
       return
     }
     // In a text with markup, Shift+Enter breaks the line.
@@ -674,9 +711,17 @@ onUnmounted(() => {
         </div>
       </div>
       <div v-if="richEdit" class="rich-tools" :style="{ left: `${richEdit.box.left * zoom}px`, top: `${richEdit.box.top * zoom}px` }">
+        <template v-if="richEdit.blocks">
+          <button
+            v-for="tool in BLOCK_TOOLS" :key="tool.name" type="button" :aria-label="tool.label" :title="tool.label" :aria-pressed="richEdit.blocks.now === tool.name"
+            @mousedown.prevent @click="richEdit.blocks.set(tool.name)"
+          ><span aria-hidden="true">{{ tool.sign }}</span></button>
+          <span class="divider"></span>
+        </template>
         <button type="button" aria-label="Strong" title="Strong (Ctrl+B)" :aria-pressed="richEdit.marks.has('strong')" @mousedown.prevent @click="useMark('strong')"><strong>B</strong></button>
         <button type="button" aria-label="Emphasis" title="Emphasis (Ctrl+I)" :aria-pressed="richEdit.marks.has('em')" @mousedown.prevent @click="useMark('em')"><em>I</em></button>
         <button type="button" aria-label="Link" title="Link (Ctrl+K)" :aria-pressed="richEdit.marks.has('a')" @mousedown.prevent @click="useMark('a')"><u>A</u></button>
+        <button v-if="richEdit.blocks" type="button" class="done" title="Done (Escape)" @mousedown.prevent @click="finishEditing(true)">Done</button>
         <input
           v-if="linkAddress !== undefined" ref="linkField" type="text" aria-label="Address of the link" placeholder="/contacto/" :value="linkAddress"
           :aria-invalid="linkAddress !== '' && !isSafeAddress(linkAddress)" spellcheck="false" @input="setAddress" @keydown="onLinkKeydown" @blur="onLinkBlur"

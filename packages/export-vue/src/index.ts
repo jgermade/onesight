@@ -4,7 +4,7 @@ import type {
 } from '@onesight/core'
 import {
   DEFAULT_SLOT, VOID_ELEMENTS, extendToRichText, mayBeEmpty, namedTypes, pascalCase, printAccess, printResolved,
-  printType, richTextOf, scopeAttribute, selectorsMatching, walkModel,
+  printType, richTextOf, scopeAttribute, scopeValue, selectorsMatching, walkModel,
 } from '@onesight/core'
 
 const WIDTH = 100
@@ -15,8 +15,8 @@ export function exportVue(project: CompiledProject): ExportResult {
   const warnings: string[] = []
   for (const model of project.components.values()) {
     files[`${model.name}/${model.name}.vue`] = printComponent(model, project)
-    files[`${model.name}/${model.name}.css`] = model.hasRichText
-      ? extendToRichText(model.css, model.name, (selector) => `:global(${selector})`) : model.css
+    files[`${model.name}/${model.name}.css`] = model.rich.length > 0
+      ? extendToRichText(model.css, model.name, model.rich, (selector) => `:global(${selector})`) : model.css
     warnings.push(...findLeaks(model, project))
   }
   return { files, warnings }
@@ -111,7 +111,7 @@ class Printer {
     ]
     const rich = richTextOf(node)
     if (rich) {
-      attributes.push(`${scopeAttribute(this.component)}="rich"`, `v-html=${quote(printAccess(rich))}`)
+      attributes.push(`${scopeAttribute(this.component)}="${scopeValue(node)}"`, `v-html=${quote(printAccess(rich))}`)
       return `<${node.name}${this.attributes(attributes, indent)}></${node.name}>`
     }
     if (node.name === 'pre') {

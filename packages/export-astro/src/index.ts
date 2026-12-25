@@ -16,7 +16,7 @@ export function exportAstro(project: CompiledProject): ExportResult {
   for (const model of project.components.values()) {
     files[`${model.name}/${model.name}.astro`] = printComponent(model)
     files[`${model.name}/${model.name}.css`] =
-      `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name, model.hasRichText)}`
+      `/* Generated from ${model.name}.css. Do not edit. */\n${scopeCss(model.css, model.name, model.rich)}`
     warnings.push(...warningsFor(model))
   }
   return { files, warnings }

@@ -6,7 +6,8 @@ import { parseHandler } from './expression.js'
 import { parse } from './parser.js'
 import { DEFAULT_SLOT, meaningOf, staticValue } from './semantics.js'
 import type { Literal, Member, Members, Prop, Type, TypeTable } from './types.js'
-import { BOOLEAN, RICH_TEXT, resolvePath } from './types.js'
+import type { RichKind } from './rich-text.js'
+import { BOOLEAN, RICH_TYPES, printType, resolvePath } from './types.js'
 import type { ProjectDiagnostic, ProjectSource, Signature } from './validate.js'
 import { BOOLEAN_ATTRIBUTES, validateProject } from './validate.js'
 
@@ -106,7 +107,8 @@ export interface ComponentModel {
   readonly root: ModelElement
   readonly css: string
   /** Whether some element shows text with markup, which the CSS has to reach. */
-  readonly hasRichText: boolean
+  /** The kinds of rich text that its elements hold. */
+  readonly rich: readonly RichKind[]
 }
 
 export interface CompiledProject {
@@ -127,9 +129,14 @@ export type CompileResult =
   | { readonly ok: true; readonly project: CompiledProject }
   | { readonly ok: false; readonly diagnostics: readonly ProjectDiagnostic[] }
 
-const RICH_TEXT_CODE = `/** HTML with <em>, <strong>, <br> and <a> only. It is written as is: never pass text of users. */
-export type ${RICH_TEXT} = string
-`
+const RICH_CODE: Readonly<Record<RichKind, string>> = {
+  rich: `/** HTML with <em>, <strong>, <br> and <a> only. It is written as is: never pass text of users. */
+export type ${RICH_TYPES.rich} = string
+`,
+  blocks: `/** HTML with paragraphs, headings, lists and quotes only. It is written as is: never pass text of users. */
+export type ${RICH_TYPES.blocks} = string
+`,
+}
 
 /** Validates a project and builds its model. A project with errors has no model. */
 export function compileProject(source: ProjectSource): CompileResult {
@@ -142,9 +149,10 @@ export function compileProject(source: ProjectSource): CompileResult {
   }
   const members = [...types.values()].flatMap((table) => [...table.values()])
   const props = [...signatures.values()].flatMap((signature) => [...signature.props.values()])
-  const isRich = (type: Type): boolean => (type.kind === 'array' ? isRich(type.of) : type.kind === 'rich')
-  const hasRich = [...members, ...props].some(({ type }) => isRich(type))
-  const typesCode = hasRich ? `${source.types.trimEnd()}\n\n${RICH_TEXT_CODE}`.trimStart() : source.types
+  const richOf = (type: Type): RichKind | undefined => (type.kind === 'array' ? richOf(type.of) : type.kind === 'rich' ? type.holds : undefined)
+  const used = new Set([...members, ...props].map(({ type }) => richOf(type)))
+  const code = (['rich', 'blocks'] as const).filter((kind) => used.has(kind)).map((kind) => RICH_CODE[kind])
+  const typesCode = code.length > 0 ? [source.types.trimEnd(), ...code].join('\n\n').trimStart() : source.types
   return { ok: true, project: { types: typesCode, typeNames: [...types.keys()], tokens: source.tokens, components } }
 }
 
@@ -165,9 +173,9 @@ class Builder {
     const props = [...signature.props.values()]
     const scope: Members = new Map(props.map(({ name, type, optional }) => [name, { type, optional }]))
     const [root] = this.nodes(template.children, scope, false)
-    const hasRichText = [...walkModel([root!])].some(({ kind }) => kind === 'rich')
+    const rich = new Set([...walkModel([root!])].flatMap((node) => (node.kind === 'rich' && node.path.type.kind === 'rich' ? [node.path.type.holds] : [])))
     return {
-      name: signature.name, props, slots: [...signature.slots], events: signature.events, root: root as ModelElement, css, hasRichText,
+      name: signature.name, props, slots: [...signature.slots], events: signature.events, root: root as ModelElement, css, rich: [...rich].sort(),
     }
   }
 
@@ -345,8 +353,9 @@ export function printRichText(path: ResolvedPath): string {
 }
 
 /** Value of the scope attribute. The CSS needs to know where there is rich text. */
-export function scopeValue(element: ModelElement): '' | 'rich' {
-  return richTextOf(element) ? 'rich' : ''
+export function scopeValue(element: ModelElement): '' | RichKind {
+  const type = richTextOf(element)?.type
+  return type?.kind === 'rich' ? type.holds : ''
 }
 
 /** Whether nodes may render nothing at all. */
@@ -369,7 +378,7 @@ export function namedTypes(model: ComponentModel): string[] {
   const add = (type: Type): void => {
     if (type.kind === 'array') add(type.of)
     if (type.kind === 'named') names.add(type.name)
-    if (type.kind === 'rich') names.add(RICH_TEXT)
+    if (type.kind === 'rich') names.add(printType(type))
   }
   for (const prop of model.props) add(prop.type)
   for (const event of model.events.values()) if (event) add(event.type)

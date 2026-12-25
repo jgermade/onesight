@@ -393,6 +393,8 @@ ul { list-style: none; }
 .rich-tools button { width: 32px; height: 30px; border: 0; border-radius: 5px; background: none; color: inherit; font-size: 15px; }
 .rich-tools button:hover { background: var(--surface); }
 .rich-tools button[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent); }
+.rich-tools .divider { width: 1px; margin: 4px 3px; background: var(--line); }
+.rich-tools .done { width: auto; padding: 0 10px; color: var(--accent); font-size: 13px; font-weight: 600; }
 .rich-tools input { width: 220px; padding: 2px 8px; border: 1px solid transparent; border-radius: 5px; background: var(--surface); color: inherit; }
 .rich-tools input[aria-invalid='true'] { border-color: #d0432f; }
 
