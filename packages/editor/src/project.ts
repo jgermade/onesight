@@ -19,6 +19,15 @@ interface State {
   readonly site: Site
   readonly values: readonly DesignValue[]
   readonly brand: Brand | null
+  readonly self: Self
+}
+
+/** What is open in this window. */
+export interface Self {
+  readonly name: string
+  readonly isBrand: boolean
+  /** The screen with every project, if it was opened from there. */
+  readonly home: string | null
 }
 
 /** What the project shares with others. */
@@ -261,6 +270,7 @@ export function useProject() {
     siteProblems: computed(() => state.value?.site.problems ?? []),
     designValues: computed(() => state.value?.values ?? []),
     brand: computed(() => state.value?.brand ?? undefined),
+    self: computed(() => state.value?.self),
     revisions: computed(() => state.value?.revisions ?? {}),
     undoable: computed(() => state.value?.undo ?? undefined),
     redoable: computed(() => state.value?.redo ?? undefined),

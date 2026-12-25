@@ -40,7 +40,7 @@ import { classesOf, contains, follow, idOf, nodeOf, rowsOf, textSource } from '.
 import type { ShownValue } from './values'
 import { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } from './values'
 
-const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, designValues, brand, setBrand, load, addImage, hasImages, undo, redo } = useProject()
+const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, designValues, brand, self, setBrand, load, addImage, hasImages, undo, redo } = useProject()
 
 const WIDTHS = [
   { label: 'Phone', icon: 'phone', value: 375 },
@@ -115,6 +115,7 @@ const thumbs = computed((): Thumbs | undefined => {
   }
 })
 provide(THUMBS, thumbs)
+watch(() => self.value?.name, (name) => { document.title = name === undefined ? 'onesight' : `${name} · onesight` })
 const failing = computed(() => new Set(diagnostics.value.map(({ file }) => file.split('/')[0])))
 
 /** The components that the user went through to reach this one, and what was selected there. */
@@ -695,12 +696,14 @@ watch([component, html], ([name, after], [previous, before]) => {
 
     <main class="main">
       <header class="bar">
-        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+        <component :is="self?.home ? 'a' : 'span'" class="home-link" :href="self?.home" :title="self?.home ? 'All the brands and projects' : undefined">
+          <svg class="logo" viewBox="0 0 28 28" role="img" :aria-label="self?.home ? 'All the brands and projects' : 'onesight'"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+        </component>
         <nav class="trail" aria-label="Trail">
           <template v-for="(step, index) in trail" :key="index">
             <button type="button" @click="leaveTo(index)">{{ step.component }}</button><span aria-hidden="true">›</span>
           </template>
-          <h1>{{ component ?? 'onesight' }}</h1>
+          <h1>{{ component ?? self?.name ?? 'onesight' }}</h1>
         </nav>
         <button type="button" class="opener" :aria-pressed="isChecking" title="Check the accessibility" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span></button>
         <button type="button" class="opener" :aria-pressed="!selectedRow" title="Colors, spaces and fonts of the design (Escape)" @click="select(undefined)"><AppIcon name="palette" /><span>Design</span></button>
@@ -865,7 +868,11 @@ watch([component, html], ([name, after], [previous, before]) => {
         <p v-else-if="selectedRow.kind === 'element'" class="note">This example does not show it. Choose another one to edit its styles.</p>
       </template>
       <DesignPanel v-else-if="source" :values="designValues" :brand="brand" @save="saveValues" @preview="previewValue = $event" @share="setBrand({ action: 'share', values: [$event] })">
-        <BrandPanel :brand="brand" :component="component" :is-busy="isAdding" @act="setBrand" @logo="addLogo" />
+        <section v-if="self?.isBrand" class="group brand" aria-label="Brand">
+          <div class="title"><h3><AppIcon name="brand" />{{ self.name }}</h3></div>
+          <p class="hint">This is the brand: what changes here changes in all of its projects.</p>
+        </section>
+        <BrandPanel v-else :brand="brand" :component="component" :is-busy="isAdding" @act="setBrand" @logo="addLogo" />
       </DesignPanel>
     </aside>
     <ImagePicker v-if="picking" :current="picking.current" :is-busy="isAdding" @choose="useImage" @file="replaceImage" @close="closeImages" />

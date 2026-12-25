@@ -1,9 +1,7 @@
-import { readFile, readdir } from 'node:fs/promises'
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer as createHttpServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { extname, join, relative, sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { relative, sep } from 'node:path'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { z } from 'zod'
@@ -15,7 +13,10 @@ import type { ServerOptions } from './server.js'
 import { PAGE_SCRIPTS, createServer, examplesOf } from './server.js'
 import { checkAccessibility } from './browser.js'
 import { problemsIn } from './findings.js'
-import { loadProject } from './files.js'
+import { loadProject, readBrandName } from './files.js'
+import type { RunningServer } from './local.js'
+import { MAX_BODY, answering, closeServer, editorIn, isOwn, listen, loadAssets, parseJson, readBody, send, sendJson } from './local.js'
+import { nameOf } from './settings.js'
 import type { Site, SiteView } from './site.js'
 import { loadSite, readSiteFile, viewOf } from './site.js'
 import { watchComponents } from './watch.js'
@@ -29,26 +30,10 @@ export interface HttpOptions extends ServerOptions {
   readonly port: number
   /** Built editor, if it is not the one in `@onesight/editor`. */
   readonly editorDirectory?: string | undefined
+  /** Address of the screen with every project, if it was opened from there. */
+  readonly home?: string | undefined
 }
 
-export interface RunningServer {
-  readonly url: string
-  close(): Promise<void>
-}
-
-const TYPES: Readonly<Record<string, string>> = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.svg': 'image/svg+xml', '.woff2': 'font/woff2',
-}
-
-// The canvas shows component HTML in a frame of the same origin: no scripts but the editor's.
-const CONTENT_SECURITY_POLICY = [
-  "default-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: https:", "font-src 'self' data: https:",
-  "media-src 'self' https:",
-  "object-src 'none'", "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'",
-].join('; ')
-
-const MAX_BODY = 1_000_000
 const MAX_IMAGE = 30_000_000
 
 const changeSchema = z.object({ component: z.string(), revision: z.string().optional(), ops: z.array(operationSchema).min(1) })
@@ -80,7 +65,7 @@ const itemSchema = z.object({
 
 /** Serves the editor, the project and the MCP server to this machine only. */
 export async function startHttp(directory: string, options: HttpOptions): Promise<RunningServer> {
-  const assets = await loadAssets(options.editorDirectory ?? fileURLToPath(new URL('.', import.meta.resolve('@onesight/editor'))))
+  const assets = await loadAssets(editorIn(options.editorDirectory))
   const listeners = new Set<ServerResponse>()
   const selections = new Selections()
   /** Read once per change: it can have many files. */
@@ -113,16 +98,12 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       components: Object.keys(layers.brand.components).filter((name) => !Object.hasOwn(layers.own.components, name)),
       images: (await listBrandImages(loaded)).map(({ url }) => url),
     }
-    return { ...state, values, brand: brand ?? null, site: withProblems(viewOf(loaded), exportProblems) }
+    const brandName = await readBrandName(directory)
+    const self = { name: brandName ?? await nameOf(directory), isBrand: brandName !== undefined, home: options.home ?? null }
+    return { ...state, values, brand: brand ?? null, self, site: withProblems(viewOf(loaded), exportProblems) }
   }
 
-  const server = createHttpServer((request, response) => {
-    handle(request, response).catch((error: unknown) => {
-      console.error(error)
-      if (!response.headersSent) response.writeHead(500)
-      response.end()
-    })
-  })
+  const server = createHttpServer(answering(handle))
   try {
     await listen(server, options.port)
   } catch (error) {
@@ -131,24 +112,17 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   }
   await exportNow()
   const { port } = server.address() as AddressInfo
-  const hosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`])
 
   return {
     url: `http://127.0.0.1:${port}/`,
     close: async () => {
       stopWatching()
-      const closed = new Promise<void>((resolve) => server.close(() => resolve()))
-      server.closeAllConnections()
-      await closed
+      await closeServer(server)
     },
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    // Any page in the browser can reach this port; these headers tell them apart from the editor.
-    const { host, origin } = request.headers
-    if (!host || !hosts.has(host) || (origin !== undefined && !(origin.startsWith('http://') && hosts.has(origin.slice(7))))) {
-      return send(response, 403, 'Forbidden')
-    }
+    if (!isOwn(request, port)) return send(response, 403, 'Forbidden')
     const { pathname, searchParams } = new URL(request.url ?? '/', 'http://localhost')
     if (pathname === '/mcp') return handleMcp(request, response)
     if (request.method === 'POST') return handleChange(pathname, request, response)
@@ -292,60 +266,3 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
 }
 
 const withProblems = (view: SiteView, problems: readonly string[]): SiteView => ({ ...view, problems: [...view.problems, ...problems] })
-
-function send(response: ServerResponse, status: number, content: string | Buffer, type = 'text/plain; charset=utf-8'): void {
-  response.writeHead(status, {
-    'Content-Type': type,
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Content-Security-Policy': CONTENT_SECURITY_POLICY,
-  })
-  response.end(content)
-}
-
-function sendJson(response: ServerResponse, status: number, value: unknown): void {
-  send(response, status, JSON.stringify(value), 'application/json')
-}
-
-/** `undefined` if it is too large. */
-async function readBody(request: IncomingMessage, limit: number): Promise<Buffer | undefined> {
-  const chunks: Buffer[] = []
-  let size = 0
-  for await (const chunk of request as AsyncIterable<Buffer>) {
-    size += chunk.length
-    // Read to the end anyway, so that the answer arrives.
-    if (size <= limit) chunks.push(chunk)
-  }
-  return size > limit ? undefined : Buffer.concat(chunks)
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
-  }
-}
-
-async function loadAssets(directory: string): Promise<Map<string, { content: Buffer; type: string }>> {
-  const files = await readdir(directory, { recursive: true, withFileTypes: true })
-  const assets = new Map<string, { content: Buffer; type: string }>()
-  for (const file of files) {
-    const type = TYPES[extname(file.name)]
-    if (!file.isFile() || !type) continue
-    const path = join(file.parentPath, file.name)
-    const url = `/${path.slice(join(directory, sep).length).split(sep).join('/')}`
-    assets.set(url, { content: await readFile(path), type })
-  }
-  return assets
-}
-
-function listen(server: Server, port: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(port, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
-    })
-  })
-}

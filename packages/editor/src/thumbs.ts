@@ -7,6 +7,8 @@ export interface Thumbs {
   /** The ones of every component, written once for all the miniatures. */
   readonly styles: string
   readonly siteStyles: string
+  /** Before the addresses that start with `/`, when they are of another server. */
+  readonly files?: string
   /** The default example, if the component has one. */
   readonly fixtureOf: (name: string) => Fixture | undefined
 }

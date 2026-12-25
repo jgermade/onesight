@@ -444,7 +444,7 @@ export interface FoundBrand {
   /** From the project. */
   readonly path: string
 }
-const SKIPPED = new Set(['node_modules', 'dist', 'build'])
+export const SKIPPED = new Set(['node_modules', 'dist', 'build'])
 
 /** The brands in the repository of a project. */
 export async function findBrands(directory: string): Promise<FoundBrand[]> {
@@ -473,11 +473,15 @@ export async function chooseBrand(directory: string, path: string): Promise<Chan
   return nameBrand(directory, project, path, new Map())
 }
 
+/** The name of a directory for something that people call `name`. */
+export const folderFor = (name: string): string =>
+  name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
+
 /** Creates an empty brand in the repository, and uses it. Call it inside the queue of the directory. */
 export async function createBrand(directory: string, name: string): Promise<Change> {
   const project = await loadProject(directory)
   const refuse = (message: string): Change => ({ ok: false, reason: 'invalid', project, message })
-  const folder = name.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
+  const folder = folderFor(name)
   if (folder === '') return refuse('Give the brand a name.')
   const { root } = await loadSettings(directory)
   const target = join(root, 'brands', folder)

@@ -71,7 +71,7 @@ export async function readBrandName(directory: string): Promise<string | undefin
   }
 }
 
-async function readLayer(directory: string): Promise<Layers['own']> {
+export async function readLayer(directory: string): Promise<Layers['own']> {
   const read = async (path: string): Promise<string> => {
     try {
       return await readFile(join(directory, path), 'utf8')

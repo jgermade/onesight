@@ -27,7 +27,7 @@ function render(): void {
   if (!page?.body || !content) return
   isOld = false
   const fixture = content.fixtureOf(props.name)
-  const root = fixture && draw(page, content.project, fixture)
+  const root = fixture && draw(page, content.project, fixture, content.files)
   if (!root) {
     isShown.value = false
     return
@@ -49,9 +49,18 @@ const STILL = `*, ::before, ::after { animation-duration: 0s !important; animati
 body { margin: 0 !important; overflow: hidden !important; }`
 
 /** `undefined` if its example does not match the component, which is told elsewhere. */
-function draw(page: Document, project: CompiledProject, { props: values, slots = {} }: Fixture): Element | undefined {
+function draw(page: Document, project: CompiledProject, { props: values, slots = {} }: Fixture, files: string | undefined): Element | undefined {
   try {
-    return renderComponent(project, props.name, { props: values, slots }, page)
+    if (files === undefined) return renderComponent(project, props.name, { props: values, slots }, page)
+    // Where nothing is loaded, until the addresses are right.
+    const root = renderComponent(project, props.name, { props: values, slots }, document.implementation.createHTMLDocument())
+    for (const element of [root, ...root.querySelectorAll('[src], [srcset], [poster]')]) {
+      for (const name of ['src', 'srcset', 'poster']) {
+        const value = element.getAttribute(name)
+        if (value !== null) element.setAttribute(name, value.replace(name === 'srcset' ? /(^|,\s*)\/(?!\/)/g : /^()\/(?!\/)/, `$1${files}/`))
+      }
+    }
+    return page.adoptNode(root)
   } catch {
     return undefined
   }

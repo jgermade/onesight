@@ -62,6 +62,18 @@ node packages/mcp/dist/cli.js examples --editor
 claude mcp add --transport http onesight http://127.0.0.1:4310/mcp
 ```
 
+With several projects, start the screen that has them all, from the directory above them:
+
+```sh
+node packages/mcp/dist/cli.js ~/designs --home
+```
+
+It shows each brand with its projects, creates both, and opens each one in its own editor and port (the
+ones after its own, with an MCP server in each). The logo of the editor goes back to it. A project is
+a directory with `onesight.json` or with components; its name is the `name` in that file or the one of the
+directory. A project only reads inside its repository: with brands and no repository, it
+writes `onesight.workspace.json` in that directory, which says that its projects may reach all of it.
+
 To see components as they will look in a site, put an `onesight.json` in the components
 directory. All of it is optional, and nothing in it is exported:
 

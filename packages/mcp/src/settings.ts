@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { readFile, realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { z } from 'zod'
 
 export const SETTINGS = 'onesight.json'
@@ -10,6 +10,8 @@ export type ExportTarget = (typeof EXPORT_TARGETS)[number]
 
 const settingsSchema = z.strictObject({
   $schema: z.string().optional(),
+  /** How people call the project. */
+  name: z.string().trim().min(1).max(80).optional(),
   public: z.string().optional(),
   styles: z.array(z.string()).optional(),
   /** The brand whose values, components and images it shares. */
@@ -58,10 +60,17 @@ export async function loadSettings(directory: string): Promise<LoadedSettings> {
   return { settings: {}, problems, root, locate }
 }
 
-/** The closest directory above with a repository or a package: what the settings can reach. */
+/** Marks a directory whose projects share brands, when they are not in one repository. */
+export const WORKSPACE = 'onesight.workspace.json'
+const MARKS = [WORKSPACE, '.git', 'package.json']
+
+/** Whether something says how far a project in this directory may reach. */
+export const hasRoot = async (directory: string): Promise<boolean> => MARKS.some((mark) => existsSync(join(directory, mark))) || await repositoryOf(directory) !== await realpath(directory)
+
+/** The closest directory above with a workspace, a repository or a package: what the settings can reach. */
 async function repositoryOf(directory: string): Promise<string> {
   const start = await realpath(directory)
-  for (const mark of ['.git', 'package.json']) {
+  for (const mark of MARKS) {
     for (let current = start; ; current = dirname(current)) {
       if (existsSync(join(current, mark))) return current
       if (dirname(current) === current) break
@@ -74,4 +83,16 @@ async function repositoryOf(directory: string): Promise<string> {
 export async function within(root: string, path: string | undefined): Promise<string | undefined> {
   const found = path === undefined ? undefined : await realpath(path).catch(() => undefined)
   return found !== undefined && (found === root || found.startsWith(root + sep)) ? found : undefined
+}
+
+/** Directories that say what is in them, and not of what project it is. */
+const PLAIN_NAMES = new Set(['design', 'components', 'onesight', 'src', 'ui'])
+
+/** The name of a project: its own, or the one of its directory. */
+export async function nameOf(directory: string): Promise<string> {
+  const { settings } = await loadSettings(directory)
+  if (settings.name !== undefined) return settings.name
+  let path = await realpath(directory)
+  while (PLAIN_NAMES.has(basename(path)) && dirname(path) !== path) path = dirname(path)
+  return basename(path)
 }

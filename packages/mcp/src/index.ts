@@ -1,5 +1,7 @@
 export { startHttp } from './http.js'
-export type { HttpOptions, RunningServer } from './http.js'
+export type { HttpOptions } from './http.js'
+export { startHome } from './home.js'
+export type { RunningServer } from './local.js'
 export { loadProject } from './files.js'
 export { loadSite, readSiteFile } from './site.js'
 export type { Site } from './site.js'

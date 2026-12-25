@@ -1,11 +1,11 @@
 import { existsSync } from 'node:fs'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { bundleCss } from '@onesight/core'
 import { loadContent } from './content.js'
 import type { Brand } from './files.js'
-import { loadBrand } from './files.js'
+import { loadBrand, readBrandName, readLayer } from './files.js'
 import { loadSettings, within } from './settings.js'
 
 /** The site that the components are for, so that they are shown as they will look there. */
@@ -51,7 +51,10 @@ export const BRAND_FILES = '/@brand'
 export async function loadSite(directory: string): Promise<Site> {
   const { settings, problems: found, root, locate: find } = await loadSettings(directory)
   const content = await loadContent(directory)
-  const { brand, problems: brandProblems } = await loadBrand(directory)
+  const { brand: named, problems: brandProblems } = await loadBrand(directory)
+  // The images of a brand have the same address in its own editor.
+  const own = named ? undefined : await readBrandName(directory)
+  const brand = own === undefined ? named : { name: own, directory: await realpath(directory), ...(await readLayer(directory)) }
   const problems = [...found, ...content.problems, ...brandProblems]
   const files = new Map<string, string>()
   const watched = new Set(content.watched)

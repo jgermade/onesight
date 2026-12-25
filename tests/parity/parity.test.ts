@@ -233,8 +233,8 @@ describe('exported code', () => {
     expect(own.filter((warning) => warning.includes('later than 0.9.2')).every((warning) => warning.startsWith('invoice-table: '))).toBe(true)
     expect(own.filter((warning) => !warning.includes('later than 0.9.2'))).toEqual([
       'x-blocks: jq79 leaves out the definition lists (<dl>) of a RichBlocks.',
-      'x-names: "p:first-child::before" depends on what is next to the component, which in jq79 has a box of its own.',
       'x-terms: jq79 leaves out the definition lists (<dl>) of a RichBlocks.',
+      'x-names: "p:first-child::before" depends on what is next to the component, which in jq79 has a box of its own.',
     ])
     const fixtures = JSON.stringify({ default: { props: {} } })
     const result = compileProject({
