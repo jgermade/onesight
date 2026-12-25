@@ -1,0 +1,25 @@
+//! The format: parser, validation, model and operations. It has no file system access:
+//! callers pass it text.
+//!
+//! Positions in the public types count UTF-16 code units, because the editor reads them.
+
+pub mod ast;
+pub mod content;
+pub mod css;
+pub mod diagnostics;
+mod entities;
+pub mod expression;
+pub mod json;
+pub mod model;
+pub mod operations;
+pub mod parser;
+pub mod project;
+pub mod rename;
+pub mod rich_text;
+pub mod semantics;
+pub mod serializer;
+pub mod stylesheet;
+mod text;
+pub mod tree;
+pub mod types;
+pub mod validate;

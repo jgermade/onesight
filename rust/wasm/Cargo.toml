@@ -1,0 +1,18 @@
+[package]
+name = "onesight-wasm"
+description = "The core for JavaScript: the editor, and the tests that both cores share."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+onesight-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen.workspace = true
+
+[lints]
+workspace = true

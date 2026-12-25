@@ -57,7 +57,7 @@ export function scopeCss(css: string, component: string, rich: readonly RichKind
         ? selectorParser.pseudo({ value: `:is([${attribute}], ${insideOf(component, kinds)})` })
         : selectorParser.attribute({ attribute, value: undefined, raws: {} })
       if (anchor) {
-        selector.insertAfter(anchor, mark)
+        insertNextTo(selector, anchor, mark)
       } else {
         const first = last[0]!
         mark.spaces.before = first.spaces.before
@@ -88,13 +88,20 @@ export function extendToRichText(css: string, component: string, rich: readonly 
         if (kinds.length === 0) return
         const copy = selector.clone() as selectorParser.Selector
         const anchor = lastCompound(copy).filter((node) => node.type !== 'pseudo' && node.type !== 'comment').at(-1)!
-        copy.insertAfter(anchor, selectorParser.pseudo({ value: `:is(${insideOf(component, kinds)})` }))
+        insertNextTo(copy, anchor, selectorParser.pseudo({ value: `:is(${insideOf(component, kinds)})` }))
         added.push(wrap(copy.toString().trim()))
       })
     }).processSync(rule.selector)
     if (added.length > 0) rule.selector = [rule.selector, ...added].join(', ')
   })
   return root.toString()
+}
+
+/** Puts a mark right after a node. The spaces that the node had after it, as in `.a , .b`, go after the mark. */
+function insertNextTo(selector: selectorParser.Selector, anchor: selectorParser.Node, mark: selectorParser.Attribute | selectorParser.Pseudo): void {
+  mark.spaces.after = anchor.spaces.after
+  anchor.spaces.after = ''
+  selector.insertAfter(anchor, mark)
 }
 
 /** The kinds that may have the tag of a compound. */
