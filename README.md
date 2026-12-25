@@ -79,4 +79,11 @@ kubectl logs -n onesight deploy/onesight
 
 A proxy has to let through images of up to 30 MB: in nginx, `client_max_body_size 32m`.
 
+## License
+
+[MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), as you prefer. What you design and the code that you export are yours. Each release has in
+`THIRD-PARTY.txt` the licenses of what the program has inside.
+
+---
+
 [`STACK.md`](STACK.md) has every option, and how to build it. For agents and people who work here, the rules are in [`AGENTS.md`](AGENTS.md).

@@ -4,6 +4,7 @@
 !tsconfig.base.json
 !packages
 !rust
+!LICENSE-*
 **/node_modules
 **/dist
 **/target
