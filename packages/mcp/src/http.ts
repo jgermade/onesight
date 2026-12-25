@@ -12,7 +12,10 @@ import { ImageError, listBrandImages, listImages, saveBrandImage, saveImage } fr
 import { operationSchema } from './schema.js'
 import { Selections, selectionSchema } from './selection.js'
 import type { ServerOptions } from './server.js'
-import { createServer } from './server.js'
+import { PAGE_SCRIPTS, createServer, examplesOf } from './server.js'
+import { checkAccessibility } from './browser.js'
+import { problemsIn } from './findings.js'
+import { loadProject } from './files.js'
 import type { Site, SiteView } from './site.js'
 import { loadSite, readSiteFile, viewOf } from './site.js'
 import { watchComponents } from './watch.js'
@@ -66,6 +69,7 @@ const brandSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('share'), component: z.string().optional(), values: z.array(z.string()).max(200).optional() }),
   z.object({ action: z.literal('copy'), component: z.string() }),
 ])
+const checkSchema = z.object({ component: z.string(), width: z.number().int().min(100).max(4000), language: z.string().nullable() })
 const index = z.number().int().min(0)
 const itemSchema = z.object({
   component: z.string(), file: z.string(), key: z.array(z.string()), count: index,
@@ -175,7 +179,7 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
   async function handleChange(pathname: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (pathname === '/api/images') return handleImage(request, response)
     const direction = pathname === '/api/undo' ? 'undo' : pathname === '/api/redo' ? 'redo' : undefined
-    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/values', '/api/brand', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
+    if (!direction && !['/api/ops', '/api/text', '/api/item', '/api/values', '/api/brand', '/api/check', '/api/selection'].includes(pathname)) return send(response, 404, 'Not found')
     if (request.headers['content-type'] !== 'application/json') return sendJson(response, 415, { error: 'The body must be JSON.' })
     const body = (await readBody(request, MAX_BODY))?.toString('utf8')
     if (body === undefined) return sendJson(response, 413, { error: 'The change is too large.' })
@@ -193,6 +197,22 @@ export async function startHttp(directory: string, options: HttpOptions): Promis
       if (!selection.success) return sendJson(response, 400, { error: z.prettifyError(selection.error) })
       selections.set(selection.data)
       return sendJson(response, 200, {})
+    }
+    if (pathname === '/api/check') {
+      const wanted = checkSchema.safeParse(parseJson(body))
+      if (!wanted.success) return sendJson(response, 400, { error: z.prettifyError(wanted.error) })
+      const { component, width, language } = wanted.data
+      const project = await loadProject(directory)
+      const examples = examplesOf(project, component, undefined, language ?? undefined)
+      if ('problem' in examples) return sendJson(response, 422, { error: examples.problem })
+      try {
+        const findings = await checkAccessibility(project, await readSite(), examples.shots, width, 'AA', options.scripts ?? PAGE_SCRIPTS)
+        const found = problemsIn(component, findings.map((list, at) => ({ fixture: examples.names[at]!, findings: list })))
+        return sendJson(response, 200, found.map(({ finding, fixtures }) => ({ ...finding, fixtures: [...fixtures] })))
+      } catch (error) {
+        // Without the browser of Playwright, the rest of the editor works.
+        return sendJson(response, 503, { error: (error as Error).message })
+      }
     }
     /** Saves a change and answers with how the project is now. */
     const answer = (component: string, change: () => Promise<Change>): Promise<void> => queueOf(directory)(async () => {

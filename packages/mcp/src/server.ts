@@ -27,7 +27,7 @@ const TARGETS = Object.keys(EXPORTERS) as (keyof typeof EXPORTERS)[]
 const MAX_SHOTS = 8
 /** How long the editor may take to follow a change, in milliseconds. */
 const EDITOR_DELAY = 2000
-const PAGE_SCRIPTS = fileURLToPath(new URL('../dist/', import.meta.url))
+export const PAGE_SCRIPTS = fileURLToPath(new URL('../dist/', import.meta.url))
 
 const NO_CONTENT = `The project has no texts of a site: there is no "content" in ${SETTINGS}.`
 const languageSchema = z.string().optional().describe('Of the texts of the site. The first one if omitted.')
@@ -297,7 +297,7 @@ function describeSelection({ component, node, fixture, language, width }: Select
 }
 
 /** The fixtures of a component, ready to show, or why there are none. */
-function examplesOf(
+export function examplesOf(
   project: ProjectSource, component: string, wanted: readonly string[] | undefined, language: string | undefined,
 ): { names: readonly string[]; shots: readonly Shot[] } | { problem: string } {
   if (!Object.hasOwn(project.components, component)) return { problem: unknownComponent(project, component) }

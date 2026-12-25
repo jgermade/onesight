@@ -1,11 +1,11 @@
 import { printNodePath } from '@onesight/core'
 import type { Finding } from './check-page.js'
 
-/** One paragraph per problem, however many examples and copies of the node have it. */
-export function describeFindings(
-  component: string,
-  results: readonly { readonly fixture: string; readonly findings: readonly Finding[] }[], level: string,
-): string[] {
+export interface Results { readonly fixture: string; readonly findings: readonly Finding[] }
+export interface Problem { readonly finding: Finding; readonly fixtures: ReadonlySet<string> }
+
+/** Each problem once, however many examples and copies of the node have it. The sure ones go first. */
+export function problemsIn(component: string, results: readonly Results[]): Problem[] {
   const problems = new Map<string, { finding: Finding; fixtures: Set<string> }>()
   for (const { fixture, findings } of results) {
     for (const finding of findings) {
@@ -15,10 +15,15 @@ export function describeFindings(
       problems.set(key, problem)
     }
   }
-  const checked = `Checked with WCAG 2.2 ${level}: ${results.map(({ fixture }) => fixture).join(', ')}.`
-  if (problems.size === 0) return [`${checked} No problems found.`]
+  return [...problems.values()].sort((a, b) => Number(b.finding.outcome === 'violation') - Number(a.finding.outcome === 'violation'))
+}
 
-  const list = [...problems.values()].sort((a, b) => Number(b.finding.outcome === 'violation') - Number(a.finding.outcome === 'violation'))
+/** One paragraph per problem. */
+export function describeFindings(component: string, results: readonly Results[], level: string): string[] {
+  const list = problemsIn(component, results)
+  const checked = `Checked with WCAG 2.2 ${level}: ${results.map(({ fixture }) => fixture).join(', ')}.`
+  if (list.length === 0) return [`${checked} No problems found.`]
+
   const where = (writer: string | undefined): string => {
     if (writer === component) return ''
     return writer ? `, written by ${writer}: fix it there` : ', in the slot content of the example'

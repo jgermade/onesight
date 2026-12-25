@@ -18,6 +18,7 @@ import type { Thumbs } from './thumbs'
 import { THUMBS } from './thumbs'
 import { iconOfRow } from './icons'
 import BrandPanel from './BrandPanel.vue'
+import CheckPanel from './CheckPanel.vue'
 import DesignPanel from './DesignPanel.vue'
 import NodeTools from './NodeTools.vue'
 import NodeTree from './NodeTree.vue'
@@ -314,6 +315,11 @@ const paletteComponents = computed(() => (source.value && compiled.value && comp
 const holds = (path: NodePath): boolean => canHold(html.value, path, compiled.value?.project)
 const holdsRow = (row: Row): boolean => holds(row.path)
 const count = (path: NodePath): number => countChildren(html.value, path)
+/** An element with its classes, to tell it apart from the others. */
+function checkedName(path: NodePath): string {
+  const row = rows.value.find(({ id }) => id === idOf(path))
+  return row ? `${row.name} ${row.detail ?? ''}`.trim() : ''
+}
 const labelOf = (path: NodePath): string => rows.value.find(({ id }) => id === idOf(path))?.name ?? ''
 
 function setPlace(wantedPlace: Place | undefined): void {
@@ -448,6 +454,8 @@ async function step(direction: 'undo' | 'redo'): Promise<void> {
 /** Who asked for an image, while one is being chosen. */
 const picking = shallowRef<{ current: string | undefined; use: (choice: Choice) => void | Promise<void> }>()
 const isAdding = ref(false)
+/** Whether the accessibility is checked after each change. */
+const isChecking = ref(false)
 const isImage = computed(() => {
   const node = selectedNode.value
   return hasImages.value && node?.type === 'element' && node.name === 'img'
@@ -677,6 +685,7 @@ watch([component, html], ([name, after], [previous, before]) => {
           </template>
           <h1>{{ component ?? 'onesight' }}</h1>
         </nav>
+        <button type="button" class="opener" :aria-pressed="isChecking" title="Check the accessibility" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span></button>
         <button type="button" class="opener" :aria-pressed="!selectedRow" title="Colors, spaces and fonts of the design (Escape)" @click="select(undefined)"><AppIcon name="palette" /><span>Design</span></button>
         <div class="joined" role="group" aria-label="History">
           <button type="button" aria-label="Undo" :disabled="!undoable" :title="undoable && `Undo the last change, in ${undoable}`" @click="step('undo')"><AppIcon name="undo" /></button>
@@ -779,6 +788,10 @@ watch([component, html], ([name, after], [previous, before]) => {
       </CanvasView>
       <div v-else class="canvas"></div>
 
+      <CheckPanel
+        v-if="isChecking && component" :component="component" :revision="revisions[component]" :width="width ?? 1280" :language="language" :selected="selectedRow?.path" :label-of="checkedName"
+        @select="select(idOf($event))" @enter="enter" @close="isChecking = false"
+      />
       <nav class="crumbs" aria-label="Selection">
         <template v-if="ancestors.length > 0">
           <button v-for="row in ancestors" :key="row.id" type="button" :aria-current="row.id === selected" @click="select(row.id, selectedItems)">

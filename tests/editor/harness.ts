@@ -13,6 +13,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect } from 'vitest'
 
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 export const editorDirectory = join(root, `.tmp/editor-${process.pid}`)
+/** For the scripts of the accessibility check, which only its tests build. */
+export const pagesDirectory = `${editorDirectory}-pages`
 export let browser: Browser
 export let directory: string
 export let server: RunningServer
@@ -30,13 +32,13 @@ beforeAll(async () => {
 }, 60_000)
 afterAll(async () => {
   await browser?.close()
-  await rm(editorDirectory, { recursive: true, force: true })
+  await Promise.all([editorDirectory, pagesDirectory].map((path) => rm(path, { recursive: true, force: true })))
 })
 
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), 'onesight-editor-'))
   await cp(join(root, 'examples'), directory, { recursive: true })
-  server = await startHttp(directory, { port: 0, editorDirectory })
+  server = await startHttp(directory, { port: 0, editorDirectory, scripts: pagesDirectory })
   page = await browser.newPage({ viewport: { width: 1200, height: 800 } })
   // Before the one of the test, to know what was missing.
   page.setDefaultTimeout(10_000)
