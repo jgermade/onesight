@@ -28,7 +28,7 @@ gantt
     Core      :done, a, 2027-05-01, 3d
     Exporters :done, b, after a, 5d
     Server    :done, c, after b, 14d
-    Editor    :d, after c, 30d
+    Editor    :done, d, after c, 30d
     Change    :e, after d, 3d
 ```
 

@@ -72,7 +72,7 @@ anyway, and says what it lacks when it is needed.
 
 The editor is also written in jq79, in `packages/editor` too (`*.html` in `src/`, next to the `*.vue`), and it is
 the one that stays. `ONESIGHT_EDITOR=jq79` builds it in place of the one in Vue, and works for the tests as well. A
-change goes to both until then. `./state` is `state.ts` for Vue and `state.jq79.ts` for jq79; the other modules are shared.
+change goes to both until the one in Vue is deleted. `./state` is `state.ts` for Vue and `state.jq79.ts` for jq79; the other modules are shared.
 
 ```bash
 ONESIGHT_EDITOR=jq79 npx vitest run tests/editor
