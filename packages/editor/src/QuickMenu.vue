@@ -4,11 +4,13 @@ import { setStyle } from '@onesight/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from 'vue'
 import { lengthOf, splitValue } from './box-values'
 import { fluidTo, measureOn } from './fluid'
+import GradientEditor from './GradientEditor.vue'
+import { parseGradient } from './gradient'
 import type { Rendered } from './rendered'
 import type { Target } from './rules'
 import { keyOf, ruleGiving } from './rules'
 import type { Page, Setting } from './settings'
-import { background, border, single } from './settings'
+import { aroundImage, background, backgroundImage, border, single } from './settings'
 import { colorsOf, shadowsOf } from './styles'
 
 const props = defineProps<{
@@ -27,6 +29,8 @@ const props = defineProps<{
   layout: object
   /** Pixels on the screen for each one of the design. */
   zoom: number
+  /** Whether the site has a place for its images. */
+  hasImages: boolean
 }>()
 const emit = defineEmits<{
   /** The styles with a change that is not saved yet, or `undefined` to go back. */
@@ -34,6 +38,8 @@ const emit = defineEmits<{
   save: [op: Operation]
   /** Give the element a class of its own, for the next changes. */
   alone: []
+  /** Ask for an image of the site. */
+  image: [current: string | undefined, use: (src: string) => void]
 }>()
 
 interface Option {
@@ -41,10 +47,12 @@ interface Option {
   readonly label: string
   /** How the button shows it. */
   readonly look: Readonly<Record<string, string>>
+  /** How the browser tells it, if it is not as it is written. */
+  readonly computed?: string
 }
 interface Field {
   readonly name: string
-  readonly kind: 'color' | 'options' | 'range'
+  readonly kind: 'color' | 'image' | 'options' | 'range'
   readonly setting: Setting
   /** Where the browser tells the value. */
   readonly shown: string
@@ -59,7 +67,31 @@ interface Item {
 const options = (values: readonly (string | readonly [string, string])[], look: (value: string) => Record<string, string>): Option[] =>
   values.map((value) => (typeof value === 'string' ? [value, value] as const : value)).map(([value, label]) => ({ value, label, look: look(value) }))
 
-const BACKGROUND: Item = { name: 'Background', fields: [{ name: 'Background', kind: 'color', setting: background, shown: 'background-color' }] }
+const PLACES = ['left', 'center', 'right'].flatMap((x, column) => ['top', 'center', 'bottom'].map((y, row) => ({ x, y, column, row })))
+  .sort((a, b) => a.row - b.row)
+const PHOTO: readonly Field[] = [
+  {
+    name: 'Fit', kind: 'options', setting: aroundImage('background-size'), shown: 'background-size',
+    options: options([['cover', 'Fill'], ['contain', 'Fit'], ['auto', 'Repeat']], (value) => (
+      value === 'cover' ? { inset: '0' } : value === 'contain' ? { inset: '0 28%' } : { inset: '0', background: 'repeating-conic-gradient(currentColor 0 25%, transparent 0 50%) 0 0 / 8px 8px' })),
+  },
+  {
+    name: 'Position', kind: 'options', setting: aroundImage('background-position'), shown: 'background-position',
+    options: PLACES.map(({ x, y, column, row }) => ({
+      value: x === y ? 'center' : `${x} ${y}`, label: x === y ? 'Center' : `${y} ${x}`.replace(/^./, (letter) => letter.toUpperCase()), look: {}, computed: `${column * 50}% ${row * 50}%`,
+    })),
+  },
+]
+/** The first image of the background, as the browser has it. */
+const isPhoto = (style: CSSStyleDeclaration): boolean => /^url\(/.test(style.backgroundImage)
+const backgroundOf = (style: CSSStyleDeclaration): Item => ({
+  name: 'Background',
+  fields: [
+    { name: 'Background', kind: 'color', setting: background, shown: 'background-color' },
+    { name: 'Image', kind: 'image', setting: backgroundImage, shown: 'background-image' },
+    ...isPhoto(style) ? PHOTO : [],
+  ],
+})
 const TEXT: Item = {
   name: 'Text',
   fields: [
@@ -146,7 +178,7 @@ const items = computed(() => {
   // Another component sets its own styles.
   if (props.node.name.includes('-')) return []
   const hasText = !['IMG', 'VIDEO', 'IFRAME', 'HR'].includes(props.element.tagName)
-  return [BACKGROUND, ...hasText ? [TEXT] : [], BORDER, effects.value, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
+  return [backgroundOf(styleNow()), ...hasText ? [TEXT] : [], BORDER, effects.value, ...props.element.childElementCount > 0 ? [layoutOf(styleNow())] : []]
 })
 /** `var(--name)` without the function. */
 const nameOf = (reference: string): string => reference.slice(4, -1)
@@ -182,6 +214,7 @@ const page = computed<Page>(() => {
   return {
     isColor: (value) => CSS.supports('color', /^var\((--[\w-]+)\)$/.exec(value)?.[1] ? style.getPropertyValue(nameOf(value)).trim() : value),
     isBorderless: ['top', 'right', 'bottom', 'left'].every((side) => style.getPropertyValue(`border-${side}-style`) === 'none'),
+    isSized: style.backgroundSize !== 'auto',
   }
 })
 
@@ -194,7 +227,7 @@ interface State {
 }
 const states = computed(() => new Map(open.value?.fields.map(({ name, setting }): [string, State] => {
   const { target, declarations } = ruleGiving(props, setting.gives)
-  const canRemove = Object.keys(setting.remove(declarations)).length > 0
+  const canRemove = Object.keys(setting.remove(declarations, page.value)).length > 0
   return [name, { target, declarations, written: setting.read(declarations, page.value) ?? '', canRemove }]
 })))
 const rules = computed(() => {
@@ -206,7 +239,7 @@ const isShared = computed(() => rules.value.some(({ count }) => count > 1))
 /** The operation that gives a value, or removes it if it is empty. */
 function operationFor({ name, setting }: Field, value: string): Operation & { op: 'setStyle' } | undefined {
   const { target: { selector, media }, declarations } = states.value.get(name)!
-  const change = value === '' ? setting.remove(declarations) : setting.write(value, declarations, page.value)
+  const change = value === '' ? setting.remove(declarations, page.value) : setting.write(value, declarations, page.value)
   if (Object.entries(change).every(([property, text]) => (declarations.get(property) ?? null) === text)) return undefined
   return { op: 'setStyle', selector, ...(media !== undefined && { media }), declarations: change }
 }
@@ -249,7 +282,28 @@ function amountFor(field: Field, amount: string): string {
   }) ?? lengthOf(Number(amount), written, sizes)
 }
 
-const isPressed = ({ name }: Field, { value }: Option): boolean =>
+/** The address in a `url()`. */
+const addressIn = (image: string | undefined): string | undefined => /^url\(\s*(["']?)(.*?)\1\s*\)$/.exec(image ?? '')?.[2]
+const image = computed(() => states.value.get('Image')?.written ?? '')
+const resolve = (color: string): string => {
+  const style = styleNow()
+  return color.replace(/var\((--[\w-]+)\)/g, (whole, name: string) => style.getPropertyValue(name).trim() || whole)
+}
+function chooseImage(field: Field): void {
+  goBack()
+  emit('image', addressIn(image.value), (src) => pick(field, `url("${src.replaceAll('"', '%22')}")`))
+}
+/** From the color that it has to another one of the project. */
+function startGradient(field: Field): void {
+  const written = states.value.get('Background')!.written
+  const now = page.value.isColor(written) && written !== 'transparent' ? written : undefined
+  const from = now ?? colors.value[0]?.reference ?? '#1f5fd0'
+  const to = colors.value.find(({ reference, value }) => reference !== from && value !== resolve(from))?.reference ?? '#7ab8ff'
+  pick(field, `linear-gradient(135deg, ${from}, ${to})`)
+}
+
+const isPressed = ({ name }: Field, { value, computed: told }: Option): boolean =>
+  (told !== undefined && shown.value.of.get(name) === told) ||
   // The browser gives the columns in pixels.
   (name === 'Columns' && splitValue(shown.value.of.get(name) ?? '').length === [1, 2, 3, 4].find((count) => columns(count) === value)) || states.value.get(name)!.written === value || shown.value.of.get(name) === value
 
@@ -310,6 +364,9 @@ const place = computed(() => {
 })
 const at = ({ x, y }: { x: number; y: number }): Record<string, string> => ({ left: `${x}px`, top: `${y}px` })
 
+// A new image has more to choose.
+watch(() => [open.value?.fields.length, image.value], () => { panelHeight.value = panel.value?.offsetHeight ?? 0 }, { flush: 'post' })
+
 async function toggle(name: string): Promise<void> {
   openName.value = openName.value === name ? undefined : name
   wrong.value = undefined
@@ -345,7 +402,9 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key.toLowerCase() !== 'w') event.stopPropagation()
 }
 function onPointerdown(event: PointerEvent): void {
-  if (open.value && !menu.value?.contains(event.target as globalThis.Node)) leave()
+  const target = event.target as Element
+  // An image is being chosen for it.
+  if (open.value && !menu.value?.contains(target) && !target.closest('dialog')) leave()
 }
 /** `W`, as in spriteman. */
 function onShortcut(event: KeyboardEvent): void {
@@ -413,6 +472,18 @@ onUnmounted(() => {
           </div>
           <small v-if="wrong === field.name" role="alert">Not a value for {{ field.setting.property }}.</small>
         </template>
+        <template v-else-if="field.kind === 'image'">
+          <div class="image-tools">
+            <button v-if="hasImages" type="button" :aria-pressed="addressIn(image) !== undefined" @click="chooseImage(field)">Image…</button>
+            <button type="button" :aria-pressed="parseGradient(image) !== undefined" @click="parseGradient(image) || startGradient(field)">Gradient</button>
+            <button type="button" aria-label="Remove the image" :disabled="!states.get(field.name)!.canRemove" @click="pick(field, '')">Remove</button>
+          </div>
+          <GradientEditor
+            v-if="parseGradient(image)" :value="image" :colors="colors" :resolve="resolve"
+            @preview="preview(field, $event)" @back="goBack" @save="pick(field, $event)"
+          />
+          <small v-else-if="image && addressIn(image) === undefined">It has several layers or positions. Change it as text.</small>
+        </template>
         <div v-else-if="field.kind === 'options'" class="options" :class="field.name.toLowerCase()">
           <button
             v-for="option in field.options" :key="option.value" type="button" :title="option.label" :aria-label="option.label"
@@ -421,6 +492,8 @@ onUnmounted(() => {
           >
             <span v-if="field.name === 'Weight'" :style="option.look">Ag</span>
             <span v-else-if="field.name === 'Align'" class="lines" :style="option.look"><i></i><i></i><i></i></span>
+            <span v-else-if="field.name === 'Fit'" class="photo"><i :style="option.look"></i></span>
+            <span v-else-if="field.name === 'Position'" class="dot"></span>
             <span v-else-if="open.name === 'Layout'" class="flow" :style="option.look"><i></i><i></i><i></i><i v-if="field.name === 'Columns'"></i></span>
             <span v-else :class="field.name === 'Shadow' ? 'sample' : 'stroke'" :style="option.look"></span>
           </button>

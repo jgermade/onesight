@@ -194,6 +194,28 @@ ul { list-style: none; }
 .flow i { min-width: 4px; min-height: 4px; border-radius: 1px; background: currentColor; }
 .options .flow i { min-width: 6px; }
 
+.quick-panel { max-height: calc(100vh - 110px); overflow: auto; }
+.image-tools { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; }
+.image-tools button { height: 28px; padding: 0 6px; background: #3b424a; }
+.quick .image-tools [aria-pressed='true'] { background: #0d8a7b; }
+.quick .image-tools button:disabled { background: none; color: #8a929b; cursor: default; }
+.options.position { display: grid; grid-template-columns: repeat(3, 1fr); width: 108px; gap: 2px; }
+.options.position button { height: 24px; padding: 0; place-items: center; }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.photo { position: relative; width: 100%; height: 18px; border: 1px solid #8a929b; border-radius: 2px; overflow: hidden; }
+.photo i { position: absolute; background: currentColor; }
+.gradient { display: grid; gap: 8px; }
+.gradient-bar { position: relative; height: 34px; margin: 0 8px; cursor: copy; touch-action: none; }
+.gradient-track { position: absolute; inset: 4px -8px 12px; border-radius: 5px; background: repeating-conic-gradient(#b9bec4 0 25%, #fff 0 50%) 0 0 / 8px 8px; overflow: hidden; }
+.gradient-track i { position: absolute; inset: 0; }
+.gradient-bar [role='slider'] {
+  position: absolute; bottom: 0; width: 16px; height: 16px; margin-left: -8px; border: 2px solid #fff; border-radius: 50%; cursor: ew-resize;
+  background: linear-gradient(var(--color), var(--color)), repeating-conic-gradient(#b9bec4 0 25%, #fff 0 50%) 0 0 / 8px 8px; box-shadow: 0 1px 4px rgb(0 0 0 / 0.5);
+}
+.gradient-bar .chosen { outline: 2px solid #4fc4b4; outline-offset: 1px; }
+.options .sample.linear { background: linear-gradient(90deg, #14181c, #fff); }
+.options .sample.radial { background: radial-gradient(#fff, #14181c); }
+
 .rich-tools {
   position: absolute; z-index: 3; display: flex; gap: 2px; padding: 2px; border-radius: 8px; background: #1d2024; color: #fff; color-scheme: dark;
   box-shadow: 0 2px 10px rgb(0 0 0 / 0.4); transform: translateY(calc(-100% - 8px));

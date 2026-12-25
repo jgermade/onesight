@@ -412,7 +412,8 @@ async function step(direction: 'undo' | 'redo'): Promise<void> {
   if (changed && changed !== component.value && names.value.includes(changed)) open(changed)
 }
 
-const isPicking = ref(false)
+/** Who asked for an image, while one is being chosen. */
+const picking = shallowRef<{ current: string | undefined; use: (choice: Choice) => void | Promise<void> }>()
 const isAdding = ref(false)
 const isImage = computed(() => {
   const node = selectedNode.value
@@ -421,17 +422,24 @@ const isImage = computed(() => {
 /** The address of the selected image, as the canvas has it. */
 const currentImage = computed(() => (isImage.value ? selectedElement.value?.getAttribute('src') ?? undefined : undefined))
 function pickImage(): void {
-  isPicking.value = isImage.value
+  if (isImage.value) picking.value = { current: currentImage.value, use: setImage }
+}
+function pickBackground(current: string | undefined, use: (src: string) => void): void {
+  picking.value = { current, use: ({ src }) => use(src) }
 }
 function closeImages(): void {
-  isPicking.value = false
+  picking.value = undefined
+}
+function useImage(choice: Choice): void {
+  const use = picking.value?.use
+  closeImages()
+  void use?.(choice)
 }
 
 /** Shows another image in the selected `<img>`: in the component, or in the data that it takes. */
 async function setImage(choice: Choice): Promise<void> {
   const [name, row, node] = [component.value, selectedRow.value, selectedNode.value]
   if (!name || !row || node?.type !== 'element' || !view.value) return
-  isPicking.value = false
   const items: Items = selectedItems.value ?? rendered.value?.items(row.path) ?? new Map()
   const { fixtures, current, source: { content } } = view.value
   const { ops, bound } = changesFor(node, row.path, choice)
@@ -478,10 +486,11 @@ async function saveImage(file: File, near: string | undefined): Promise<Choice |
 }
 async function replaceImage(file: File): Promise<void> {
   const [id, name] = [selected.value, component.value]
-  const choice = await saveImage(file, currentImage.value)
-  // Its problem is told in the page, under the dialog.
-  if (!choice) isPicking.value = false
-  else if (selected.value === id && component.value === name) await setImage(choice)
+  const { current, use } = picking.value ?? { current: currentImage.value, use: setImage }
+  const choice = await saveImage(file, current)
+  // A problem is told in the page, under the dialog.
+  closeImages()
+  if (choice && selected.value === id && component.value === name) await use(choice)
 }
 /** A file from outside, on an image or between other elements. */
 async function dropFile(file: File, over: { id: string; items: Items | undefined } | undefined): Promise<void> {
@@ -710,7 +719,8 @@ watch([component, html], ([name, after], [previous, before]) => {
           <QuickMenu
             v-if="selectedElement && selectedNode?.type === 'element' && rendered && files" :key="`${component} ${selected} menu`" @alone="styleAlone"
             :node="selectedNode" :root="rootNode" :element="selectedElement" :css="savingCss ?? files.css" :tokens="`${source!.tokens}\n${siteStyles}`"
-            :rendered="rendered" :rule="chosenRule" :media="media" :layout="layout" :zoom="zoom" @preview="setPreview" @save="saveStyle"
+            :rendered="rendered" :rule="chosenRule" :media="media" :layout="layout" :zoom="zoom" :has-images="hasImages"
+            @preview="setPreview" @save="saveStyle" @image="pickBackground"
           >
             <NodeTools
               v-if="canRemove" :what="selectedItem ? 'item' : 'element'" :can-move-back="canMove(-1)" :can-move-forward="canMove(1)"
@@ -766,6 +776,6 @@ watch([component, html], ([name, after], [previous, before]) => {
       </template>
       <p v-else class="note">Select an element to edit it.</p>
     </aside>
-    <ImagePicker v-if="isPicking" :current="currentImage" :is-busy="isAdding" @choose="setImage" @file="replaceImage" @close="closeImages" />
+    <ImagePicker v-if="picking" :current="picking.current" :is-busy="isAdding" @choose="useImage" @file="replaceImage" @close="closeImages" />
   </div>
 </template>

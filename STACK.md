@@ -119,6 +119,10 @@ that they come from, and there in every language that shows the same image. A fi
 that dialog, or dropped on the canvas: over an image it replaces it, and elsewhere it is inserted. A
 photo of more than 300 KB is saved as WebP, 800 and 1600 pixels wide at most.
 
+The background can also have an image of the site, with how it fills the element and from where,
+or a gradient. In the bar of the gradient, a click adds a color, pulling moves it, and Delete
+removes it. A background with several layers is changed as text.
+
 The same bar duplicates (Ctrl+D), moves (Alt and an arrow) and deletes (Delete) the element.
 If it was picked in the canvas and is an item of a list, they change the list: in its YAML
 file in every language, or in the fixture. The copy gets an `id` of its own.

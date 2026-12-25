@@ -1197,11 +1197,78 @@ describe('quick menu', () => {
     await open('user-list')
     await pick('h2')
     await menu().getByRole('button', { name: 'Background' }).click()
-    await menu().getByRole('button', { name: '--color-surface' }).click()
+    await menu().getByRole('group', { name: 'Background', exact: true }).getByRole('button', { name: '--color-surface' }).first().click()
     await expect.poll(() => css('user-list')).toMatch(/background: linear-gradient\(red, blue\);\s+background-color: var\(--color-surface\)/)
-    await menu().getByRole('button', { name: 'Remove' }).click()
+    await menu().getByRole('button', { name: 'Remove', exact: true }).click()
     await expect.poll(() => css('user-list')).not.toContain('background-color')
     expect(await css('user-list')).toContain('linear-gradient')
+  })
+
+  it('makes a gradient, with its colors in a bar', async () => {
+    await open('app-button')
+    await pick('button')
+    await menu().getByRole('button', { name: 'Background' }).click()
+    // The page of the examples has no place for images.
+    expect(await menu().getByRole('button', { name: 'Image…' }).count()).toBe(0)
+    await menu().getByRole('button', { name: 'Gradient' }).click()
+    const image = async (): Promise<string> => /background-image: (.*);/.exec(await css('app-button'))?.[1] ?? ''
+    await expect.poll(image).toMatch(/^linear-gradient\(135deg, var\(--color-accent\), var\(--color-[\w-]+\)\)$/)
+    const [start, end] = (await image()).match(/var\([\w-]+\)/g)!
+
+    const bar = (await menu().locator('.gradient-bar').boundingBox())!
+    const x = (percent: number): number => bar.x + (bar.width * percent) / 100
+    // A click adds the color that is there.
+    await page.mouse.click(x(50), bar.y + 10)
+    await expect.poll(image).toMatch(/, #[0-9a-f]{6} 50%, /)
+    const stop = menu().getByRole('slider', { name: 'Color 2' })
+    await expect.poll(() => stop.evaluate((element) => element === document.activeElement)).toBe(true)
+    const saved = await image()
+    await page.mouse.move(x(50), bar.y + 26)
+    await page.mouse.down()
+    await page.mouse.move(x(70), bar.y + 26, { steps: 3 })
+    await expect.poll(() => style('button', 'background-image')).toContain('70%')
+    expect(await image()).toBe(saved)
+    await page.mouse.up()
+    await expect.poll(image).toContain(' 70%, ')
+    await page.keyboard.press('Shift+ArrowLeft')
+    await expect.poll(image).toContain(' 60%, ')
+    await menu().getByRole('textbox', { name: 'Value: gradient color' }).fill('gold')
+    await page.keyboard.press('Enter')
+    await expect.poll(image).toBe(`linear-gradient(135deg, ${start}, gold 60%, ${end})`)
+    // It removes the color, and not the element.
+    await stop.focus()
+    await page.keyboard.press('Delete')
+    await expect.poll(image).toBe(`linear-gradient(135deg, ${start}, ${end})`)
+    await menu().getByRole('slider', { name: 'Angle' }).fill('90')
+    await expect.poll(image).toBe(`linear-gradient(90deg, ${start}, ${end})`)
+    await menu().getByRole('button', { name: 'Radial' }).click()
+    await expect.poll(image).toBe(`radial-gradient(${start}, ${end})`)
+    await menu().getByRole('button', { name: 'Remove the image' }).click()
+    await expect.poll(image).toBe('')
+    expect(await css('app-button')).toContain('background: var(--color-accent)')
+  })
+
+  it('puts an image of the site behind, and places it', async () => {
+    await writeFile(join(directory, 'onesight.json'), '{ "public": "public" }')
+    await mkdir(join(directory, 'public'))
+    await writeFile(join(directory, 'public/sky.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="30"/>')
+    await open('user-list')
+    await pick('h2')
+    await menu().getByRole('button', { name: 'Background' }).click()
+    expect(await menu().getByRole('button', { name: 'Fill' }).count()).toBe(0)
+    await menu().getByRole('button', { name: 'Image…' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'sky.svg' }).click()
+    await expect.poll(() => css('user-list')).toMatch(/background-image: url\("\/sky\.svg"\);\s+background-size: cover;\s+background-position: center;/)
+    // The menu is still there, with what the image needs.
+    await expect.poll(() => menu().getByRole('button', { name: 'Fill' }).getAttribute('aria-pressed')).toBe('true')
+    expect(await menu().getByRole('button', { name: 'Center', exact: true }).getAttribute('aria-pressed')).toBe('true')
+    await menu().getByRole('button', { name: 'Top right' }).click()
+    await expect.poll(() => css('user-list')).toContain('background-position: right top;')
+    await expect.poll(() => menu().getByRole('button', { name: 'Top right' }).getAttribute('aria-pressed')).toBe('true')
+    await menu().getByRole('button', { name: 'Fit', exact: true }).click()
+    await expect.poll(() => css('user-list')).toMatch(/background-size: contain;[^}]*background-repeat: no-repeat;/)
+    await menu().getByRole('button', { name: 'Remove the image' }).click()
+    await expect.poll(() => css('user-list')).not.toMatch(/background-(image|size|position|repeat)/)
   })
 
   it('changes text, border and effects', async () => {

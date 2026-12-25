@@ -13,16 +13,29 @@ export interface Fluid {
 export function argumentsOf(value: string): { readonly name: string; readonly list: readonly string[] } | undefined {
   const [, name, inside] = /^(clamp|min|max)\((.*)\)$/s.exec(value.trim()) ?? []
   if (name === undefined || inside === undefined) return undefined
+  const list = splitArguments(inside)
+  return list && { name, list }
+}
+
+/** Splits by commas, but not inside parentheses or quotes. `undefined` if they are not closed. */
+export function splitArguments(inside: string): string[] | undefined {
   const list = ['']
+  let quote = ''
   let depth = 0
   for (const letter of inside) {
+    if (quote !== '' || letter === '"' || letter === "'") {
+      if (quote === '') quote = letter
+      else if (letter === quote) quote = ''
+      list[list.length - 1] += letter
+      continue
+    }
     if (letter === '(') depth++
     if (letter === ')') depth--
     if (depth < 0) return undefined
     if (letter === ',' && depth === 0) list.push('')
     else list[list.length - 1] += letter
   }
-  return { name, list: list.map((text) => text.trim()) }
+  return depth === 0 && quote === '' ? list.map((text) => text.trim()) : undefined
 }
 
 /**

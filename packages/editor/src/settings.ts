@@ -1,4 +1,5 @@
 import { splitValue } from './box-values.js'
+import { splitArguments } from './fluid.js'
 
 type Declarations = ReadonlyMap<string, string>
 type Change = Record<string, string | null>
@@ -11,7 +12,7 @@ export interface Setting {
   readonly read: (declarations: Declarations, page: Page) => string | undefined
   readonly write: (value: string, declarations: Declarations, page: Page) => Change
   /** What takes it out of a rule. Empty if the rule does not have it. */
-  readonly remove: (declarations: Declarations) => Change
+  readonly remove: (declarations: Declarations, page: Page) => Change
   /** To check what is typed. */
   readonly property: string
 }
@@ -22,6 +23,8 @@ export interface Page {
   readonly isColor: (value: string) => boolean
   /** Whether the element has no border now. */
   readonly isBorderless: boolean
+  /** Whether some rule gives a size to its background. */
+  readonly isSized: boolean
 }
 
 const IMPORTANT = /\s*!important$/
@@ -61,6 +64,81 @@ export const background: Setting = {
     const setter = setterOf(declarations, BACKGROUNDS)
     return setter ? { [setter]: null } : {}
   },
+}
+
+const IMAGE = /^(?:url|image-set|(?:repeating-)?(?:linear|radial|conic)-gradient)\(/
+const IMAGES = ['background', 'background-image']
+/** What places an image. */
+const AROUND_IMAGE = ['background-size', 'background-position', 'background-repeat']
+
+/** `url("a b.png")` is one part. */
+const partsOf = (text: string): string[] => {
+  const kept: string[] = []
+  const safe = text.replace(/"[^"]*"|'[^']*'/g, (quoted) => `§${kept.push(quoted) - 1}§`)
+  return splitValue(safe).map((part) => part.replace(/§(\d+)§/g, (_, index: string) => kept[Number(index)]!))
+}
+const layersOf = (text: string): number => splitArguments(text)?.length ?? 1
+
+/** The image or gradient of a `background`. With several, all of them. */
+function imageIn(setter: string | undefined, text: string | undefined): string | undefined {
+  if (text === undefined || text === 'none') return undefined
+  if (setter === 'background-image' || layersOf(text) > 1) return text
+  return partsOf(text).find((part) => IMAGE.test(part))
+}
+
+export const backgroundImage: Setting = {
+  property: 'background-image',
+  gives: (declarations) => setterOf(declarations, IMAGES) !== undefined,
+  read(declarations) {
+    const setter = setterOf(declarations, IMAGES)
+    return imageIn(setter, plain(declarations.get(setter ?? '')))
+  },
+  write(value, declarations, { isSized }) {
+    const setter = setterOf(declarations, IMAGES)
+    const before = declarations.get(setter ?? '')
+    const text = plain(before)
+    const image = imageIn(setter, text)
+    const isPlaced = AROUND_IMAGE.some((property) => declarations.has(property))
+    const isPhoto = /^url\(/.test(value)
+    const wasPhoto = image !== undefined && /^url\(/.test(image)
+    const change: Change = {}
+    // The other parts of a `background` stay, except the place of a photo that is not there.
+    const isInside = setter === 'background' && image !== undefined && image !== text && isPhoto === wasPhoto
+    if (isInside) change['background'] = like(partsOf(text!).map((part) => (part === image ? value : part)).join(' '), before)
+    else if (setter === 'background' && image !== undefined) change['background'] = like(value, before)
+    else change['background-image'] = like(value, before)
+    if (!isPhoto) {
+      // The size for a photo, or for a pattern of another rule, would cut it in tiles.
+      if (image !== undefined && !wasPhoto) return change
+      return { ...change, ...without(declarations, AROUND_IMAGE), ...(isSized && { 'background-size': like('auto', before) }) }
+    }
+    if (isInside || (wasPhoto && isPlaced)) return change
+    return { ...change, 'background-size': like('cover', before), 'background-position': like('center', before) }
+  },
+  remove(declarations, { isColor }) {
+    const setter = setterOf(declarations, IMAGES)
+    const before = declarations.get(setter ?? '')
+    const text = plain(before)
+    if (imageIn(setter, text) === undefined) return {}
+    const color = setter === 'background' && layersOf(text!) === 1 ? partsOf(text!).find((part) => !IMAGE.test(part) && isColor(part)) : undefined
+    return { [setter!]: color === undefined ? null : like(color, before), ...without(declarations, AROUND_IMAGE) }
+  },
+}
+
+/** How an image fills its element: next to the image, which can reset it. */
+export function aroundImage(property: 'background-size' | 'background-position'): Setting {
+  const own = single(property)
+  return {
+    ...own,
+    gives: (declarations) => declarations.has(property) || backgroundImage.gives(declarations),
+    write(value, declarations) {
+      const before = declarations.get(property) ?? declarations.get(setterOf(declarations, IMAGES) ?? '')
+      const change = { [property]: like(value, before) }
+      if (property === 'background-position') return change
+      // A pattern repeats. An image that fits does not.
+      return { ...change, 'background-repeat': like(value === 'auto' ? 'repeat' : 'no-repeat', before) }
+    },
+  }
 }
 
 export type BorderPart = 'width' | 'style' | 'color'
