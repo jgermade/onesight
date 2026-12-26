@@ -2,6 +2,8 @@
 
 export const TARGETS = { vue: 'Vue', react: 'React', svelte: 'Svelte', astro: 'Astro', jq79: 'jq79' } as const
 export type Target = keyof typeof TARGETS
+/** When the pages of a web are made. */
+export type Render = 'build' | 'server'
 /** Who follows the addresses of an application. */
 export type Router = 'history' | 'vue-router'
 export type Shape = 'components' | 'web' | 'application'
@@ -13,6 +15,7 @@ export interface ExportSettings {
   readonly prefixFirst: boolean
   readonly endSlash: boolean
   readonly router: Router | null
+  readonly render: Render
 }
 export interface CodeFile {
   readonly file: string
@@ -52,6 +55,10 @@ export const ROUTERS: readonly { router: Router | null; name: string; what: stri
   { router: 'history', name: 'With addresses', what: 'Each view has its own, in each language. Nothing to install.', targets: ['vue', 'react', 'svelte'] },
   { router: 'vue-router', name: 'Vue Router', what: 'The same, next to your other routes.', targets: ['vue'] },
 ]
+export const RENDERS: readonly { render: Render; name: string; what: string }[] = [
+  { render: 'build', name: 'Made with the site', what: 'Only files. The data is the one of that moment.' },
+  { render: 'server', name: 'Made on each visit', what: 'With the data of now and of who asks. The site needs an adapter of Astro.' },
+]
 export const routersOf = (target: Target): typeof ROUTERS => ROUTERS.filter(({ targets }) => targets.includes(target))
 export const hasAddresses = ({ as, router }: ExportSettings): boolean => as === 'web' || (as === 'application' && router !== null)
 const slashIn = (as: Shape): boolean => as === 'web'
@@ -61,10 +68,10 @@ export const reshaped = (settings: ExportSettings, as: Shape): ExportSettings =>
 
 /** As `onesight.json` has it: only what is not the usual. */
 export function written(settings: ExportSettings): unknown {
-  const { to, as, pages, prefixFirst, endSlash, router } = settings
+  const { to, as, pages, prefixFirst, endSlash, router, render } = settings
   if (as === 'components') return to
   return {
-    to, as, ...(as === 'web' && pages && { pages }), ...(as === 'application' && router && { router }),
+    to, as, ...(as === 'web' && { ...(pages && { pages }), ...(render === 'server' && { render }) }), ...(as === 'application' && router && { router }),
     ...(hasAddresses(settings) && { ...(prefixFirst && { prefixFirst }), ...(endSlash !== slashIn(as) && { endSlash }) }),
   }
 }

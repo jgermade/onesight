@@ -10,6 +10,8 @@ use crate::pages::{Page, code_of, print_languages, print_view_params};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressKind {
     Web,
+    /// A web whose pages are made when somebody asks for them.
+    Server,
     Application,
     Router,
 }
@@ -75,6 +77,7 @@ pub fn print_addresses(project: &CompiledProject, pages: &[Page], languages: &[S
     let base = if options.kind == AddressKind::Router { "''" } else { "import.meta.env.BASE_URL.replace(/\\/$/, '')" };
     let more = match options.kind {
         AddressKind::Web => WEB.to_owned(),
+        AddressKind::Server => format!("{WEB}{}", print_view_at(pages)),
         AddressKind::Application => print_view_at(pages),
         AddressKind::Router => {
             if pages.iter().any(|page| page.model.name == "not-found") {

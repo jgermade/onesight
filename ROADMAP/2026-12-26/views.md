@@ -116,7 +116,7 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 | Vue | done | done, with addresses or not, and with Vue Router | Nuxt | Nuxt |
 | React | done | done, with addresses or not | Next or React Router | Next or React Router |
 | Svelte | done | done, with addresses or not | SvelteKit | SvelteKit |
-| Astro | done | – | yes | yes |
+| Astro | done | – | done | done |
 | jq79 | done | without router | – | – |
 
 - `export` in `onesight.json` takes `{ "vue": { "to": "../src/design", "as": "application" } }`. A text alone is still only the components.
@@ -126,7 +126,7 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 - Without an address, the one of a view in a web is its name: `checkout` → `/checkout`, and `start` is `/`.
 - It writes in a project that exists. It does not create one, or its settings.
 - In a web of Astro, `state` and `on` work with a small script of the export, only in the pages that need it. As components, the export says which events are lost.
-- SSR needs a check that does not exist: that the code renders in a server and starts in the browser without changing anything. Today only Astro is rendered out of a browser.
+- SSR needs a check that does not exist: that the code renders in a server and starts in the browser without changing anything. **Done** for Astro, in `tests/server/ssr.test.ts`. The others still have no check of it.
 
 ## Phases
 
@@ -137,7 +137,7 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 | 11c. Application without router (**done**) | State, params and the user's code, in Vue. The mode Integration, which also chooses the exports of today | That app works in a browser, with its data |
 | 11d. Static web (**done**) | Addresses, titles and links, in Astro | The web of the test bench is built with its views made in onesight |
 | 11e. Routers and frameworks (**done**) | Addresses, Vue Router, and then React and Svelte | The app of 11c works in the three, with and without addresses |
-| 11f. SSR | The check of rendering in a server, and one framework | A view with data comes complete from the server and starts without changing |
+| 11f. SSR (**done**, in Astro) | The check of rendering in a server, and one framework | A view with data comes complete from the server and starts without changing |
 
 ```mermaid
 gantt
@@ -151,7 +151,7 @@ gantt
     SSR                        :f, after d e, 5d
 ```
 
-11a to 11e are done. The days are indicative. 11c and 11d do not depend on each other.
+All of them are done. The days are indicative. 11c and 11d do not depend on each other.
 
 ## Open questions
 
@@ -159,7 +159,7 @@ gantt
 |---|---|---|
 | Nothing can be compared, so "the chosen tab" cannot be state: the data has to say `tab.active` | When a design needs it | 11c began with booleans and the text of fields, and 11e did not need more. It is new syntax, so it is asked before: whether a condition can be `{tab.id == chosen}` |
 | What is shown while `load` works, and if it fails | 11c | **Done**: an example of the view with that name, `loading` or `error`, if it has one. Without it, the view before stays |
-| Which framework is the first one with SSR | 11f | The one that the user needs then |
+| Which framework is the first one with SSR | 11f | **Done**: Astro. Nuxt, Next and SvelteKit are not made, and each one is asked when somebody needs it |
 | Vue Router and the others are dependencies of the tests | 11e | **Done**: only `vue-router`. React and Svelte follow the addresses alone, with the code of the export. The router of another library is asked when somebody uses it |
 
 ## Risks

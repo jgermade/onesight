@@ -4,7 +4,7 @@
 
   const AppIcon = await import('./AppIcon.html')
   const ValueField = await import('./ValueField.html')
-  const { beginCode, hasAddresses, readIntegration, reshaped, routersOf, shapesOf, stateOf, STATES, TARGETS, written } = await import('./exports')
+  const { beginCode, hasAddresses, readIntegration, RENDERS, reshaped, routersOf, shapesOf, stateOf, STATES, TARGETS, written } = await import('./exports')
 
   let found: Integration | undefined
   let problem = ''
@@ -62,6 +62,9 @@
     </div>
     <div :if="it.settings.as === 'application'" class="shapes" role="group" aria-label="Its addresses">
       <button :each="one in routersOf(it.target)" :key="one.name" type="button" :aria-pressed="it.settings.router === one.router" @click="change(it, { router: one.router })"><b>{{ one.name }}</b><span>{{ one.what }}</span></button>
+    </div>
+    <div :if="it.settings.as === 'web'" class="shapes" role="group" aria-label="When its pages are made">
+      <button :each="one in RENDERS" :key="one.render" type="button" :aria-pressed="it.settings.render === one.render" @click="change(it, { render: one.render })"><b>{{ one.name }}</b><span>{{ one.what }}</span></button>
     </div>
     <div class="places">
       <ValueField label="Its code goes to" :now="it.settings.to" @commit="$event.detail.trim() && change(it, { to: $event.detail.trim() })" />

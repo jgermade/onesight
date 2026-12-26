@@ -41,6 +41,16 @@ pub struct ExportSettings {
     pub end_slash: bool,
     /// Who follows the addresses of an application. Without it, there are none.
     pub router: Option<RouterKind>,
+    /// When the pages of a web are made.
+    pub render: Render,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Render {
+    #[default]
+    Build,
+    Server,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -74,16 +84,20 @@ enum WrittenExport {
         prefix_first: bool,
         end_slash: Option<bool>,
         router: Option<RouterKind>,
+        #[serde(default)]
+        render: Render,
     },
 }
 
 impl From<WrittenExport> for ExportSettings {
     fn from(written: WrittenExport) -> Self {
         match written {
-            WrittenExport::To(to) => Self { to, shape: Shape::Components, pages: None, prefix_first: false, end_slash: true, router: None },
+            WrittenExport::To(to) => {
+                Self { to, shape: Shape::Components, pages: None, prefix_first: false, end_slash: true, router: None, render: Render::Build }
+            }
             // Astro serves directories, `/team/`. The address of an application is usually without the slash.
-            WrittenExport::Whole { to, shape, pages, prefix_first, end_slash, router } => {
-                Self { to, shape, pages, prefix_first, end_slash: end_slash.unwrap_or(shape != Shape::Application), router }
+            WrittenExport::Whole { to, shape, pages, prefix_first, end_slash, router, render } => {
+                Self { to, shape, pages, prefix_first, end_slash: end_slash.unwrap_or(shape != Shape::Application), router, render }
             }
         }
     }
@@ -223,12 +237,14 @@ pub fn check_export(target: &str, value: &Value, add: &mut impl FnMut(&str, &str
             }
             "as" if !["components", "web", "application"].iter().any(|shape| value == shape) => add(key, "It is \"components\", \"web\" or \"application\"."),
             "as" => {}
-            "pages" if !is_web => add(key, "It is only for a web: { \"as\": \"web\" }."),
+            "pages" | "render" if !is_web => add(key, "It is only for a web: { \"as\": \"web\" }."),
             "prefixFirst" | "endSlash" if !has_addresses => add(key, "It is only for a web, { \"as\": \"web\" }, or for an application with a \"router\"."),
             "router" if !is_application => add(key, "It is only for an application: { \"as\": \"application\" }."),
             "router" if value == "vue-router" && target != "vue" => add(key, "Vue Router is only for vue. The others have \"history\"."),
             "router" if value != "history" && value != "vue-router" => add(key, "It is \"history\" or \"vue-router\"."),
             "router" => {}
+            "render" if value != "build" && value != "server" => add(key, "It is \"build\" or \"server\"."),
+            "render" => {}
             "pages" if !value.is_string() => add(key, &expected("string", value)),
             "prefixFirst" | "endSlash" if !value.is_boolean() => add(key, &expected("boolean", value)),
             "pages" | "prefixFirst" | "endSlash" => {}

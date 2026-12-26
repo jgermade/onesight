@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use crate::exports::{export_to_site, problem_with};
 use crate::files::{Texts, load_layers, load_project, write};
 use crate::paths::{children, read_optional, relative, resolve};
-use crate::settings::{ExportSettings, SETTINGS, Shape, check_export, load_settings};
+use crate::settings::{ExportSettings, Render, SETTINGS, Shape, check_export, load_settings};
 use crate::workspace::{Outcome, Reason, Session, refuse};
 
 /// What a change of the exports is called in the history.
@@ -88,7 +88,7 @@ pub fn exports_of(directory: &Path) -> io::Result<Integration> {
         let (shared, shared_text) = file_at(&output.join(SHARED_CODE));
         let of_view = |page: &Page| {
             let name = &page.model.name;
-            let asked = project.as_ref().map(|project| asked_by(project, &source, page, settings.shape == Shape::Web));
+            let asked = project.as_ref().map(|project| asked_by(project, &source, page, settings.shape == Shape::Web, settings.render == Render::Server));
             let (data, events, has_pages) = asked.map(|asked| (asked.data, asked.events, asked.has_pages)).unwrap_or_default();
             let (code, text) = file_at(&output.join(name).join(format!("{name}.code.ts")));
             let is_missing = |name: &&String, all: &str| !has_word(all, name);
@@ -207,7 +207,10 @@ impl Session<'_> {
             Some(view) => {
                 let pages = pages_of(&project);
                 let Some(page) = pages.iter().find(|page| page.model.name == view) else { return Ok(Err(format!("There is no view \"{view}\"."))) };
-                (output.join(view).join(format!("{view}.code.ts")), starter(page, &asked_by(&project, &source, page, settings.shape == Shape::Web)))
+                (
+                    output.join(view).join(format!("{view}.code.ts")),
+                    starter(page, &asked_by(&project, &source, page, settings.shape == Shape::Web, settings.render == Render::Server)),
+                )
             }
         };
         let shown = relative(&loaded.root, &file);

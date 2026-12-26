@@ -204,12 +204,12 @@ pub struct Asked {
     pub has_pages: bool,
 }
 
-pub fn asked_by(project: &CompiledProject, source: &ProjectSource, page: &Page, is_web: bool) -> Asked {
+pub fn asked_by(project: &CompiledProject, source: &ProjectSource, page: &Page, is_web: bool, is_server: bool) -> Asked {
     let fixtures = read_fixtures(source, &page.model.name).unwrap_or_default();
     let is_written = |(prop, value): &(&String, &Value)| page.is_data(prop) && !has_content(value);
     let data = example_of(&fixtures).into_iter().flat_map(|fixture| &fixture.props).filter(is_written).map(|(prop, _)| prop.clone()).collect();
     let events = page.model.events.keys().filter(|event| !is_web && !page.settings.on.contains_key(*event)).cloned().collect();
-    Asked { data, events, has_pages: is_web && needs_pages(project, page).is_some() }
+    Asked { data, events, has_pages: is_web && !is_server && needs_pages(project, page).is_some() }
 }
 
 /// How the code of a view can begin: with a place for each thing that it is asked.

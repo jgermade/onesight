@@ -124,6 +124,8 @@ export const head: Head = ({ data }) => ({ title: data.person.name })
     [{ astro: { to: '../src/design', as: 'application' } }, 'Only vue, react and svelte make an application'],
     [{ react: { to: '../src/design', as: 'application', router: 'vue-router' } }, 'Vue Router is only for vue'],
     [{ svelte: { to: '../src/design', as: 'application', router: 'other' } }, 'It is "history" or "vue-router"'],
+    [{ astro: { to: '../src/design', as: 'web', render: 'edge' } }, 'It is "build" or "server"'],
+    [{ vue: { to: '../src/design', as: 'application', render: 'server' } }, 'It is only for a web'],
     [{ vue: { to: '../src/design', as: 'application', endSlash: true } }, 'or for an application with a "router"'],
     [{ astro: { to: '../src/design', pages: '../src/pages' } }, 'It is only for a web'],
     [{ astro: { as: 'web' } }, 'astro to: Invalid input: expected string'],

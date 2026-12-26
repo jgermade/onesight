@@ -17,6 +17,8 @@ pub struct WebOptions<'a> {
     pub prefix_first: bool,
     /// `/team/`, as Astro serves the directories that it makes, and not `/team`.
     pub end_slash: bool,
+    /// Its pages are made when somebody asks for them, and not when the site is built.
+    pub is_server: bool,
     /// The views with code of the user.
     pub with_code: &'a IndexSet<String>,
 }
@@ -32,12 +34,20 @@ pub fn export(project: &CompiledProject, source: &ProjectSource, options: WebOpt
             project,
             &pages,
             &languages,
-            AddressOptions { prefix_first: options.prefix_first, end_slash: options.end_slash, kind: AddressKind::Web },
+            AddressOptions {
+                prefix_first: options.prefix_first,
+                end_slash: options.end_slash,
+                kind: if options.is_server { AddressKind::Server } else { AddressKind::Web },
+            },
         ),
     );
-    result.files.insert("web.ts".into(), print_web(&pages));
+    result.files.insert("web.ts".into(), print_web(&pages, options.is_server));
     add_data(&mut result, source, &pages, &languages, &[]);
-    let alternates = "/** The same page in every language. */ alternates: Alternate[]";
+    let mut alternates = "/** The same page in every language. */ alternates: Alternate[]".to_owned();
+    if options.is_server {
+        alternates +=
+            "; /** What the browser asked. */ request: Request; /** What only Astro has, such as `cookies` and `locals`. */ astro: import('astro').AstroGlobal";
+    }
     let types = CodeTypes {
         from: "addresses",
         imports: "address, Alternate, Language",
@@ -46,12 +56,15 @@ pub fn export(project: &CompiledProject, source: &ProjectSource, options: WebOpt
         shared_context: &format!("view: View; address: typeof address; {alternates}"),
     };
     add_types(&mut result, &pages, &types, |_, _| {
+        if options.is_server {
+            return String::new();
+        }
         "/** Which pages there are, when its address has params. */\nexport type Pages = (web: Pick<Context, 'language' | 'address'>) => Params[] | Promise<Params[]>\n".into()
     });
     warn_of_examples(&mut result, source, &pages, options.with_code);
     for page in pages.iter().filter(|page| !options.with_code.contains(&page.model.name)) {
         let name = &page.model.name;
-        if let Some(param) = needs_pages(project, page) {
+        if let Some(param) = needs_pages(project, page).filter(|_| !options.is_server) {
             result
                 .warnings
                 .push(format!("{name}: its address needs {{{param}}}, so it has no page until \"pages\" in {name}/{name}.code.ts says which ones there are."));
@@ -70,7 +83,7 @@ pub fn export(project: &CompiledProject, source: &ProjectSource, options: WebOpt
     Ok(result)
 }
 
-fn print_web(pages: &[Page]) -> String {
+fn print_web(pages: &[Page], is_server: bool) -> String {
     let mut imports = String::new();
     let mut all = String::new();
     for page in pages {
@@ -79,84 +92,53 @@ fn print_web(pages: &[Page]) -> String {
         imports += &format!("import {title}Data from './{name}/{name}.data'\nimport {title}View from './{name}/{name}.astro'\n");
         all += &format!("  {}: {{ View: {title}View, data: {title}Data, props: {} }},\n", quote(name), page.print_prop_names());
     }
-    format!(
-        "\
-// Generated from views.json. Do not edit.
-import {{ address, alternatesOf, hasParams, languages, routeOf, type Alternate, type Language, type View, type ViewParams }} from './addresses'
-{imports}
-type Params = Record<string, unknown>
-type Data = Record<string, unknown>
-interface Words {{ title?: string | undefined; description?: string | undefined }}
-interface Context {{ language: Language; params: Params; data: Data; address: typeof address; alternates: Alternate[] }}
-/** What the code of a view may have: see the types next to it. */
-interface Code {{
-  pages?: (web: Pick<Context, 'language' | 'address'>) => Params[] | Promise<Params[]>
-  load?: (page: Context) => Data | Promise<Data>
-  head?: (page: Context) => Words
-}}
-const code = import.meta.glob<Code>('./*/*.code.ts', {{ eager: true }})
-/** What several views need, such as the ones of a header. */
-const shared = import.meta.glob<{{ load?: (page: Omit<Context, 'params' | 'data'> & {{ view: View }}) => Data | Promise<Data> }}>('./shared.code.ts', {{ eager: true }})['./shared.code.ts']
-const views = {{
-{all}}}
-
-export interface Page extends Words {{
-  view: View
-  language: Language
-  address: string
-  /** The same page in every language. */
-  alternates: Alternate[]
-  /** The component of the page, which takes the data. */
-  View: (typeof views)[View]['View']
-  data: any
-}}
-
-/** One page. For the ones of the user that show a view, such as `404.astro`: `await page('not-found', 'en')`. */
-export async function page<V extends View>(view: V, language: Language, params: Partial<ViewParams[V]> = {{}}): Promise<Page> {{
-  const {{ load, head }} = code[`./${{view}}/${{view}}.code.ts`] ?? {{}}
-  const texts = views[view].data[language]!
-  const alternates = alternatesOf(view, language, params)
-  const given = await shared?.load?.({{ view, language, address, alternates }}) ?? {{}}
-  const needed = Object.fromEntries(Object.entries(given).filter(([name]) => views[view].props.includes(name)))
-  const context: Context = {{ language, params, data: {{ ...texts.props, ...needed, ...params }}, address, alternates }}
-  if (load) context.data = {{ ...context.data, ...await load(context) }}
-  return {{
-    view, language, address: address(view, language, params as never), alternates,
-    title: texts.title, description: texts.description, ...head?.(context),
-    View: views[view].View, data: context.data,
-  }}
-}}
-
-/** Every page of the web, for `getStaticPaths` of a page `[...path].astro`. */
-export async function pages(): Promise<{{ params: {{ path: string | undefined }}; props: Page }}[]> {{
-  const found: {{ params: {{ path: string | undefined }}; props: Page }}[] = []
-  for (const view of Object.keys(views) as View[]) {{
-    const {{ pages }} = code[`./${{view}}/${{view}}.code.ts`] ?? {{}}
-    for (const language of languages) {{
-      for (const params of pages ? await pages({{ language, address }}) : hasParams(view) ? [] : [{{}}]) {{
-        found.push({{ params: {{ path: routeOf(view, language, params) }}, props: await page(view, language, params) }})
-      }}
-    }}
-  }}
-  return found
-}}
-"
-    )
+    let given = if is_server { ", astro: AstroGlobal" } else { " = {}" };
+    let addresses = if is_server {
+        "import type { AstroGlobal } from 'astro'\nimport { address, alternatesOf, languageOf, viewAt, type Alternate, type Language, type View, type ViewParams } from './addresses'\n"
+    } else {
+        "import { address, alternatesOf, hasParams, languages, routeOf, type Alternate, type Language, type View, type ViewParams } from './addresses'\n"
+    };
+    let of = |server: &'static str, build: &'static str| if is_server { server } else { build };
+    include_str!("web/web.ts")
+        .replace("__EVERY__", of(include_str!("web/page-at.ts"), include_str!("web/pages.ts")))
+        .replace("__ADDRESSES__", addresses)
+        .replace("__MORE__", of("; request: Request; astro: AstroGlobal", ""))
+        .replace("__PAGES__", of("", "  pages?: (web: Pick<Context, 'language' | 'address'>) => Params[] | Promise<Params[]>\n"))
+        .replace("__GIVEN__", given)
+        .replace("__OWN__", of(", request: astro.request, astro", ""))
+        .replace("__EXAMPLE__", of(", {}, Astro", ""))
+        .replace("__IMPORTS__", &imports)
+        .replace("__VIEWS__", &all)
 }
 
 /// The page of the site that shows all of them. It is written once, and then it is of the user. `design` is how it reaches the exported files.
-pub fn print_page(design: &str) -> String {
+pub fn print_page(design: &str, is_server: bool) -> String {
+    let (named, start) = if is_server {
+        (
+            "pageAt",
+            "export const prerender = false
+
+const found = await pageAt(Astro)
+if (found instanceof Response) return found
+const { View, data, title, description, language, address, alternates } = found",
+        )
+    } else {
+        (
+            "pages",
+            "export const prerender = true
+export const getStaticPaths = pages
+
+const { View, data, title, description, language, address, alternates } = Astro.props",
+        )
+    };
     format!(
         "\
 ---
 // Every page of the web. onesight wrote this file once, and never changes it.
 import '{design}/tokens.css'
-import {{ pages }} from '{design}/web'
+import {{ {named} }} from '{design}/web'
 
-export const prerender = true
-export const getStaticPaths = pages
-
-const {{ View, data, title, description, language, address, alternates }} = Astro.props
+{start}
 const whole = (address: string) => new URL(address, Astro.site ?? Astro.url).href
 ---
 

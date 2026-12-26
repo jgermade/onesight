@@ -96,7 +96,7 @@ gantt
     Application without router :f11c, after f11b, 5d
     Static web                 :f11d, after f11b, 5d
     Routers and frameworks     :done, f11e, after f11c, 5d
-    SSR                        :f11f, after f11d f11e, 5d
+    SSR                        :done, f11f, after f11d f11e, 5d
 ```
 
 Durations are indicative and were not re-estimated after composition was added, which

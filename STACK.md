@@ -179,6 +179,14 @@ export const load: Load = async ({ params, language, address }) => ({ person: aw
 - An event without an action goes to the document as `onesight:<event>`, with `{ value, set }` in its `detail`, for a script of the site. The export says which ones there are.
   A form is sent by the browser unless that script calls `preventDefault()`.
 - The export says which pages show an example, and which ones have no addresses yet.
+- With `"render": "server"` (SSR) the pages are made when somebody asks for them, and not with the site. The site needs an [adapter](https://docs.astro.build/en/guides/on-demand-rendering/), and:
+  - `load` also takes `request`, and `astro`, with its `cookies` and `locals`. `pages` is not needed: any `id` can be asked.
+  - To send the user to another page, throw a `Response`: `throw Response.redirect(new URL(address('sign-in', language), request.url))`.
+  - `throw new Response(null, { status: 404 })`, or an address of no view, shows the view `not-found` in its language, if there is one, with that status. Any other error is a 500 of Astro.
+  - What is in a `RichText` goes to the page as HTML. Clean it before if somebody else wrote it. The other texts are always text.
+  - A page that is the same for everybody can still be made with the site, in a file of the user, such as `src/pages/en/about.astro`, with `export const prerender = true` and
+    `await page('about', 'en', {}, Astro)`.
+  - `[...path].astro` changes with this setting only while it is as onesight wrote it. If not, the export says what it needs.
 
 The export of Vue, React or Svelte can be a whole application, with addresses or without them:
 

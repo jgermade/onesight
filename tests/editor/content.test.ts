@@ -26,6 +26,8 @@ describe('the texts of the site', () => {
     await expect.poll(() => preview('h2').textContent()).toBe('Equipo')
 
     const edit = async (): Promise<void> => {
+      // It is drawn again after each change.
+      await expect.poll(() => preview('h2').boundingBox()).not.toBeNull()
       const box = (await preview('h2').boundingBox())!
       await page.mouse.dblclick(box.x + 10, box.y + box.height / 2)
       await preview('h2 [contenteditable]').waitFor()
@@ -58,6 +60,8 @@ describe('the texts of the site', () => {
     await expect.poll(() => preview('h2').innerHTML()).toBe('Un <em>gran</em> equipo')
     const saved = async (): Promise<string> => /title: (.*?) +#/.exec(await file('texts/es/team.yml'))![1]!
     const edit = async (): Promise<void> => {
+      // It is drawn again after each change.
+      await expect.poll(() => preview('h2').boundingBox()).not.toBeNull()
       const box = (await preview('h2').boundingBox())!
       await page.mouse.dblclick(box.x + 10, box.y + box.height / 2)
       await preview('h2 [contenteditable]').waitFor()

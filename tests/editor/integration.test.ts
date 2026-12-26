@@ -29,6 +29,8 @@ beforeEach(async () => {
   await page.goto(`${running.url}#%2Fintegration`)
 })
 afterEach(async () => {
+  // It would go on asking to a server that is closed.
+  await page.goto('about:blank')
   await running.close()
   await rm(site, { recursive: true })
 })
@@ -95,6 +97,9 @@ it('changes where the code goes, says why it cannot, and goes back', async () =>
   await astro.getByRole('button', { name: /^Web/ }).click()
   await astro.getByLabel('A slash at the end of the addresses').click()
   await expect.poll(settings).toEqual({ margin: 0, export: { astro: { to: '../src/web', as: 'web', endSlash: false } } })
+  await astro.getByRole('button', { name: /^Made on each visit/ }).click()
+  await expect.poll(settings).toEqual({ margin: 0, export: { astro: { to: '../src/web', as: 'web', render: 'server', endSlash: false } } })
+  await expect.poll(() => read('src/web/web.ts')).toContain('function pageAt(')
   await astro.getByText(/things? to know/).click()
   await astro.getByText('nothing in the design says what "leave" does').waitFor()
   await astro.getByRole('button', { name: 'Stop exporting' }).click()

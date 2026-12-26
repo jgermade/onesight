@@ -74,7 +74,7 @@ it('gives a page its title and its address in each language', async () => {
   await page.keyboard.type('equipo')
   await page.keyboard.press('Enter')
   await expect.poll(settings).toEqual({ title: { $content: 'team.yml#page.title' } })
-  expect(await inspector.getByRole('button', { name: 'Connect Title' }).innerText()).toBe('El equipo')
+  await expect.poll(() => inspector.getByRole('button', { name: 'Connect Title' }).innerText()).toBe('El equipo')
   await inspector.getByRole('textbox', { name: 'Description' }).fill('Who we are')
   await inspector.getByRole('textbox', { name: 'Description' }).press('Enter')
   await expect.poll(async () => (await settings()).description).toBe('Who we are')

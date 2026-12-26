@@ -13,7 +13,7 @@ use onesight_export::{Target, export};
 
 use crate::files::{load_layers, save_files};
 use crate::paths::{children, relative, resolve, within};
-use crate::settings::{RouterKind, SETTINGS, Shape, load_settings};
+use crate::settings::{Render, RouterKind, SETTINGS, Shape, load_settings};
 
 #[derive(Clone, Debug, Default)]
 pub struct Exported {
@@ -71,7 +71,12 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
             }
             Shape::Web => {
                 let with_code = views_with_code(&output, &project);
-                let options = WebOptions { prefix_first: settings.prefix_first, end_slash: settings.end_slash, with_code: &with_code };
+                let options = WebOptions {
+                    prefix_first: settings.prefix_first,
+                    end_slash: settings.end_slash,
+                    is_server: settings.render == Render::Server,
+                    with_code: &with_code,
+                };
                 web::export(&project, &layers.project, options)
             }
         };
@@ -83,8 +88,13 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
                 result.targets.insert(*target, code.warnings.clone());
                 result.warnings.extend(code.warnings);
                 if let Some(pages) = &settings.pages {
-                    match write_page(&resolve(directory, pages), &output, directory, &loaded.root)? {
-                        Ok(written) => result.changed.extend(written),
+                    match write_page(&resolve(directory, pages), &output, directory, &loaded.root, settings.render == Render::Server)? {
+                        Ok(PageState::Written(page)) => result.changed.push(page),
+                        Ok(PageState::Known) => {}
+                        Ok(PageState::Other(warning)) => {
+                            result.targets.entry(*target).or_default().push(warning.clone());
+                            result.warnings.push(warning);
+                        }
                         Err(problem) => result.problems.push(format!("{SETTINGS}: \"{pages}\" {problem}.")),
                     }
                 }
@@ -103,20 +113,34 @@ fn views_with_code(output: &Path, project: &CompiledProject) -> IndexSet<String>
     project.components.values().filter(|model| model.is_view).map(|model| model.name.clone()).filter(has_code).chain(shared).collect()
 }
 
-/// Writes the page that shows all the views, only if there is none.
-fn write_page(pages: &Path, output: &Path, directory: &Path, root: &Path) -> io::Result<Result<Option<PathBuf>, String>> {
+enum PageState {
+    Written(PathBuf),
+    Known,
+    /// It is of the user, and it is for pages that are made at another moment.
+    Other(String),
+}
+
+/// Writes the page that shows all the views if there is none, or if it is still as it was written for the other way of making them.
+fn write_page(pages: &Path, output: &Path, directory: &Path, root: &Path, is_server: bool) -> io::Result<Result<PageState, String>> {
     if let Some(problem) = problem_with(pages, directory, root)? {
         return Ok(Err(problem));
     }
     let page = pages.join(PAGE);
-    if page.exists() {
-        return Ok(Ok(None));
-    }
     std::fs::create_dir_all(pages)?;
     let design = relative(&pages.canonicalize()?, &output.canonicalize()?);
     let design = if design.starts_with('.') { design } else { format!("./{design}") };
-    std::fs::write(&page, web::print_page(&design))?;
-    Ok(Ok(Some(page)))
+    let now = std::fs::read(&page).ok().map(|content| String::from_utf8_lossy(&content).into_owned());
+    if let Some(now) = now.filter(|now| *now != web::print_page(&design, !is_server)) {
+        let has = |word: &str| now.contains(word);
+        let (is_other, wanted) = if is_server { (has("getStaticPaths") && !has("pageAt"), "pageAt(Astro)") } else { (has("pageAt"), "getStaticPaths = pages") };
+        let warning = format!(
+            "{PAGE} is yours, and it is for pages made {}. It needs \"{wanted}\", of web.ts.",
+            if is_server { "when the site is built" } else { "in a server" }
+        );
+        return Ok(Ok(if is_other { PageState::Other(warning) } else { PageState::Known }));
+    }
+    std::fs::write(&page, web::print_page(&design, is_server))?;
+    Ok(Ok(PageState::Written(page)))
 }
 
 pub fn problem_with(output: &Path, directory: &Path, root: &Path) -> io::Result<Option<String>> {
