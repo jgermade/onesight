@@ -53,8 +53,8 @@ const TAGS: Readonly<Record<string, IconName>> = {
   h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
   p: 'text', span: 'text', strong: 'text', em: 'text', small: 'text', blockquote: 'text', figcaption: 'text', time: 'text',
   button: 'button', a: 'link', ul: 'list', ol: 'list', dl: 'list', table: 'list',
-  label: 'field', input: 'field', select: 'field', textarea: 'field', form: 'field',
-  img: 'image', picture: 'image', video: 'image', svg: 'image', figure: 'image',
+  label: 'field', input: 'field', select: 'field', br: 'text', textarea: 'field', form: 'field',
+  slot: 'slot', img: 'image', picture: 'image', video: 'image', svg: 'image', figure: 'image',
 }
 export const iconOfTag = (tag: string): IconName => (tag.includes('-') ? 'component' : TAGS[tag] ?? 'box')
 

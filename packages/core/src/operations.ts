@@ -18,6 +18,8 @@ export type Operation =
   | { readonly op: 'setAttr'; readonly node: NodePath; readonly name: string; readonly value: string | true | null }
   /** Replaces a text or expression node, or the whole text of an element. */
   | { readonly op: 'setText'; readonly node: NodePath; readonly text: string }
+  /** Makes an element be of another kind, such as an `h1`, with all that it has. */
+  | { readonly op: 'setTag'; readonly node: NodePath; readonly tag: string }
   /** `null` removes the declaration. `media` is the query of an `@media` rule. */
   | {
       readonly op: 'setStyle'
@@ -25,6 +27,8 @@ export type Operation =
       readonly media?: string | undefined
       readonly declarations: Readonly<Record<string, string | null>>
     }
+  /** Creates or replaces a `@keyframes` rule, with the declarations of each step. `null` removes it. */
+  | { readonly op: 'setKeyframes'; readonly name: string; readonly frames: Readonly<Record<string, Readonly<Record<string, string>>>> | null }
   /** `fixture` is the value given to the cases that lack a required prop. */
   | {
       readonly op: 'addProp'

@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::ast::{Attribute, AttributeValue, ElementNode, Node, TextNode};
+use crate::ast::{Attribute, AttributeValue, ElementNode, Node, TextNode, VOID_ELEMENTS};
 use crate::css::{is_one_declaration, width_limit};
 use crate::diagnostics::FormatError;
 use crate::expression::{is_camel_case, parse_condition};
@@ -71,11 +71,22 @@ pub enum Operation {
         node: NodePath,
         text: String,
     },
+    /// Makes an element be of another kind, such as an `h1`, with all that it has.
+    SetTag {
+        node: NodePath,
+        tag: String,
+    },
     /// `media` is the query of an `@media` rule.
     SetStyle {
         selector: String,
         media: Option<String>,
         declarations: Declarations,
+    },
+    /// Creates or replaces a `@keyframes` rule, with the declarations of each step. `None` removes it.
+    SetKeyframes {
+        name: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        frames: Option<IndexMap<String, IndexMap<String, String>>>,
     },
     /// `fixture` is the value given to the cases that lack a required prop.
     AddProp {
@@ -126,7 +137,9 @@ impl Operation {
             Self::Remove { .. } => "remove",
             Self::SetAttr { .. } => "setAttr",
             Self::SetText { .. } => "setText",
+            Self::SetTag { .. } => "setTag",
             Self::SetStyle { .. } => "setStyle",
+            Self::SetKeyframes { .. } => "setKeyframes",
             Self::AddProp { .. } => "addProp",
             Self::AddVariant { .. } => "addVariant",
             Self::SetFixture { .. } => "setFixture",
@@ -284,9 +297,11 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
             source.html = update_root(html, |root| set_attribute(element_at_mut(root, node)?, name, value.as_ref()))?;
         }
         Operation::SetText { node, text } => source.html = update_root(html, |root| set_text(root, node, text))?,
+        Operation::SetTag { node, tag } => source.html = update_root(html, |root| set_tag(element_at_mut(root, node)?, tag))?,
         Operation::SetStyle { selector, media, declarations } => {
             source.css = set_style(&source.css, selector, media.as_deref(), declarations)?;
         }
+        Operation::SetKeyframes { name, frames } => source.css = set_keyframes(&source.css, name, frames.as_ref())?,
         Operation::AddProp { name, kind, optional, default, fixture } => {
             add_prop(source, name, kind, optional.unwrap_or(false), default.as_ref(), fixture.as_ref())?;
         }
@@ -328,6 +343,19 @@ fn find_root(nodes: &mut [Node]) -> Result<&mut ElementNode, TreeError> {
 /// Whether the text of a component is the one of a view.
 pub fn is_view(html: &str) -> bool {
     parse(html).is_ok_and(|mut nodes| find_root(&mut nodes).is_ok_and(|root| root.attribute("view").is_some()))
+}
+
+fn set_tag(element: &mut ElementNode, tag: &str) -> Result<(), Problem> {
+    let is_plain = |name: &str| !name.contains('-') && !matches!(name, "template" | "slot") && !VOID_ELEMENTS.contains(&name);
+    if !is_plain(&element.name) {
+        return fail(format!("<{}> cannot be another element. Remove it and insert the new one.", element.name));
+    }
+    if !is_plain(tag) || !tag.starts_with(|c: char| c.is_ascii_lowercase()) || !tag.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) {
+        return fail(format!("\"{tag}\" is not an element that has content."));
+    }
+    element.name = tag.into();
+    element.raw_close = None;
+    Ok(())
 }
 
 fn set_attribute(element: &mut ElementNode, name: &str, value: Option<&NewValue>) -> Result<(), Problem> {
@@ -481,6 +509,56 @@ pub fn set_style(css: &str, selector: &str, media: Option<&str>, declarations: &
     }
     Stylesheet::parse(&result)?;
     Ok(if result.is_empty() || result.ends_with('\n') { result } else { result + "\n" })
+}
+
+/// Creates, replaces or removes a `@keyframes` rule.
+fn set_keyframes(css: &str, name: &str, frames: Option<&IndexMap<String, IndexMap<String, String>>>) -> Result<String, Problem> {
+    let is_name =
+        !name.starts_with(|c: char| c.is_ascii_digit()) && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !is_name {
+        return fail(format!("\"{name}\" is not the name of an animation."));
+    }
+    let mut sheet = Stylesheet::parse(css)?;
+    let found = sheet.root.nodes.iter().rposition(|node| node.is_keyframes() && node.as_at_rule().is_some_and(|(_, params)| params == name));
+    let Some(frames) = frames else {
+        let Some(at) = found else { return fail(format!("There is no animation \"{name}\".")) };
+        sheet.remove(at);
+        return Ok(sheet.to_string());
+    };
+    if frames.is_empty() {
+        return fail(format!("The animation \"{name}\" has no steps."));
+    }
+    let mut text = format!("@keyframes {name} {{");
+    for (step, declarations) in frames {
+        let is_step = |step: &str| {
+            let step = step.trim();
+            step == "from"
+                || step == "to"
+                || step.strip_suffix('%').is_some_and(|number| number.parse::<f64>().is_ok_and(|number| (0.0..=100.0).contains(&number)))
+        };
+        if !step.split(',').all(is_step) {
+            return fail(format!("\"{step}\" is not a step of an animation: write \"from\", \"to\" or \"50%\"."));
+        }
+        text += &format!("\n  {} {{", collapse(step));
+        for (property, value) in declarations {
+            if !is_one_declaration(property, value)? {
+                return fail(format!("\"{property}: {value}\" is not one CSS declaration."));
+            }
+            text += &format!("\n    {property}: {};", trim(value));
+        }
+        text += "\n  }";
+    }
+    text += "\n}";
+    let mut node = Stylesheet::parse(&text)?.root.nodes.remove(0);
+    if let Some(at) = found {
+        node.before = sheet.root.nodes[at].before.take();
+        sheet.root.nodes[at] = node;
+    } else {
+        node.before = Some(if sheet.root.nodes.is_empty() { "" } else { "\n\n" }.into());
+        sheet.root.append(node);
+    }
+    let result = sheet.to_string();
+    Ok(if result.ends_with('\n') { result } else { result + "\n" })
 }
 
 /// Where the `@media` rule for a query is, after creating it if needed.

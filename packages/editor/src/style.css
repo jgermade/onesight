@@ -57,7 +57,6 @@ ul { list-style: none; }
 .fold:hover { background: var(--surface); color: var(--text); }
 .fold.right { transform: scaleX(-1); }
 .inspector > .fold { position: sticky; z-index: 4; top: 9px; float: right; margin: 9px 9px -37px 0; }
-.inspector > header, .inspector .design > header, .view-panel > header { padding-right: 44px; }
 .components, .insert, .nodes, .bar, .inspector { border-radius: 12px; background: var(--panel); box-shadow: var(--lift); }
 
 .side { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 8px; min-height: 0; padding: 10px 0 10px 10px; }
@@ -147,7 +146,7 @@ ul { list-style: none; }
 .dismissible { display: flex; gap: 12px; align-items: start; justify-content: space-between; }
 
 .inspector { min-height: 0; margin: 10px 10px 10px 0; padding-bottom: 24px; overflow: auto; }
-.inspector > header { position: sticky; z-index: 1; top: 0; display: flex; gap: 8px; align-items: center; height: 46px; padding: 0 10px 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.inspector > header { position: sticky; z-index: 1; top: 0; display: flex; gap: 8px; align-items: center; height: 46px; padding: 0 44px 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .inspector > header .icon { color: var(--accent); }
 .inspector > header button .icon { color: inherit; }
 .inspector h2 { flex: 1; overflow: hidden; font-size: 15px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
@@ -191,6 +190,25 @@ ul { list-style: none; }
 .value.given > span { padding-left: 12px; }
 .value.missing > input { border-color: var(--accent); }
 
+/* Where what is shown comes from. */
+.data .source { overflow: hidden; min-width: 0; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--surface); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.data .line { display: grid; gap: 6px; }
+.data .wraps { display: flex; gap: 6px; }
+.data .wraps button { flex: 1; }
+.data .wrapped { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.data .wrapped code { flex: 1; overflow: hidden; color: var(--accent); text-overflow: ellipsis; white-space: nowrap; }
+.data .wrapped button { border: 0; background: none; color: var(--muted); }
+.sources { display: grid; gap: 6px; padding: 6px; border-radius: 9px; background: var(--surface); }
+.sources input { width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: var(--panel); }
+.sources .found { max-height: 260px; overflow: auto; }
+.sources h4 { padding: 6px 6px 3px; color: var(--muted); font-size: 11px; font-weight: 600; }
+.sources .found button { display: grid; width: 100%; padding: 5px 6px; border: 0; border-radius: 6px; background: none; text-align: start; }
+.sources .found button:is(:hover, :focus-visible) { background: var(--panel); }
+.sources .found :is(span, small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.own-rule { width: 100%; padding: 6px 8px; border: 1px solid var(--accent); border-radius: 7px; background: var(--surface); font-family: ui-monospace, monospace; font-size: 12px; }
+.sources .new span { color: var(--accent); }
+.sources small { color: var(--muted); }
+
 /* The map of the views. */
 .map { position: relative; }
 .map-area { position: relative; min-width: 100%; min-height: 100%; }
@@ -229,7 +247,7 @@ ul { list-style: none; }
 
 /* The values of the design system. */
 .design { display: grid; }
-.inspector .design > header { position: sticky; z-index: 2; top: 0; display: flex; align-items: center; height: 46px; padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.inspector .design > header { position: sticky; z-index: 2; top: 0; display: flex; align-items: center; height: 46px; padding: 0 44px 0 12px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .design > .note { padding: 10px 12px; }
 .design .title { display: flex; align-items: center; justify-content: space-between; }
 .design .title button { padding: 2px 8px; border: 0; border-radius: 6px; background: none; color: var(--accent); font-weight: 600; }

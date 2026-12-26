@@ -142,7 +142,7 @@ directory. All of it is optional, and nothing in it is exported:
   is the default. Fixtures take texts from there: see `docs/format.md`. A double click on
   one in the canvas changes it in its file.
 - `export`: where to write the code for the site, as in `{ "astro": "../src/design" }`. It is
-  written when the editor starts and after every change, so the site reloads with its own
+  written when the editor starts and after every change, of an agent too, so the site reloads with its own
   dev server. While the project has errors, the last code stays. The code of a deleted
   component is deleted too, and other files there are left alone.
 
@@ -200,6 +200,11 @@ marks those components. The flag is the first view that the app shows. Going int
 it asks which event. What nothing takes to from the first view is marked, and counted at the top. The panel of a view has its title and address, what its events do and
 where its props come from. "Go to", in the panel of an element, connects it: a link gets `view`, and a button an event of the view. A component inserted in a view brings the
 props that it needs, with its example, and its events. "Try" goes through the app with the examples as data: the user's code does not run, and nothing is saved.
+
+"Data" in the inspector says where what an element shows comes from: a text, an attribute, a list to repeat or a condition
+is connected to a property, to a text of the site or to something new, which is created with its type and its example.
+Writing `{name}` creates the property too. What is inserted brings the data that it lacks, and HTML or an SVG can be
+pasted on the canvas. "Another rule…" styles what cannot be selected, such as `.card:hover`, and writes `@keyframes`.
 
 The panels at the sides fold to a narrow strip, remembered in the browser. The left one keeps the icons to insert, without the list and the nodes.
 

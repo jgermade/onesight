@@ -19,6 +19,7 @@
   const ContentPanel = await import('./ContentPanel.html')
   const DesignPanel = await import('./DesignPanel.html')
   const HandlesLayer = await import('./HandlesLayer.html')
+  const DataPanel = await import('./DataPanel.html')
   const LinkPanel = await import('./LinkPanel.html')
   const MapView = await import('./MapView.html')
   const TryView = await import('./TryView.html')
@@ -37,10 +38,11 @@
   const { placeIn, renderStyles } = await import('@onesight/render')
   const { iconOfRow } = await import('./icons')
   const { changesFor, choiceOf, filesFor, markupOf, sizeOf } = await import('./images')
-  const { connect: connectEvent, goTo, missingIn } = await import('./flow')
+  const { connect: connectEvent, freeName, goTo, missingIn } = await import('./flow')
+  const { withNewProps } = await import('./data')
   const { startOf } = await import('./names')
-  const { componentItems } = await import('./palette')
-  const { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, place, targetOf } = await import('./place')
+  const { componentItems, pastedItem } = await import('./palette')
+  const { canHold, countChildren, dragged, endDrag, insertedIn, inText, movedPath, place, targetOf } = await import('./place')
   const { useProject } = await import('./project')
   const { freeClass, keyOf, queryFor } = await import('./rules')
   const { derived } = await import('./derive')
@@ -428,7 +430,9 @@
   }
 
   const change = (ops: Operation[]): void => {
-    if (component.value) void apply(component.value, ops)
+    const at = dataPlace.value[0]?.place
+    const added = at ? withNewProps(at, ops) : []
+    if (component.value) void apply(component.value, [...added, ...ops])
   }
   const setStart = (name: string): void => {
     void apply(name, [{ op: 'setStart' }])
@@ -515,20 +519,42 @@
     void put(node ? { label: item.label, tag: item.tag, html: serialize([node]) } : item, target)
   }
 
+  /** Where the content of who uses the component goes. The first one has no name. */
+  const slotFor = (item: PaletteItem): PaletteItem => {
+    const slots = compiled.value?.project.components.get(component.value ?? '')?.slots ?? []
+    if (item.tag !== 'slot' || slots.length === 0) return item
+    return { ...item, html: slots.includes('default') ? `<slot name="${freeName('other', slots)}"></slot>` : item.html }
+  }
   /** Without a mouse: inside the selection, or after it if it is text or cannot hold anything. */
-  const insert = async (item: PaletteItem): Promise<void> => {
+  const insert = async (chosen: PaletteItem): Promise<void> => {
+    const item = slotFor(chosen)
     const path = selectedRow.value?.path ?? [0]
-    const isInside = path.length < 2 || (holds(path) && !isTextElement(html.value, path))
-    const target = targetOf(html.value, { kind: isInside ? 'inside' : 'after', path }, item)
+    const kind = insertedIn(html.value, path, holds(path), item)
+    const fit = inText(html.value, kind === 'inside' ? path : path.slice(0, -1), item)
+    const target = targetOf(html.value, { kind, path }, fit)
     if (!target) {
       problem.value = `${item.label} cannot go there. Select another element.`
       return
     }
-    await put(item, target)
+    await put(fit, target)
     // Which one is the next thing to say.
     if (item.tag !== 'img') return
     await $tick()
     pickImage()
+  }
+
+  /** Markup from another place: an icon as SVG, or a piece of a page. */
+  const paste = async (event: ClipboardEvent): Promise<void> => {
+    if (!component.value || isMap.value || trying || (event.target as Element).closest('input, textarea, [contenteditable]')) return
+    const item = pastedItem(event.clipboardData?.getData('text/plain') ?? '')
+    if (!item) return
+    event.preventDefault()
+    await insert(item)
+  }
+  const copy = (event: ClipboardEvent): void => {
+    if (!selectedNode.value || (event.target as Element).closest('input, textarea') || !getSelection()?.isCollapsed) return
+    event.preventDefault()
+    event.clipboardData?.setData('text/plain', serialize([selectedNode.value]).trim())
   }
 
   const canRemove = derived(() => (selectedRow.value?.path.length ?? 0) > 1)
@@ -773,12 +799,16 @@
   const onHashchange = (): void => open(nameInUrl())
   const disconnect = connect()
   window.addEventListener('keydown', onShortcut)
+  window.addEventListener('paste', paste)
+  window.addEventListener('copy', copy)
   window.addEventListener('hashchange', onHashchange)
   window.addEventListener('dragover', keepPage)
   window.addEventListener('drop', keepPage)
   $destroyed(() => {
     disconnect()
     window.removeEventListener('keydown', onShortcut)
+    window.removeEventListener('paste', paste)
+    window.removeEventListener('copy', copy)
     window.removeEventListener('hashchange', onHashchange)
     window.removeEventListener('dragover', keepPage)
     window.removeEventListener('drop', keepPage)
@@ -808,6 +838,16 @@
     return row && node && files.value ? [{ key: `${component.value} ${row.id}`, row, node, css: files.value.css }] : []
   })
   const panelView = derived(() => (inspected.value.length === 0 && shownView.value && compiled.value ? [{ view: shownView.value, project: compiled.value.project }] : []))
+  const dataPlace = derived(() => {
+    const [shown, it] = [view.value, inspected.value[0]]
+    if (!shown || it?.node.type !== 'element' || it.node.name === 'template' || it.node.name === 'slot') return []
+    const { source, project, component: name, fixtures, current } = shown
+    return [{ key: it.key, place: { source, project, component: name, path: it.row.path, node: it.node, example: fixtures[current] && resolveFixture(source, fixtures[current], language.value), language: language.value } }]
+  })
+  const changeData = async ({ ops, path }: { ops: Operation[]; path: NodePath }): Promise<void> => {
+    const name = component.value
+    if (name && (await apply(name, ops)) && component.value === name) select(idOf(path))
+  }
   /** A component of the brand has no links: its apps do not have the same views. */
   const linkable = derived(() => {
     const [name, project, it] = [component.value, compiled.value?.project, inspected.value[0]]
@@ -1047,6 +1087,7 @@
       :each="it in inspected.value" :key="it.key" :node="it.node" :path="it.row.path"
       :project="compiled.value?.project" @change="change($event.detail)"
     />
+    <DataPanel :each="it in dataPlace.value" :key="it.key" :place="it.place" @change="changeData($event.detail)" />
     <LinkPanel
       :each="it in linkable.value" :key="it.key" :project="it.project" :component="it.name" :node="it.node" :path="it.path" @change="change($event.detail)"
     />

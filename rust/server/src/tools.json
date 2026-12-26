@@ -263,6 +263,32 @@
                 "properties": {
                   "op": {
                     "type": "string",
+                    "const": "setTag"
+                  },
+                  "node": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "tag": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "node",
+                  "tag"
+                ],
+                "description": "Make an element be of another kind, such as \"h1\" or \"section\", keeping all that it has."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
                     "const": "setStyle"
                   },
                   "selector": {
@@ -292,6 +318,37 @@
                   "declarations"
                 ],
                 "description": "Set declarations of a CSS rule of the component, creating the rule if needed."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setKeyframes"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "frames": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "description": "Declarations of each step, such as {\"from\": {\"opacity\": \"0\"}}. null removes the animation."
+                  }
+                },
+                "required": [
+                  "op",
+                  "name",
+                  "frames"
+                ],
+                "description": "Create or replace the @keyframes of an animation, which setStyle uses by its name."
               },
               {
                 "type": "object",

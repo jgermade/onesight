@@ -1,5 +1,5 @@
 import type { CompiledProject, Operation, ProjectSource } from '@onesight/core'
-import { DEFAULT_SLOT, isAssignable, readFixtures } from '@onesight/core'
+import { DEFAULT_SLOT, VOID_ELEMENTS, isAssignable, readFixtures } from '@onesight/core'
 import { EVENT_VALUE, freeName, printType } from './flow.js'
 import type { Dragged } from './place.js'
 
@@ -7,7 +7,7 @@ export interface PaletteItem extends Dragged {
   readonly html: string
   /** Whether others go inside it. */
   readonly isNestable?: boolean
-  /** What has to change before in the view that it goes in: the data that it brings. */
+  /** What has to change before in the component that it goes in: the data that it brings. */
   readonly before?: readonly Operation[]
   /** Why it cannot be inserted. */
   readonly problem?: string
@@ -23,7 +23,12 @@ export const ELEMENTS: readonly PaletteItem[] = [
   { label: 'Link', tag: 'a', html: '<a href="#">Link</a>' },
   { label: 'List', tag: 'ul', html: '<ul>\n  <li>Item</li>\n</ul>' },
   { label: 'Field', tag: 'label', html: '<label>Label <input type="text"></label>' },
+  { label: 'Input', tag: 'input', html: '<input type="text">' },
+  { label: 'Area', tag: 'textarea', html: '<textarea rows="4"></textarea>' },
+  { label: 'Choices', tag: 'select', html: '<select>\n  <option>One</option>\n  <option>Two</option>\n</select>' },
+  { label: 'Break', tag: 'br', html: '<br>' },
   { label: 'Image', tag: 'img', html: `<img src="${IMAGE}" alt="">` },
+  { label: 'Slot', tag: 'slot', html: '<slot></slot>' },
 ]
 
 const sentence = (name: string): string => {
@@ -31,9 +36,13 @@ const sentence = (name: string): string => {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** `texts` of `solution-cards` → `solutionCardsTexts`, where there is another `texts`. */
+const nameIn = (component: string, prop: string): string =>
+  `${component}-${prop.charAt(0).toUpperCase()}${prop.slice(1)}`.replace(/-(\w)/g, (_, letter: string) => letter.toUpperCase())
+
 /**
- * The other components, with a value for each prop that they require. A view takes their data, with their
- * example, and hears their events.
+ * The other components, with a value for each prop that they require. What contains one takes the data that it
+ * lacks, with its example, and a view also hears its events.
  */
 export function componentItems(source: ProjectSource, project: CompiledProject, current: string): PaletteItem[] {
   const holder = project.components.get(current)
@@ -45,7 +54,7 @@ export function componentItems(source: ProjectSource, project: CompiledProject, 
     const attributes: string[] = []
     const before: Operation[] = []
     const taken = scope.map((prop) => prop.name)
-    const example = isView ? readFixtures(source, name).default : undefined
+    const example = holder ? readFixtures(source, name).default : undefined
     for (const prop of model.props) {
       if (prop.optional || prop.default !== undefined) continue
       const bound = scope.find((own) => !own.optional && own.type.kind !== 'union' && isAssignable(own.type, prop.type))
@@ -56,7 +65,7 @@ export function componentItems(source: ProjectSource, project: CompiledProject, 
             : type.kind === 'union' ? type.values[0]
               : bound && `{${bound.name}}`
       if (value === undefined && example && Object.hasOwn(example.props, prop.name)) {
-        const own = freeName(prop.name, taken)
+        const own = freeName(taken.includes(prop.name) ? nameIn(name, prop.name) : prop.name, taken)
         taken.push(own)
         before.push({ op: 'addProp', name: own, type: printType(type), fixture: example.props[prop.name] })
         attributes.push(` ${prop.name}="{${own}}"`)
@@ -78,4 +87,13 @@ export function componentItems(source: ProjectSource, project: CompiledProject, 
     const content = model.slots.includes(DEFAULT_SLOT) ? sentence(name) : ''
     return { label: name, tag: name, html: `<${name}${attributes.join('')}>${content}</${name}>`, isNestable: model.slots.length > 0, ...(before.length > 0 && { before }) }
   })
+}
+
+/** HTML that was copied somewhere else, such as an icon, as the format writes it. */
+export function pastedItem(text: string): PaletteItem | undefined {
+  const html = text.replace(/<!--[^]*?-->|<\?xml[^>]*>|<!doctype[^>]*>/gi, '').replace(/\sxmlns(?::\w+)?="[^"]*"/g, '')
+    // Drawings come with `<path />`.
+    .replace(/<([\w-]+)((?:\s+[\w:-]+(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*\/>/g, (_, name: string, attributes: string) => `<${name}${attributes}>${VOID_ELEMENTS.has(name) ? '' : `</${name}>`}`).trim()
+  const tag = /^<([a-z][\w-]*)[^]*>$/i.exec(html)?.[1]
+  return tag === undefined ? undefined : { label: `<${tag}>`, tag, html }
 }

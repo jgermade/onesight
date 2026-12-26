@@ -1,0 +1,44 @@
+<!-- Finds something to show: what the component has, or a text of the site. -->
+<script :setup="{ label, here, texts, create }: { label: string; here: readonly Source[]; texts: readonly Source[]; create: (typed: string) => Source | undefined }" lang="ts">
+  import type { Source } from './data'
+
+  const MOST = 40
+  let search = ''
+  const matching = (sources: readonly Source[], text: string): Source[] => {
+    const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+    return sources.filter((source) => {
+      const all = `${source.label} ${source.sample} ${source.file ?? ''}`.toLowerCase()
+      return words.every((word) => all.includes(word))
+    })
+  }
+  $: groups = $raw([
+    { title: 'In this component', sources: matching(here, search) },
+    { title: 'Texts of the site', sources: matching(texts, search) },
+  ].filter(({ sources }) => sources.length > 0))
+  $: added = $raw(create(search))
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      $emit('close')
+    } else if (event.key === 'Enter' && (groups[0] || added)) {
+      event.preventDefault()
+      $emit('choose', groups[0]?.sources[0] ?? added!)
+    }
+  }
+  void $mounted().then(() => $self('input')?.focus())
+</script>
+
+<div class="sources" role="group" :aria-label="label">
+  <input type="search" placeholder="Find by name or text" :aria-label="`Find for ${label}`" :value="search" @input="search = $event.target.value" @keydown="onKeydown">
+  <div class="found">
+    <div :each="group in groups" :key="group.title">
+      <h4>{{ group.title }}</h4>
+      <button :each="source in group.sources.slice(0, MOST)" :key="source.key" type="button" :title="source.key" @click="$emit('choose', source)">
+        <span>{{ source.label }}</span><small>{{ source.sample }}</small>
+      </button>
+      <p :if="group.sources.length > MOST" class="hint">{{ group.sources.length - MOST }} more. Write some of its text.</p>
+    </div>
+    <button :if="added" type="button" class="new" @click="$emit('choose', added)"><span>New property “{{ added.label }}”</span><small>{{ added.sample }}</small></button>
+    <p :if="groups.length === 0 && !added" class="hint">{{ here.length + texts.length === 0 ? 'There is nothing to choose yet. Write a name to create a property.' : 'Nothing has that.' }}</p>
+  </div>
+</div>

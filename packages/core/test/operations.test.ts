@@ -100,6 +100,34 @@ describe('setAttr and setText', () => {
   })
 })
 
+describe('setTag', () => {
+  const run = (html: string, tag: string): string => applyOperations(
+    { types: '', tokens: '', components: { 'x-a': { html: `<template component="x-a"><div>${html}</div></template>`, css: '', fixtures: '{ "default": { "props": {} } }' } } },
+    'x-a', [{ op: 'setTag', node: [0, 0], tag }]).project.components['x-a']!.html
+
+  it('changes what an element is, and keeps all that it has', () =>
+    expect(run('<p class="a">A <em>b</em></p >', 'h1')).toContain('<div><h1 class="a">A <em>b</em></h1></div>'))
+
+  it.each([['<p></p>', 'img'], ['<p></p>', 'x-b'], ['<p></p>', 'template'], ['<p></p>', 'H1 x'], ['<img src="a" alt="">', 'p']])(
+    'refuses %s as %s', (html, tag) => expect(() => run(html, tag)).toThrow())
+})
+
+describe('setKeyframes', () => {
+  const run = (css: string, name: string, frames: Extract<Operation, { op: 'setKeyframes' }>['frames']): string =>
+    applyOperations({ types: '', tokens: '', components: { 'x-a': { html: '<template component="x-a"><p class="a"></p></template>', css, fixtures: '{ "default": { "props": {} } }' } } }, 'x-a', [{ op: 'setKeyframes', name, frames }]).project.components['x-a']!.css
+
+  it('creates, replaces and removes an animation, and touches nothing else', () => {
+    const css = '.a { animation: rise 1s; }\n'
+    const made = run(css, 'rise', { from: { opacity: '0' }, '50%, 60%': { opacity: '.5', transform: 'none' } })
+    expect(made).toBe(`${css}\n@keyframes rise {\n  from {\n    opacity: 0;\n  }\n  50%, 60% {\n    opacity: .5;\n    transform: none;\n  }\n}\n`)
+    expect(run(made, 'rise', { to: { opacity: '1' } })).toBe(`${css}\n@keyframes rise {\n  to {\n    opacity: 1;\n  }\n}\n`)
+    expect(run(made, 'rise', null).trim()).toBe(css.trim())
+  })
+
+  it.each([['a b', { to: {} }], ['a', {}], ['a', { '120%': {} }], ['a', { 'to { } } .b': {} }], ['a', { to: { color: 'red } } .b {' } }], ['a', null]])(
+    'refuses %s %j', (name, frames) => expect(() => run('', name, frames as never)).toThrow())
+})
+
 describe('setStyle', () => {
   const style = (css: string, operation: Omit<Extract<Operation, { op: 'setStyle' }>, 'op'>): string => {
     const before = project('<div class="a">x</div>', css)

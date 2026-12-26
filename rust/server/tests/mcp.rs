@@ -74,3 +74,18 @@ fn says_which_argument_is_wrong() {
     assert!(wrong("screenshot", json!({ "component": "tab-bar", "width": 5 })).contains("between 100 and 2000"));
     assert!(wrong("read_component", json!({ "component": "../secret" })).contains("There is no component"));
 }
+
+#[test]
+fn exports_to_the_site_after_a_change() {
+    let root = std::env::temp_dir().join(format!("onesight-mcp-{}", std::process::id()));
+    let design = root.join("design");
+    std::fs::create_dir_all(&design).expect("the test directory");
+    std::fs::write(root.join("package.json"), "{}").expect("the test directory");
+    std::fs::write(design.join("onesight.json"), r#"{ "export": { "vue": "../src/design" } }"#).expect("the test directory");
+    let tools = Tools { workspace: Arc::new(Workspace::new(&design)), output: None, scripts: Arc::new(Scripts::default()), selections: None };
+    let result = tools.call("apply_ops", json!({ "component": "x-note", "ops": [{ "op": "create", "html": "<p>Hi</p>" }] })).map(|result| result.into_json());
+    let is_there = root.join("src/design/x-note/x-note.vue").exists();
+    std::fs::remove_dir_all(&root).expect("the test directory");
+    assert!(result.unwrap_or_default().to_string().contains("Exported to the site: "));
+    assert!(is_there);
+}

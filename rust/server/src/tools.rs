@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 
 use crate::browser::{Scripts, Shot, check_accessibility, take_screenshots};
 use crate::content::load_content;
+use crate::exports::export_to_site;
 use crate::files::{load_layers, load_project, save_files};
 use crate::findings::describe_findings;
 use crate::paths::relative;
@@ -183,7 +184,29 @@ impl Tools {
             "export" => read(name, arguments).and_then(|arguments| self.export(&arguments)),
             _ => return None,
         };
+        let has_changed = matches!(name, "apply_ops" | "set_values" | "set_content");
+        let answer = answer.map(|result| if has_changed { self.with_site(result) } else { result });
         Some(answer.unwrap_or_else(|message| ToolResult { content: vec![text_part(&message)], is_error: true }))
+    }
+
+    /// Exports to the site after a change. With an editor, the editor does it.
+    fn with_site(&self, mut result: ToolResult) -> ToolResult {
+        if self.selections.is_some() {
+            return result;
+        }
+        let note = match export_to_site(self.workspace.enter().directory) {
+            Err(error) => format!("The code of the site was not exported: {error}"),
+            Ok(exported) => {
+                let wrong: Vec<_> = exported.errors.into_iter().chain(exported.problems).collect();
+                match (wrong.is_empty(), exported.changed.len()) {
+                    (false, _) => format!("The code of the site was not exported:\n{}", wrong.join("\n")),
+                    (true, 0) => return result,
+                    (true, count) => format!("Exported to the site: {count} files."),
+                }
+            }
+        };
+        result.content.push(text_part(&note));
+        result
     }
 
     fn project(&self) -> Result<ProjectSource, String> {

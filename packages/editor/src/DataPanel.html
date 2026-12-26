@@ -1,0 +1,82 @@
+<!-- Where what a node shows comes from, how many times it is there and when. -->
+<script :setup="{ place }: { place: Place }" lang="ts">
+  import type { NodePath, Operation } from '@onesight/core'
+  import type { Place, Source, Use } from './data'
+
+  const SourcePicker = await import('./SourcePicker.html')
+  const { aroundOf, connectAttribute, connectText, newSource, repeat, showIf, sourcesFor, tagsFor, textIn, unwrap } = await import('./data')
+  const { textOf } = await import('./tree')
+
+  interface Line { id: string; use: Use; label: string; now: string; attribute?: string }
+  let opened: string | undefined
+  let isNegated = false
+  let problem = ''
+
+  $: tags = $raw(tagsFor(place.node))
+  $: around = $raw(aroundOf(place))
+  $: canWrap = place.path.length > 1
+  const CONNECTED = new Set(['alt', 'href', 'src', 'title', 'aria-label', 'placeholder', 'value', 'id', 'srcset', 'width', 'height', 'datetime'])
+  const FLAGS = new Set(['open', 'disabled', 'checked', 'hidden', 'required'])
+  const linesOf = ({ node }: Place): Line[] => {
+    const text = node.name.includes('-') || node.children.length === 0 && ['img', 'input'].includes(node.name) ? undefined : textOf(node)
+    const isEmpty = node.children.length === 0 && tags.length > 0
+    const lines: Line[] = text !== undefined || isEmpty ? [{ id: 'text', use: 'text', label: 'Text', now: /^\s*\{[^}]+\}\s*$/.test(text ?? '') ? text!.trim().slice(1, -1) : '' }] : []
+    for (const { name, value } of node.attributes) {
+      const isFlag = FLAGS.has(name) && !node.name.includes('-')
+      if (!CONNECTED.has(name) && !isFlag && !node.name.includes('-') || name.startsWith('on-')) continue
+      lines.push({ id: `attribute ${name}`, use: isFlag ? 'flag' : 'attribute', label: name, attribute: name, now: value.kind === 'expression' ? value.condition.path.join('.') : '' })
+    }
+    return lines
+  }
+  $: lines = $raw(linesOf(place))
+  $: sources = $raw(opened === undefined ? undefined : sourcesFor(place, opened === 'repeat' ? 'repeat' : opened === 'condition' ? 'condition' : opened === 'text' ? 'text' : lines.find(({ id }) => id === opened)?.use ?? 'attribute'))
+
+  /** The value that the node has now is the one of the new property in the example. */
+  const create = (typed: string): Source | undefined => {
+    const line = lines.find(({ id }) => id === opened)
+    const attribute = line?.attribute === undefined ? undefined : place.node.attributes.find(({ name }) => name === line.attribute)?.value
+    const value = attribute ? (attribute.kind === 'static' ? attribute.value : '') : line ? textOf(place.node) ?? '' : textIn(place.node)?.text ?? ''
+    return newSource(place, typed, line?.use ?? (opened === 'repeat' ? 'repeat' : 'condition'), /^\s*\{/.test(value) ? '' : value)
+  }
+  const toggle = (id: string): void => {
+    problem = ''
+    opened = opened === id ? undefined : id
+  }
+  /** `path` is where the node goes. */
+  const done = (ops: Operation[] | string, path: NodePath = place.path): void => {
+    if (typeof ops === 'string') return void (problem = ops)
+    opened = undefined
+    $emit('change', { ops, path })
+  }
+  const choose = (source: Source): void => {
+    const line = lines.find(({ id }) => id === opened)
+    if (line?.use === 'text') done(connectText(place, source))
+    else if (line?.attribute !== undefined) done(connectAttribute(place, line.attribute, source))
+    else done(opened === 'repeat' ? repeat(place, source) : showIf(place, source, isNegated), [...place.path, 0])
+  }
+</script>
+
+<section class="group data" aria-label="Data">
+  <h3>Data</h3>
+  <label :if="tags.length > 0" class="value"><span>Kind</span>
+    <select :value="place.node.name" aria-label="Kind of element" @change="done([{ op: 'setTag', node: place.path, tag: $event.target.value }])">
+      <option :each="tag in tags" :key="tag" :value="tag">{{ tag }}</option>
+    </select>
+  </label>
+  <div :each="line in lines" :key="line.id" class="line">
+    <div class="value"><span>{{ line.label }}</span>
+      <button type="button" class="source" :aria-expanded="opened === line.id" :aria-label="`Connect ${line.label}`" @click="toggle(line.id)">{{ line.now || (line.use === 'flag' ? 'Always' : 'Written here') }}</button>
+    </div>
+    <SourcePicker :if="opened === line.id && sources" :label="line.label" :here="sources.here" :texts="sources.texts" :create="create" @choose="choose($event.detail)" @close="opened = undefined" />
+  </div>
+  <div :each="it in around" :key="it.path.length" class="value"><span>{{ it.kind === 'each' ? 'Repeats' : 'Only if' }}</span>
+    <span class="wrapped"><code>{{ it.text }}</code><button type="button" :aria-label="it.kind === 'each' ? 'Stop repeating' : 'Show it always'" @click="done(unwrap(place, it.path), [...it.path, ...place.path.slice(it.path.length + 1)])">×</button></span>
+  </div>
+  <div :if="canWrap" class="wraps">
+    <button :if="!around.some((it) => it.kind === 'each')" type="button" class="action" :aria-expanded="opened === 'repeat'" @click="toggle('repeat')">Repeat…</button>
+    <button :if="!around.some((it) => it.kind === 'if')" type="button" class="action" :aria-expanded="opened === 'condition'" @click="toggle('condition')">Show only if…</button>
+  </div>
+  <label :if="opened === 'condition'" class="hint"><input type="checkbox" :checked="isNegated" @change="isNegated = $event.target.checked"> When there is none, or it is not</label>
+  <SourcePicker :if="(opened === 'repeat' || opened === 'condition') && sources" :label="opened === 'repeat' ? 'Repeat' : 'Condition'" :here="sources.here" :texts="sources.texts" :create="create" @choose="choose($event.detail)" @close="opened = undefined" />
+  <p :if="problem" class="problem" role="alert">{{ problem }}</p>
+</section>
