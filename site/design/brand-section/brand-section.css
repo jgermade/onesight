@@ -10,6 +10,6 @@
 .first { background: var(--card); }
 .second { background: var(--card-strong); }
 .third { background: var(--words); }
-.sun { --ground: #f0500f; --words: #16181d; --card: #ffd9c6; --card-strong: #16181d; --card-corner: 24px; }
-.sea { --ground: #0b4f6c; --words: #ffffff; --card: #bfe6f2; --card-strong: #062f42; --card-corner: 4px; }
-.night { --ground: #2b1a3d; --words: #ffffff; --card: #f3c6e2; --card-strong: #7a1f5c; --card-corner: 44px; }
+.sun { --ground: #f5b88f; --words: #1f2d45; --card: #fef3eb; --card-strong: #1f2d45; --card-corner: 24px; }
+.sea { --ground: #345c96; --words: #ffffff; --card: #dde8f6; --card-strong: #25426d; --card-corner: 4px; }
+.night { --ground: #57506f; --words: #ffffff; --card: #e9e6f1; --card-strong: #3c3652; --card-corner: 44px; }

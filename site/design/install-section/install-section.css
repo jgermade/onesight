@@ -1,4 +1,4 @@
-.section { padding: var(--band) var(--side); background: var(--color-brand); color: var(--color-ink); }
+.section { padding: var(--band) var(--side); background: var(--color-tint); color: var(--color-text); }
 .title { margin: 0; font-size: clamp(40px, 6.2vw, 84px); font-weight: 800; letter-spacing: -0.035em; line-height: 1; text-wrap: balance; }
 .ways { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 40px 64px; margin-top: 44px; }
 .main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }

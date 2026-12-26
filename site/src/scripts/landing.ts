@@ -1,11 +1,11 @@
-/* The eye that can be edited, and the buttons that copy. The rest of the page needs no JavaScript. */
+/* The card that can be edited, and the buttons that copy. The rest of the page needs no JavaScript. */
 
 type Name = 'round' | 'space'
 
 const canvas = document.querySelector<HTMLElement>('[data-demo]')
-const eye = canvas?.querySelector<HTMLElement>('.eye')
-if (canvas && eye) {
-  const now: Record<Name, number> = { round: 64, space: 11 }
+const piece = canvas?.querySelector<HTMLElement>('.piece')
+if (canvas && piece) {
+  const now: Record<Name, number> = { round: 36, space: 32 }
   const handles = [...canvas.querySelectorAll<HTMLElement>('[data-handle]')]
 
   const set = (handle: HTMLElement, wanted: number): void => {
@@ -13,9 +13,8 @@ if (canvas && eye) {
     const value = Math.round(Math.min(Number(handle.ariaValueMax), Math.max(Number(handle.ariaValueMin), wanted)))
     now[name] = value
     handle.ariaValueNow = String(value)
-    handle.ariaValueText = `${value}%`
     canvas.style.setProperty(`--${name}`, String(value))
-    canvas.querySelector(`[data-shows=${name}]`)!.textContent = `${value}%`
+    canvas.querySelector(`[data-shows=${name}]`)!.textContent = String(value)
     canvas.dataset.used = ''
   }
 
@@ -28,8 +27,8 @@ if (canvas && eye) {
     })
     handle.addEventListener('pointermove', (event) => {
       if (!handle.hasPointerCapture(event.pointerId)) return
-      const { left, top, width } = eye.getBoundingClientRect()
-      const [x, y] = [((event.clientX - left) / width) * 100, ((event.clientY - top) / width) * 100]
+      const { left, top } = piece.getBoundingClientRect()
+      const [x, y] = [event.clientX - left, event.clientY - top]
       // The handle of the corner is on its curve, which is at 0.29 of the radius.
       set(handle, name === 'round' ? (x + y) / 2 / 0.2929 : x)
     })
@@ -40,17 +39,6 @@ if (canvas && eye) {
       event.preventDefault()
       set(handle, now[name] + step)
     })
-  }
-
-  // It looks at the pointer.
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    addEventListener('pointermove', ({ clientX, clientY }) => {
-      const { left, top, width } = eye.getBoundingClientRect()
-      const [x, y] = [clientX - left - width / 2, clientY - top - width / 2]
-      const far = Math.max(1, Math.hypot(x, y) / (width / 2))
-      canvas.style.setProperty('--x', String(x / (width / 2) / far))
-      canvas.style.setProperty('--y', String(y / (width / 2) / far))
-    }, { passive: true })
   }
 }
 

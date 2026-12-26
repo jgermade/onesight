@@ -134,7 +134,7 @@
 
 <div class="home">
   <header class="home-bar">
-    <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><path fill-rule="evenodd" d="M18 0H28V10A18 18 0 0 1 10 28H0V18A18 18 0 0 1 18 0ZM14 8.5A5.5 5.5 0 1 0 14 19.5A5.5 5.5 0 1 0 14 8.5Z" /></svg>
+    <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><path d="M6 0H22A6 6 0 0 1 28 6V22A6 6 0 0 1 22 28H6A6 6 0 0 1 0 22V6A6 6 0 0 1 6 0Z" /><path class="one" d="M18.5 5H14.5L8 10.2V14.8L13 11.2V23H18.5Z" /></svg>
     <h1>Projects</h1>
     <button :if="account?.isAdmin" type="button" class="action" @click="dialog = 'server'"><AppIcon name="server" />Server</button>
     <button :if="account" type="button" class="action" @click="dialog = 'account'"><AppIcon name="person" />{{ account.email }}</button>

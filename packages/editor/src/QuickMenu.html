@@ -89,7 +89,7 @@
   /** Draws a line around a box, which the canvas cannot select. */
   const showBox = (name: Pseudo): void => {
     const selector = activeRules(css, element, name).at(-1)?.selector ?? ownSelector(node, root) + name
-    $emit('preview', setStyle(css, selector, undefined, { outline: '3px dashed #e8490f !important', 'outline-offset': '-3px !important' }))
+    $emit('preview', setStyle(css, selector, undefined, { outline: '3px dashed #d2703a !important', 'outline-offset': '-3px !important' }))
   }
 
   /** With the color that the design has for what stands out, if its name says so. */

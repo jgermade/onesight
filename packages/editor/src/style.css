@@ -22,13 +22,13 @@
   --text: light-dark(#16181d, #eceef1);
   --muted: light-dark(#5d626d, #a2a7b2);
   /* What is chosen, and what a change will touch. */
-  --accent: light-dark(#bd3806, #ff8a5c);
-  --accent-soft: light-dark(#ffe9df, #45261a);
-  --hot: #cf4009;
+  --accent: light-dark(#345c96, #a3c2ec);
+  --accent-soft: light-dark(#e6eef8, #263752);
+  --hot: #345c96;
   --alert: light-dark(#fff1cf, #3d3014);
   --lift: 0 1px 2px light-dark(rgb(22 24 29 / 0.08), rgb(0 0 0 / 0.4)), 0 8px 24px light-dark(rgb(22 24 29 / 0.09), rgb(0 0 0 / 0.35));
   /* Drawn over the design, which is always on white. */
-  --mark: #e8490f;
+  --mark: #d2703a;
   font: 13px/1.45 Onest, system-ui, sans-serif;
   color: var(--text);
   background: var(--backdrop);
@@ -127,7 +127,8 @@ ul { list-style: none; }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .bar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; margin: 10px 10px 0; padding: 6px 10px 6px 7px; }
-.logo { flex: none; width: 28px; height: 28px; fill: #f0500f; }
+.logo { flex: none; width: 28px; height: 28px; fill: #345c96; }
+.logo .one { fill: #f5b88f; }
 .bar h1 { font-size: 15px; font-weight: 700; }
 .field { display: flex; gap: 6px; align-items: center; color: var(--muted); }
 .field select { padding: 5px 6px; border: 0; border-radius: 7px; background: var(--surface); color: var(--text); }

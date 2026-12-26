@@ -44,21 +44,22 @@ afterAll(async () => {
   server?.close()
 })
 
-it('edits the eye with the pointer and with the keyboard', async () => {
-  const corner = page.getByRole('slider', { name: 'Corner radius' })
+it('edits the card with the pointer and with the keyboard', async () => {
+  const corner = page.getByRole('slider', { name: 'Corners' })
   const { x, y, width, height } = (await corner.boundingBox())!
   await page.mouse.move(x + width / 2, y + height / 2)
   await page.mouse.down()
   await page.mouse.move(x + width / 2 + 400, y + height / 2 + 400)
   await page.mouse.up()
-  expect(await page.locator('.values').innerText()).toContain('Corners 64%')
+  expect(await page.locator('.values').innerText()).toContain('Corners 90')
   await corner.press('Home')
-  expect(await page.locator('.values').innerText()).toContain('Corners 0%')
+  expect(await page.locator('.values').innerText()).toContain('Corners 0')
   await corner.press('End')
+  expect(await page.locator('.piece .card').evaluate((card) => getComputedStyle(card).borderRadius)).toBe('90px')
   await corner.press('ArrowLeft')
-  expect(await corner.getAttribute('aria-valuenow')).toBe('63')
-  await page.getByRole('slider', { name: 'Padding' }).press('End')
-  expect(await page.locator('.values').innerText()).toContain('Space inside 30%')
+  expect(await corner.getAttribute('aria-valuenow')).toBe('89')
+  await page.getByRole('slider', { name: 'Space inside' }).press('End')
+  expect(await page.locator('.values').innerText()).toContain('Space inside 72')
 })
 
 it('copies a command', async () => {

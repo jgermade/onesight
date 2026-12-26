@@ -21,7 +21,8 @@ const whole = (address: string) => new URL(address, Astro.site ?? Astro.url).hre
     {description && <meta name="description" content={description} />}
     <link rel="canonical" href={whole(address)} />
     <meta name="color-scheme" content="light dark" />
-    <meta name="theme-color" content="#f0500f" />
+    <meta name="theme-color" content="#d7e3f2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1d2a40" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href={file('icon.svg')} />
     <meta property="og:type" content="website" />
     <meta property="og:title" content={title} />
