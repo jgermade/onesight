@@ -83,8 +83,12 @@ describe('the texts of the site', () => {
     await edit()
     await select('gran')
     await page.getByRole('button', { name: 'Emphasis', pressed: true }).click()
-    await select('Un')
-    await page.keyboard.press('Control+b')
+    // The browser tells of a selection later: a key can come before.
+    await preview('h2 [contenteditable]').evaluate((field) => {
+      getSelection()!.selectAllChildren(field)
+      getSelection()!.setBaseAndExtent(field.firstChild!, 0, field.firstChild!, 2)
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true }))
+    })
     await page.keyboard.press('Enter')
     await expect.poll(saved).toBe('<strong>Un</strong> gran equipo')
 

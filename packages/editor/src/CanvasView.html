@@ -404,6 +404,8 @@
 
   /** A text with markup that is being edited: where its tools go, and what they do. */
   let richEdit: { box: Box; marks: ReadonlySet<Mark>; toggle: (mark: Mark, address?: string) => void; focus: () => void; address: string
+    /** Looks at the selection of now: the browser tells of it later. */
+    refresh: () => void
     /** Of a text with paragraphs and lists: what its line is. */
     blocks?: { now: BlockName | undefined; set: (name: BlockName) => void } } | undefined
   /** The address that is being written for a link. */
@@ -459,6 +461,7 @@
       const { left, top, width, height } = ((hasBlocks && lineAt(range, holder)) || holder).getBoundingClientRect()
       richEdit = $raw({
         box: { left, top, width, height }, marks: new Set(around), address: markAround(range, 'a', field)?.getAttribute('href') ?? '',
+        refresh: update,
         // The selection is lost while the address is written.
         focus: () => {
           field.focus()
@@ -471,6 +474,7 @@
           update()
         },
         ...(hasBlocks && { blocks: { now: blockAt(range, holder), set: (name) => {
+          update()
           richEdit?.focus()
           setBlock(page, selection.getRangeAt(0), holder, name)
           update()
@@ -540,6 +544,7 @@
   const MARKS: readonly Mark[] = ['strong', 'em', 'a']
 
   const useMark = async (mark: Mark): Promise<void> => {
+    richEdit?.refresh()
     if (mark !== 'a') return richEdit?.toggle(mark)
     linkAddress = richEdit?.address ?? ''
     await $tick()
