@@ -23,6 +23,9 @@ use crate::code::{
 /// In an application, a link goes to its view without leaving the page.
 pub fn export(project: &CompiledProject, is_application: bool) -> Result<ExportResult, FormatError> {
     let mut result = shared_files(project);
+    if result.files.contains_key("away.ts") {
+        result.files.insert("hears.ts".into(), include_str!("react/hears.ts").into());
+    }
     for (name, model) in &project.components {
         let mut printer = Printer { component: name, is_application, warnings: &mut result.warnings, uses_fragment: false };
         let component = print_component(model, &mut printer);
@@ -64,6 +67,9 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> String {
     if has_links {
         imports.push(format!("import {{ {}useLinks }} from '../links'", if is_heard { "also, " } else { "" }));
     }
+    if code::hears_away(model) {
+        imports.push("import { hears } from '../hears'".into());
+    }
     imports.push(format!("import './{}.css'", model.name));
 
     let signature = if parameters.is_empty() { String::new() } else { format!("{}: {name}Props", print_pattern(&parameters, WIDTH - 40)) };
@@ -96,7 +102,13 @@ impl Printer<'_> {
         attributes
             .extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(|attribute| print_attribute(node, attribute)));
         attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
-        attributes.extend(node.handlers.iter().filter(|handler| link.is_none() || handler.on != "click").filter_map(|handler| self.dom_handler(node, handler)));
+        attributes.extend(
+            node.handlers
+                .iter()
+                .filter(|handler| (link.is_none() || handler.on != "click") && !code::is_away(&handler.on))
+                .filter_map(|handler| self.dom_handler(node, handler)),
+        );
+        attributes.extend(print_hears(node));
         // React warns about a controlled field that nobody listens to.
         if needs_handler(node) {
             attributes.push("onChange={() => {}}".into());
@@ -226,6 +238,27 @@ impl Printer<'_> {
             format!("{name}={{({parameter}) => {call}}}")
         })
     }
+}
+
+/// What the browser does not tell to an element, through `hears.ts`.
+fn print_hears(node: &ModelElement) -> Vec<String> {
+    let Some(mark) = code::away_mark(node) else { return Vec::new() };
+    let kind = match node.name.as_str() {
+        "select" => "HTMLSelectElement",
+        "textarea" => "HTMLTextAreaElement",
+        _ => "HTMLInputElement",
+    };
+    let print = |handler: &ModelHandler| {
+        let (parameter, value) = match &handler.argument {
+            None => ("", String::new()),
+            Some(ModelArgument::Path { path }) => ("", print_access(path)),
+            Some(ModelArgument::Value) => ("$event", format!("($event.currentTarget as {kind}).value")),
+            Some(ModelArgument::Checked) => ("$event", format!("($event.currentTarget as {kind}).checked")),
+        };
+        format!("{}: ({parameter}) => {}?.({value})", handler.on, handler_name(&handler.emit))
+    };
+    let all: Vec<String> = node.handlers.iter().filter(|handler| code::is_away(&handler.on)).map(print).collect();
+    vec![mark, format!("ref={{hears({{ {} }})}}", all.join(", "))]
 }
 
 /// A slot is an attribute, which may have several lines.

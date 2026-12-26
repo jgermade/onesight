@@ -10,6 +10,16 @@ export interface XBox { id: string }
 const person = { id: 'p1', name: 'Ana', boss: { id: 'p2', name: 'Bo', tags: ['x', 'y'] } }
 
 export const STRESS: Readonly<Record<string, ComponentSource>> = {
+  // Only the first one is seen, so the other two hear nothing.
+  'x-away': {
+    html: `<template component="x-away" props="id: string; isOff: boolean">
+      <div><p on-escape="leave(id)" on-outside="blurred()"><button type="button" on-click="inside()">in</button></p>
+        <p hidden="{isOff}" on-escape="wrong()">a</p><p class="faint" on-outside="wrong()">b</p>
+        <input value="x" on-escape="cancel($value)"><button type="button" on-click="out()">out</button></div>
+    </template>`,
+    css: `.faint { visibility: hidden }`,
+    fixtures: JSON.stringify({ default: { props: { id: 'one', isOff: true } } }),
+  },
   'x-box': {
     html: `<template component="x-box" props="tone: 'a' | 'b' = 'a'; open?: boolean; count: number = 0">
       <span class="box" data-tone="{tone}" data-open="{open}" data-count="{count}">

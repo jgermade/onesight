@@ -10,6 +10,7 @@ import vue from '@vitejs/plugin-vue'
 import { chromium, type Browser, type Page } from 'playwright'
 import { build, type PluginOption } from 'vite'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { checkMenus, menus, menusSettings } from './menus.js'
 import { exportToSite } from './rust.js'
 
 /* The same application of four views in each framework, with and without addresses, in a browser. */
@@ -95,12 +96,14 @@ const files = (framework: Framework, router: string | undefined): Record<string,
   'design/user-list/user-list.fixtures.json': fixtures({ page: 1, isSeen: false }),
   'design/not-found/not-found.html': '<template view="not-found"><p class="lost">Nothing here</p></template>',
   'design/not-found/not-found.fixtures.json': fixtures({}),
+  ...menus,
   'design/views.json': JSON.stringify({
     start: 'sign-in',
     views: {
       'sign-in': { title: 'Sign in', state: { name: '' }, on: { type: { set: 'name', to: '$value' } } },
       team: { title: { $content: 'app.yml#team' }, state: { isOpen: false, search: '' }, on: { toggleMenu: { toggle: 'isOpen' }, open: { go: 'person', with: { id: '$value' } } } },
       person: { path: '/person/{id}', params: ['id'], state: { draft: '' }, on: { write: { set: 'draft', to: '$value' } } },
+      menus: menusSettings,
       'user-list': { path: '/users/{page}', params: ['page', 'kind'], state: { isSeen: false }, on: { see: { set: 'isSeen', to: true } } },
       about: { state: { isOpen: true }, on: { toggleMenu: { toggle: 'isOpen' } } },
     },
@@ -115,7 +118,7 @@ export const find = async (text: string) => { await wait(); return people.filter
 export const one = async (id: string) => { await wait(); const found = people.find((person) => person.id === id); if (!found) throw new Error('There is no person ' + id); return { ...found } }
 export const rename = async (id: string, name: string) => { await wait(); people.find((person) => person.id === id)!.name = name }
 `,
-  [FRAMEWORKS[framework].mainFile]: `import { go } from './design/navigation'\nObject.assign(window, { goTo: (id: string) => go('person', { id }) })\n${FRAMEWORKS[framework].main(router)}`,
+  [FRAMEWORKS[framework].mainFile]: `import { go } from './design/navigation'\nObject.assign(window, { goTo: (id: string) => go('person', { id }), openMenus: () => go('menus') })\n${FRAMEWORKS[framework].main(router)}`,
   'index.html': `<!doctype html><html><head><meta charset="utf-8"></head><body><div id="app"></div><script type="module" src="/${FRAMEWORKS[framework].mainFile}"></script></body></html>`,
 })
 const code = (framework: Framework): Record<string, string> => ({
@@ -235,6 +238,13 @@ const signIn = async (): Promise<void> => {
     // As it was: the menu, the search and its result.
     expect(await app('.search').inputValue()).toBe('al')
     expect(await app('nav').count()).toBe(1)
+    expect(errors).toEqual([])
+  })
+
+  it('closes a menu with Escape, or with a click out of it', async () => {
+    await page.evaluate(() => (window as unknown as { openMenus: () => Promise<void> }).openMenus())
+    await app('.around').waitFor()
+    await checkMenus(page)
     expect(errors).toEqual([])
   })
 

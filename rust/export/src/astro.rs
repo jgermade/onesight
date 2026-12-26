@@ -32,6 +32,10 @@ pub fn export(project: &CompiledProject, is_web: bool) -> Result<ExportResult, F
         result.files.insert(format!("{name}/{name}.css"), scoped_css(model)?);
         result.warnings.extend(warnings_for(model, live.is_some()));
     }
+    let hears_away = result.files.contains_key("away.ts");
+    if live.is_none() {
+        result.files.shift_remove("away.ts");
+    }
     if live.is_some() {
         let files = [
             ("live.ts", include_str!("web/live.ts")),
@@ -39,6 +43,9 @@ pub fn export(project: &CompiledProject, is_web: bool) -> Result<ExportResult, F
             ("Shown.astro", include_str!("web/Shown.astro")),
         ];
         result.files.extend(files.map(|(name, text)| (name.to_owned(), text.to_owned())));
+        if hears_away && let Some(client) = result.files.get_mut("live.client.ts") {
+            *client = client.replacen("import type", "import './away'\nimport type", 1);
+        }
     }
     Ok(result)
 }
@@ -199,6 +206,7 @@ impl Printer<'_> {
             let given = |what: &str| format!("{{ event: '{what}' }}");
             let heard: Vec<String> =
                 node.handlers.iter().map(|handler| format!("{}: {}", quote(&handler.on), live.print_call(self.component, handler, given))).collect();
+            attributes.extend(code::away_mark(node));
             if !heard.is_empty() {
                 attributes.push(format!("data-onesight-on={{$data({{ {} }})}}", heard.join(", ")));
             }

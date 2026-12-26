@@ -214,6 +214,12 @@ second `if` with the negated condition.
 - `$value` is the current value of an `input`, `textarea` or `select`, and `$checked`
   the state of an `input`. They are valid only as an event argument.
 - `on-submit` always prevents the native submission. There are no modifiers.
+- `on-escape` and `on-outside` are not events of the browser. They say that the Escape
+  key was pressed anywhere, or that there was a click out of the element, and only
+  while the element is seen. They close a menu, whose button can be out of it:
+  `<nav hidden="{!isOpen}" on-escape="close()" on-outside="close()">`, with
+  `"close": { "set": "isOpen", "to": false }`. The button closes it too, and does not open it
+  again. They need `set` and not `toggle`, because both can happen at once. On an instance they are events of its component.
 - Event names are camelCase. The payload type is inferred; two elements emitting the
   same event must agree on it.
 

@@ -5,6 +5,7 @@ import { dirname, extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
+import { checkMenus, menus, menusSettings } from './menus.js'
 import { exportToSite } from './rust.js'
 
 /* The state and the events of the views, in a web of Astro, without a framework in the page. */
@@ -46,6 +47,7 @@ const files: Record<string, string> = {
   'design/team/team.fixtures.json': fixtures({}),
   'design/person/person.html': '<template view="person" props="name: string"><h1>{name}</h1></template>',
   'design/person/person.fixtures.json': fixtures({ name: 'Ada' }),
+  ...menus,
   'design/views.json': JSON.stringify({
     start: 'home',
     views: {
@@ -56,6 +58,7 @@ const files: Record<string, string> = {
           open: { go: 'person', with: { name: '$value' } }, find: { go: 'team', with: { q: '$value' } },
         },
       },
+      menus: menusSettings,
       team: { params: ['q'] },
       person: { path: '/team/{name}', params: ['name'] },
     },
@@ -158,5 +161,11 @@ it('gives the rest to a script of the site, or to the browser', async () => {
   // Nobody hears it now.
   await page.locator('.own button').click()
   await page.waitForURL('**/team/?')
+  expect(errors).toEqual([])
+})
+
+it('closes a menu with Escape, or with a click out of it', async () => {
+  await page.goto(`${address}menus/`)
+  await checkMenus(page)
   expect(errors).toEqual([])
 })

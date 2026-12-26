@@ -302,3 +302,37 @@ it('saves two changes of a view that are made at once', async () => {
     state: { isOpen: false, isMore: false }, on: { open: { toggle: 'isOpen' }, more: { toggle: 'isMore' } },
   })
 })
+
+it('closes a menu with Escape, or with a click out of it, with one option', async () => {
+  await mkdir(join(directory, 'users'))
+  await writeFile(join(directory, 'users/users.html'), '<template view="users" props="isMenuOpen: boolean">\n  <main><button type="button" class="menu" on-click="menu()">Menu</button><template if="isMenuOpen"><nav class="nav">Items</nav></template><p class="text">Hello</p></main>\n</template>\n')
+  await writeFile(join(directory, 'users/users.fixtures.json'), '{ "default": { "props": { "isMenuOpen": true } } }\n')
+  await writeFile(join(directory, 'views.json'), '{ "start": "users", "views": { "users": { "state": { "isMenuOpen": false }, "on": { "menu": { "toggle": "isMenuOpen" } } } } }\n')
+  await open('users')
+  const option = page.getByLabel('Close it with Escape')
+  await preview('.text').click()
+  await page.getByLabel('Where Hello goes').waitFor()
+  expect(await option.count()).toBe(0)
+  await preview('.nav').click()
+  await option.check()
+  const views = async (): Promise<unknown> => JSON.parse(await file('views.json')).views.users.on
+  await expect.poll(views).toEqual({ menu: { toggle: 'isMenuOpen' }, closeMenu: { set: 'isMenuOpen', to: false } })
+  expect(await file('users/users.html')).toContain('<nav class="nav" on-escape="closeMenu()" on-outside="closeMenu()">')
+
+  await page.getByRole('button', { name: 'Try', exact: true }).click()
+  const app = page.frameLocator('iframe[title="The app"]')
+  for (const close of [() => page.keyboard.press('Escape'), () => app.locator('.text').click(), () => app.locator('.menu').click()]) {
+    await app.locator('.menu').click()
+    await app.locator('.nav').click()
+    await page.waitForTimeout(40)
+    expect(await app.locator('.nav').count()).toBe(1)
+    await close()
+    await page.waitForTimeout(40)
+    expect(await app.locator('.nav').count()).toBe(0)
+  }
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await preview('.nav').click()
+  await option.uncheck()
+  await expect.poll(views).toEqual({ menu: { toggle: 'isMenuOpen' } })
+  expect(await file('users/users.html')).toContain('<nav class="nav">Items</nav>')
+})

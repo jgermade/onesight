@@ -2,7 +2,10 @@ import type {
   CompiledProject, ComponentModel, DataPath, ModelArgument, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode,
   NodePath, ResolvedCondition, ResolvedPath,
 } from '@onesight/core'
+import { watchAway } from './away.js'
 import { compileStatic, scopeAttribute, scopeCss, scopeValue } from '@onesight/core'
+
+export { watchAway }
 
 export interface RenderOptions {
   readonly props: Readonly<Record<string, unknown>>
@@ -56,6 +59,7 @@ export function renderComponent(
   document: Document,
 ): Element {
   const model = componentOf(project, name)
+  watchAway(document)
   const none = { component: undefined, scope: new Map(), items: new Map(), places: new Map(), slots: new Map(), emit: () => {} }
   const content = Object.entries(slots).map(([slot, html]) => {
     const nodes = compileStatic(html)
@@ -172,6 +176,8 @@ class Renderer {
     }
     if (node.link) this.link(element, node.link, frame.scope)
     for (const handler of node.handlers) this.listen(element, handler, frame)
+    const away = node.handlers.map(({ on }) => on).filter((on) => on === 'escape' || on === 'outside')
+    if (away.length > 0) element.setAttribute('data-onesight-hears', away.join(' '))
     return element
   }
 

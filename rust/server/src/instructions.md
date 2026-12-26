@@ -15,6 +15,8 @@ The format:
 - <slot></slot> and <slot name="footer">fallback</slot>, each once and never inside a list.
 - on-click="select(user.id)" emits the event "select". One argument at most: a path, $value (the
   value of a field) or $checked. Inline handlers and styles are not allowed.
+- on-escape="close()" and on-outside="close()" on a menu: Escape anywhere, or a click out of it, while it is seen. In views.json
+  the event is { "set": "isOpen", "to": false }, not a toggle.
 - A tag with a hyphen is another component: <app-button size="sm" on-press="save()">Save</app-button>.
   <template slot="footer"> inside it fills a named slot.
 - A view is a screen of the app, and nothing contains it: <template view="users" props="…">. It is as a component, but its name needs no hyphen, it

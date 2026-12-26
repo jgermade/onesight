@@ -855,8 +855,8 @@
   }
   /** A component of the brand has no links: its apps do not have the same views. */
   const linkable = derived(() => {
-    const [name, project, it] = [component.value, compiled.value?.project, inspected.value[0]]
-    return name && project && it?.node.type === 'element' && !brand.value?.components.includes(name) ? [{ key: it.key, name, project, node: it.node, path: it.row.path }] : []
+    const [name, project, source, it] = [component.value, compiled.value?.project, compiled.value?.source, inspected.value[0]]
+    return name && project && source && it?.node.type === 'element' && !brand.value?.components.includes(name) ? [{ key: it.key, name, project, source, node: it.node, path: it.row.path }] : []
   })
   const onCanvas = derived(() => {
     const [element, node] = [selectedElement.value, selectedNode.value]
@@ -1096,7 +1096,7 @@
     />
     <DataPanel :each="it in dataPlace.value" :key="it.key" :place="it.place" @change="changeData($event.detail)" />
     <LinkPanel
-      :each="it in linkable.value" :key="it.key" :project="it.project" :component="it.name" :node="it.node" :path="it.path" @change="change($event.detail)"
+      :each="it in linkable.value" :key="it.key" :project="it.project" :source="it.source" :component="it.name" :node="it.node" :path="it.path" @change="change($event.detail)"
     />
     <VariantPanel
       :each="shown in !canRemove.value && selectedRow.value?.kind === 'element' && view.value ? [view.value] : []" :key="shown.component"

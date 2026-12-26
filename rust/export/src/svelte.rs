@@ -44,6 +44,9 @@ fn print_component(model: &ComponentModel, is_application: bool) -> String {
     if has_links {
         script.push(format!("import {{ {}linkTo }} from '../links.svelte'", if is_heard { "also, " } else { "" }));
     }
+    if code::hears_away(model) {
+        script.push("import '../away'".into());
+    }
     script.push(format!("import './{}.css'", model.name));
 
     let mut members = names.print_props(model);
@@ -109,12 +112,13 @@ impl Printer<'_> {
 
     fn element(&mut self, node: &ModelElement, indent: usize) -> String {
         let link = node.link.as_ref().filter(|_| self.is_application);
-        let click = node.handlers.iter().find(|handler| handler.on == "click").map(|handler| self.dom_handler(handler));
+        let click = node.handlers.iter().find(|handler| handler.on == "click").map(|handler| self.dom_handler(node, handler));
         // Before the others, so that the ones of the design go over it.
         let mut attributes: Vec<String> = link.map(|link| print_link(link, click.as_deref())).into_iter().collect();
         attributes.extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(print_attribute));
         attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
-        attributes.extend(node.handlers.iter().filter(|handler| link.is_none() || handler.on != "click").map(|handler| self.dom_handler(handler)));
+        attributes.extend(node.handlers.iter().filter(|handler| link.is_none() || handler.on != "click").map(|handler| self.dom_handler(node, handler)));
+        attributes.extend(code::away_mark(node));
         attributes.push(scope_mark(self.component, node));
         let name = node.name.as_str();
         let open = format!("<{name}{}", print_attributes(&attributes, indent));
@@ -188,7 +192,7 @@ impl Printer<'_> {
         format!("{open}\n{}{}\n{}{close}", pad(indent + 1), lines.collect::<String>(), pad(indent))
     }
 
-    fn dom_handler(&self, ModelHandler { on, emit, argument }: &ModelHandler) -> String {
+    fn dom_handler(&self, element: &ModelElement, ModelHandler { on, emit, argument }: &ModelHandler) -> String {
         let event = self.event;
         let (parameter, value) = match argument {
             None => ("", String::new()),
@@ -197,6 +201,16 @@ impl Printer<'_> {
             Some(ModelArgument::Checked) => (event, format!("{event}.currentTarget.checked")),
         };
         let call = format!("{}?.({value})", handler_name(emit));
+        if code::is_away(on) {
+            // Its types only know the events of the browser.
+            let kind = match element.name.as_str() {
+                "select" => "HTMLSelectElement",
+                "textarea" => "HTMLTextAreaElement",
+                _ => "HTMLInputElement",
+            };
+            let parameter = if parameter.is_empty() { String::new() } else { format!("{parameter}: Event & {{ currentTarget: {kind} }}") };
+            return format!("{{...{{ on{on}: ({parameter}) => {call} }}}}");
+        }
         if on == "submit" { format!("on{on}={{({event}) => {{ {event}.preventDefault(); {call} }}}}") } else { format!("on{on}={{({parameter}) => {call}}}") }
     }
 }

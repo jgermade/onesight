@@ -40,6 +40,9 @@ fn print_component(model: &ComponentModel, is_application: bool) -> String {
     if is_application && code::elements(&model.root).iter().any(|element| element.link.is_some()) {
         script.push("import { linkTo } from '../links'".into());
     }
+    if code::hears_away(model) {
+        script.push("import '../away'".into());
+    }
 
     if !model.props.is_empty() {
         let mut defaults = String::new();
@@ -121,6 +124,7 @@ impl Printer<'_> {
             let on = if handler.on == "submit" { "submit.prevent" } else { &handler.on };
             print_handler(handler, on, Some(field_type(node)))
         }));
+        attributes.extend(code::away_mark(node));
         if let Some(rich) = node.rich_text() {
             attributes.extend([scope_mark(self.component, node), format!("v-html=\"{}\"", print_access(rich))]);
             return format!("<{name}{}></{name}>", print_attributes(&attributes, indent));

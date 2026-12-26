@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, Page as BrowserPage } from 'playwright'
 import { chromium } from 'playwright'
@@ -87,7 +87,7 @@ async function capture(target: Target, name: string, props: unknown, slots: unkn
       if (node.hasAttribute('data-c79-box')) return [...node.childNodes].map(print).join('')
       const field = node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
       const attributes = [...node.attributes]
-        .filter(({ name }) => !/^data-[vc]-/.test(name) && name !== 'selected' && !(field && ['value', 'checked'].includes(name)))
+        .filter(({ name }) => !/^data-([vc]-|onesight-)/.test(name) && name !== 'selected' && !(field && ['value', 'checked'].includes(name)))
         .map(({ name, value }) => ` ${name}=${JSON.stringify(value)}`).sort()
       const state = field ? ` [${node.value}|${node instanceof HTMLInputElement && node.checked}]` : ''
       const content = node instanceof HTMLTextAreaElement ? '' : [...node.childNodes].map(print).join('')
@@ -99,7 +99,7 @@ async function capture(target: Target, name: string, props: unknown, slots: unkn
 
   // Without its listeners, a form of Astro would leave the page.
   if (target === 'astro') return { dom, image, events: [] }
-  const log = await page.evaluate(() => {
+  const log = await page.evaluate(async () => {
     const element = document.querySelector('#app')!
     for (const button of element.querySelectorAll('button')) button.click()
     for (const field of element.querySelectorAll('input, textarea, select')) {
@@ -114,6 +114,15 @@ async function capture(target: Target, name: string, props: unknown, slots: unkn
       field.dispatchEvent(new Event('input', { bubbles: true }))
       field.dispatchEvent(new Event('change', { bubbles: true }))
       ;(field as HTMLElement).blur()
+    }
+    // What is told to who does not have the focus, after the event.
+    const later = (): Promise<void> => new Promise((done) => setTimeout(done, 5))
+    await later()
+    if (element.querySelector('[data-onesight-hears]')) {
+      document.body.click()
+      await later()
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await later()
     }
     return (window as unknown as { log: string[] }).log
   })
@@ -188,6 +197,17 @@ describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
     const direct = await capture('preview', component, props, slots)
     expect(`<l:div>${direct.dom}</>`).toBe(wrapped.dom)
   })
+})
+
+it('tells an element what happens out of it, only if it is seen', async () => {
+  const { wrapper, props } = cases.find(({ component }) => component === 'x-away')!
+  const { events } = await capture('preview', wrapper, props)
+  // The button in it is not out of it, and the other one is.
+  expect(events).toEqual(['inside: undefined', 'out: undefined', 'blurred: undefined', 'blurred: undefined', 'leave: "one"', 'cancel: "42"'])
+})
+it('has one way of telling it', async () => {
+  const read = (path: string): string => readFileSync(join(root, path), 'utf8')
+  expect(read('packages/render/src/away.ts')).toBe(read('rust/export/src/away.ts'))
 })
 
 describe('the comparison itself', () => {

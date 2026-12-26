@@ -176,6 +176,7 @@ export const load: Load = async ({ params, language, address }) => ({ person: aw
 - `await page('not-found', 'en')`, of `web.ts`, gives a view with its data to a page of the user, such as `404.astro`.
 - `state` and `on` of the views work in the page: a menu that opens, what is written in a field, or going to another page with it. The HTML says what depends on the state, and a small script,
   `live.client.ts`, does it. Only the pages with events have it, and there is no framework in them. What it cannot do: a list, a link to another view or the text of a `RichText` stay as they began.
+- `on-escape` and `on-outside` are told by `away.ts`, which every export writes only if a component has them. It is the same file as `packages/render/src/away.ts`, and a test compares them.
 - An event without an action goes to the document as `onesight:<event>`, with `{ value, set }` in its `detail`, for a script of the site. The export says which ones there are.
   A form is sent by the browser unless that script calls `preventDefault()`.
 - The export says which pages show an example, and which ones have no addresses yet.

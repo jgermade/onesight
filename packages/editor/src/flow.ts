@@ -1,5 +1,5 @@
-import type { CompiledProject, Fixture, Flow, Member, Operation, Prop, Type, ViewAction, ViewSettings } from '@onesight/core'
-import { isAssignable } from '@onesight/core'
+import type { CompiledProject, ElementNode, NodePath, Fixture, Flow, Member, ModelNode, Operation, Prop, Type, ViewAction, ViewSettings } from '@onesight/core'
+import { getAttribute, isAssignable } from '@onesight/core'
 
 /** The argument of an event, as `views.json` writes it. */
 export const EVENT_VALUE = '$value'
@@ -55,6 +55,50 @@ export function connect(project: CompiledProject, view: string, event: string, a
   const changed = !action || 'go' in action ? undefined : 'toggle' in action ? action.toggle : action.set
   const isNew = changed !== undefined && !Object.hasOwn(state, changed)
   return { op: 'setView', settings: { on: { ...others, ...(action && { [event]: action }) }, ...(isNew && { state: { ...state, [changed]: false } }) } }
+}
+
+/** The two ways of closing what is open without its button. */
+const AWAY = ['on-escape', 'on-outside'] as const
+
+/** The prop that opens the element, and its value when it is closed: from the condition around it, or from its attributes. */
+export function openedBy(project: CompiledProject, component: string, node: ElementNode, conditions: readonly string[]): { prop: string; closed: boolean } | undefined {
+  const isFlag = (name: string): boolean => project.components.get(component)?.props.some((prop) => prop.name === name && prop.type.kind === 'boolean') === true
+  const hides = (name: string): boolean => /^(hidden|aria-hidden|data-(is-)?(closed|hidden))$/.test(name)
+  const attributes = node.attributes.flatMap(({ name, value }) =>
+    (value.kind === 'expression' && (hides(name) || /^data-(is-)?(open|shown|visible|expanded)$/.test(name)) ? [{ prop: value.condition.path.join('.'), closed: value.condition.negated !== hides(name) }] : []))
+  const around = conditions.map((text) => ({ prop: text.replace(/^!/, '').trim(), closed: text.startsWith('!') }))
+  return [...around, ...attributes].find(({ prop }) => isFlag(prop))
+}
+
+/** How many elements emit an event. */
+function emittersOf(node: ModelNode, event: string): number {
+  const own = 'handlers' in node ? node.handlers.filter(({ emit }) => emit === event).length : 0
+  const inside = 'children' in node ? node.children : node.kind === 'instance' ? node.fills.flatMap(({ children }) => children) : []
+  return inside.reduce((count, child) => count + emittersOf(child, event), own)
+}
+
+export const closesAway = (node: ElementNode): boolean => AWAY.every((name) => getAttribute(node, name) !== undefined)
+
+/** Closes the element with Escape and with a click out of it, or stops doing it. */
+export function closeAway(project: CompiledProject, component: string, node: ElementNode, path: NodePath, opened: { prop: string; closed: boolean }, isOn: boolean): Operation[] {
+  const model = project.components.get(component)
+  const now = AWAY.flatMap((name) => {
+    const value = getAttribute(node, name)?.value
+    return value?.kind === 'static' ? [value.value] : []
+  })
+  const set = (value: string | null): Operation[] => AWAY.map((name) => ({ op: 'setAttr', node: path, name, value }))
+  if (!isOn) {
+    const names = [...new Set(now.map((value) => value.split('(')[0]!.trim()))]
+    // What another element emits too goes on doing the same.
+    const others = names.filter((name) => (model ? emittersOf(model.root, name) : 0) > now.filter((value) => value.split('(')[0]!.trim() === name).length)
+    const on = settingsOf(project, component).on ?? {}
+    const left = Object.fromEntries(Object.entries(on).filter(([name]) => !names.includes(name) || others.includes(name)))
+    return [...set(null), ...(Object.keys(left).length < Object.keys(on).length ? [{ op: 'setView', settings: { on: left } } as const] : [])]
+  }
+  if (now[0] !== undefined) return set(now[0])
+  const what = opened.prop.replace(/^is(?=[A-Z])/, '').replace(/(Open|Shown|Visible)$/, '')
+  const event = freeName(`close${what.charAt(0).toUpperCase()}${what.slice(1)}`, [...model?.events.keys() ?? []])
+  return [...set(`${event}()`), ...(model?.isView ? [connect(project, component, event, { set: opened.prop, to: opened.closed })] : [])]
 }
 
 export function describeAction(action: ViewAction | undefined): string {

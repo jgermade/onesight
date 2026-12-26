@@ -38,6 +38,7 @@ const TABLE_PARTS: [&str; 9] = ["caption", "colgroup", "col", "thead", "tbody", 
 pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
     let mut result = ExportResult::default();
     result.files.insert("tokens.css".into(), project.tokens.clone());
+    code::add_away(&mut result, project);
     let all_elements = project.components.values().flat_map(|model| elements(&model.root));
     let dom_events: HashSet<&str> = all_elements.flat_map(|element| element.handlers.iter().map(|handler| handler.on.as_str())).collect();
     for (name, model) in &project.components {
@@ -66,6 +67,7 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> Result<Stri
     let instances = code::instances(model);
     let imports = instances.iter().map(|name| format!("  const {} = await import('../{name}/{name}.html')\n", pascal_case(name)));
     let imports: String = imports.collect();
+    let imports = if code::hears_away(model) { format!("  await import('../away')\n{imports}") } else { imports };
     let signature = if props.is_empty() { ":setup".into() } else { format!(":setup=\"{{ {} }}\"", props.join(", ")) };
     let css = scope_css(&model.css, &model.name, &model.rich)?;
     let mut parts = vec![
@@ -180,6 +182,7 @@ impl Printer<'_> {
             let property = if handler.argument == Some(ModelArgument::Checked) { "checked" } else { "value" };
             print_handler(handler, on, &format!("$event.currentTarget.{property}"))
         }));
+        attributes.extend(code::away_mark(node));
         attributes.push(scope_mark(self.component, node));
         if let Some(rich) = node.rich_text() {
             attributes.push(format!(":html=\"{}\"", print_rich_text(rich)));

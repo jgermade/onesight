@@ -16,7 +16,7 @@
   const AppIcon = await import('./AppIcon.html')
   const { cssAt, moveFiles } = await import('./address')
   const { afterEvent, afterLink, propsOf, startVisit } = await import('./flow')
-  const { renderComponent, renderStyles } = await import('@onesight/render')
+  const { renderComponent, renderStyles, watchAway } = await import('@onesight/render')
 
   let visits: readonly Visit[] = $raw(startVisit(project, start))
   let note = ''
@@ -43,6 +43,9 @@
     const page = $self('iframe')?.contentDocument
     if (!page?.body || !project.components.has(now.view)) return
     const { body } = page
+    // Each change draws the view again, so the element that hears may be the one of before.
+    watchAway(page, () => true)
+    const visit = visits.length
     page.head.replaceChildren(...[siteStyles, renderStyles(project)].map((css) => Object.assign(page.createElement('style'), { textContent: cssAt(css) })))
     body.style.margin = `${margin ?? 24}px`
     const fixture = examples[example] ?? examples.default
@@ -53,7 +56,7 @@
     const cursor = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] as const : undefined
     const drawn = renderComponent(project, now.view, {
       props: propsOf(now, fixture), ...(fixture.slots && { slots: fixture.slots }),
-      onEvent: (event, argument) => go(afterEvent(project, visits, event, argument)),
+      onEvent: (event, argument) => { if (visits.length === visit) go(afterEvent(project, visits, event, argument)) },
       onLink: (view, params) => go(afterLink(project, visits, view, params)),
     }, document.implementation.createHTMLDocument())
     moveFiles(drawn)

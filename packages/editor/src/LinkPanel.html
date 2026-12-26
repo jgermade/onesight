@@ -1,13 +1,14 @@
 <!-- Where the selected element takes to when it is clicked. -->
-<script :setup="{ project, component, node, path }: Props" lang="ts">
-  import type { CompiledProject, ElementNode, NodePath, Operation, Prop } from '@onesight/core'
+<script :setup="{ project, source, component, node, path }: Props" lang="ts">
+  import type { CompiledProject, ElementNode, NodePath, Operation, ProjectSource, Prop } from '@onesight/core'
 
-  interface Props { project: CompiledProject; component: string; node: ElementNode; path: NodePath }
+  interface Props { project: CompiledProject; source: ProjectSource; component: string; node: ElementNode; path: NodePath }
 
   const ActionField = await import('./ActionField.html')
   const ValueField = await import('./ValueField.html')
   const { getAttribute, serialize } = await import('@onesight/core')
-  const { connect, EVENT_VALUE, freeName, isRequired, paramsOf, settingsOf, valueOf } = await import('./flow')
+  const { aroundOf } = await import('./data')
+  const { closeAway, closesAway, connect, EVENT_VALUE, openedBy, freeName, isRequired, paramsOf, settingsOf, valueOf } = await import('./flow')
 
   $: model = $raw(project.components.get(component))
   $: views = $raw([...project.components.values()].filter((other) => other.isView).map(({ name }) => name).sort())
@@ -33,6 +34,8 @@
     return given[name] ?? (value?.kind === 'static' ? value.value : value?.kind === 'expression' ? `{${value.condition.path.join('.')}}` : '')
   }
   $: isInstance = node.name.includes('-')
+  /** What opens the element, if it is a menu or alike. */
+  $: opened = $raw(isInstance ? undefined : openedBy(project, component, node, aroundOf({ source, component, path }).filter(({ kind }) => kind === 'if').map(({ text }) => text)))
   /** The events of a component that the view does not hear, so nothing can be connected to them. */
   $: unheard = $raw(!isInstance || !model?.isView ? [] : [...project.components.get(node.name)?.events ?? []].filter(([name]) => getAttribute(node, `on-${name}`) === undefined))
   const hear = (name: string, hasArgument: boolean): void => {
@@ -67,6 +70,7 @@
     given = {}
     $emit('change', ops)
   }
+  const closeIt = (isOn: boolean): void => { if (opened) emit(closeAway(project, component, node, path, opened, isOn)) }
   const choose = (view: string): void => {
     given = {}
     if (view !== '') return finish(view, paramsOf(project, view))
@@ -96,4 +100,9 @@
   </div>
   <ActionField :each="event in events" :key="event" :project="project" :view="component" :event="event" :wanted="undefined" @change="$emit('change', [connect(project, component, event, $event.detail ?? undefined)])" />
   <button :each="it in unheard" :key="it[0]" type="button" class="action" @click="hear(it[0], it[1] !== undefined)">Use its event “{{ it[0] }}”</button>
+</section>
+
+<section :if="opened !== undefined" class="group" aria-label="How it closes">
+  <h3>While it is open</h3>
+  <label class="hint"><input type="checkbox" :checked="closesAway(node)" @change="closeIt($event.target.checked)"> Close it with Escape, or with a click out of it</label>
 </section>
