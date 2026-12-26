@@ -112,6 +112,18 @@ describe('setTag', () => {
     'refuses %s as %s', (html, tag) => expect(() => run(html, tag)).toThrow())
 })
 
+describe('setProp', () => {
+  const run = (name: string, optional: boolean): string => applyOperations(
+    { types: '', tokens: '', components: { 'x-a': { html: '<template component="x-a" props="a: string; b: string = \'x\'"><p>{a}{b}</p></template>', css: '', fixtures: '{ "default": { "props": { "a": "1" } } }' } } },
+    'x-a', [{ op: 'setProp', name, optional }]).project.components['x-a']!.html
+
+  it('makes a prop optional', () => {
+    expect(run('a', true)).toContain('props="a?: string; b')
+    expect(run('a', false)).toContain('props="a: string; b')
+  })
+  it.each(['b', 'c'])('refuses it for %s', (name) => expect(() => run(name, true)).toThrow())
+})
+
 describe('setKeyframes', () => {
   const run = (css: string, name: string, frames: Extract<Operation, { op: 'setKeyframes' }>['frames']): string =>
     applyOperations({ types: '', tokens: '', components: { 'x-a': { html: '<template component="x-a"><p class="a"></p></template>', css, fixtures: '{ "default": { "props": {} } }' } } }, 'x-a', [{ op: 'setKeyframes', name, frames }]).project.components['x-a']!.css

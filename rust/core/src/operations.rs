@@ -100,6 +100,11 @@ pub enum Operation {
         #[serde(default, deserialize_with = "present")]
         fixture: Option<Value>,
     },
+    /// Whether who uses the component can leave a prop out.
+    SetProp {
+        name: String,
+        optional: bool,
+    },
     /// Takes away a prop that the markup does not use, with its values here and where the component is used.
     RemoveProp {
         name: String,
@@ -146,6 +151,7 @@ impl Operation {
             Self::SetStyle { .. } => "setStyle",
             Self::SetKeyframes { .. } => "setKeyframes",
             Self::AddProp { .. } => "addProp",
+            Self::SetProp { .. } => "setProp",
             Self::RemoveProp { .. } => "removeProp",
             Self::AddVariant { .. } => "addVariant",
             Self::SetFixture { .. } => "setFixture",
@@ -313,6 +319,16 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
         Operation::SetKeyframes { name, frames } => source.css = set_keyframes(&source.css, name, frames.as_ref())?,
         Operation::AddProp { name, kind, optional, default, fixture } => {
             add_prop(source, name, kind, optional.unwrap_or(false), default.as_ref(), fixture.as_ref())?;
+        }
+        Operation::SetProp { name, optional } => {
+            source.html = update_props(&source.html, |props| {
+                let Some(prop) = props.iter_mut().find(|prop| prop.name == *name) else { return fail(format!("There is no prop \"{name}\".")) };
+                if prop.default.is_some() {
+                    return fail(format!("\"{name}\" has a default, so it can be left out already."));
+                }
+                prop.optional = *optional;
+                Ok(())
+            })?;
         }
         Operation::AddVariant { prop, value, default, node, declarations } => {
             add_variant(source, prop, value, default.as_deref(), node.as_deref(), declarations.as_ref())?;

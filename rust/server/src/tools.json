@@ -359,6 +359,28 @@
                 "properties": {
                   "op": {
                     "type": "string",
+                    "const": "setProp"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "optional": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "op",
+                  "name",
+                  "optional"
+                ],
+                "additionalProperties": false,
+                "description": "Whether who uses the component can leave a prop out. What shows an optional one goes inside a <template if>."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
                     "const": "removeProp"
                   },
                   "name": {

@@ -57,6 +57,23 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
       more: { props: { title: 'plain {{ x }} { y }', note: '', label: '&copy; <br />', people: [{ id: 'a', bio: '<em>A</em>' }, { id: 'b', bio: 'B' }] } },
     }),
   },
+  // What a condition says that is there can go where nothing may be missing.
+  'x-sure': {
+    html: `<template component="x-sure" props="person: Person; note?: string">
+      <div>
+        <template if="note"><x-plain text="{note}"></x-plain></template>
+        <template if="person.boss"><p><x-plain text="{person.boss.name}"></x-plain></p></template>
+        <template if="person.boss.tags"><template each="tag of person.boss.tags" key="tag"><x-plain text="{tag}"></x-plain></template></template>
+      </div>
+    </template>`,
+    css: '',
+    fixtures: JSON.stringify({ default: { props: { person, note: 'n' } }, less: { props: { person: { id: 'p3', name: 'Cy' } } } }),
+  },
+  'x-plain': {
+    html: `<template component="x-plain" props="text: string"><b>{text}</b></template>`,
+    css: '',
+    fixtures: JSON.stringify({ default: { props: { text: 'x' } } }),
+  },
   'x-blocks': {
     html: `<template component="x-blocks" props="body: RichBlocks; title: RichText; more?: RichBlocks">
       <article><h2>{title}</h2><div class="body">{body}</div><section>{more}</section><p>own <em>em</em></p><ul><li>own</li></ul></article>

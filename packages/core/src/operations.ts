@@ -38,6 +38,8 @@ export type Operation =
       readonly default?: Literal | undefined
       readonly fixture?: unknown
     }
+  /** Whether who uses the component can leave a prop out. */
+  | { readonly op: 'setProp'; readonly name: string; readonly optional: boolean }
   /** Takes away a prop that the markup does not use, with its values here and where the component is used. */
   | { readonly op: 'removeProp'; readonly name: string }
   /**

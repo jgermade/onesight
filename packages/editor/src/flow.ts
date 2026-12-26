@@ -7,6 +7,10 @@ export const EVENT_VALUE = '$value'
 export const settingsOf = (project: CompiledProject, view: string): ViewSettings => project.views.views[view] ?? {}
 /** Whether the markup says the name of a prop, besides its declaration. */
 export const usesProp = (html: string, name: string): boolean => new RegExp(`(?:[{("!]| of )${name}(?![\\w-])`).test(html.replace(/ props="[^"]*"/, ''))
+/** How many times the markup says the name of a prop, or a path in it. */
+export const countUses = (html: string, name: string): number =>
+  [...html.replace(/ props="[^"]*"/, '').matchAll(new RegExp(`(?:[{("!]| of )${name.replaceAll('.', '\\.')}(?![\\w-])`, 'g'))].length
+
 export const isRequired = (prop: Prop): boolean => !prop.optional && prop.default === undefined
 
 export function printType(type: Type): string {

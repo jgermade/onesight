@@ -43,7 +43,7 @@
   const { connect: connectEvent, freeName, goTo, missingIn } = await import('./flow')
   const { withNewProps } = await import('./data')
   const { startOf } = await import('./names')
-  const { componentItems, layoutItems, pastedItem } = await import('./palette')
+  const { componentItem, componentItems, layoutItems, pastedItem } = await import('./palette')
   const { canHold, countChildren, dragged, endDrag, insertedIn, inText, movedPath, place, targetOf } = await import('./place')
   const { useProject } = await import('./project')
   const { freeClass, keyOf, queryFor } = await import('./rules')
@@ -505,8 +505,9 @@
   }
 
   /** Inserts or moves something, and selects it where it ends up. */
-  const put = async (item: Dragged, target: Target): Promise<void> => {
+  const put = async (chosen: Dragged, target: Target): Promise<void> => {
     const name = component.value
+    const item = chosen.isComponent && name && source.value && compiled.value ? componentItem(source.value, compiled.value.project, name, chosen.tag) : chosen
     const path = item.path ? movedPath(item.path, target) : [...target.parent, target.index]
     if (!name || !path) return
     const done = await apply(name, [...item.before ?? [], item.path

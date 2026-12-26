@@ -1,6 +1,6 @@
 import type { CompiledProject, ElementNode, Fixture, NodePath, Operation, ProjectSource } from '@onesight/core'
 import { BOOLEAN_ATTRIBUTES, getAttribute, indexedChildren, nodeAt, readContent, readFixtures, serialize } from '@onesight/core'
-import { freeName, printType } from './flow.js'
+import { countUses, freeName, printType } from './flow.js'
 import { rootOf, textOf } from './tree.js'
 
 /** Something that a node can show: a value that the component already has, or a text of the site that it does not have yet. */
@@ -16,19 +16,19 @@ export interface Source {
   /** A property that does not exist yet, with the value that the node has now. */
   readonly isNew?: boolean
 }
-export type Use = 'text' | 'attribute' | 'flag' | 'repeat' | 'condition'
+export type Use = 'text' | 'more' | 'section' | 'attribute' | 'flag' | 'repeat' | 'condition'
 
 const NAME = /^[A-Za-z_]\w*$/
 const DEPTH = 5
 
 const TYPES = /export interface (\w+) \{([^}]*)\}/g
-type Members = Readonly<Record<string, string>>
+export type Members = Readonly<Record<string, string>>
 /** The shared types, as `setType` takes them. */
 export const membersOf = (types: string): Map<string, Members> => new Map([...types.matchAll(TYPES)].map(([, name, body]) =>
   [name!, Object.fromEntries([...body!.matchAll(/^\s*(\w+\??)\s*:\s*(.+?);?\s*$/gm)].map(([, key, type]) => [key!, type!]))]))
 
 const capitalize = (word: string): string => word.charAt(0).toUpperCase() + word.slice(1)
-const camel = (text: string): string => text.split(/[^A-Za-z0-9]+/).filter(Boolean).map((word, index) => (index ? capitalize(word) : word.charAt(0).toLowerCase() + word.slice(1))).join('')
+export const camel = (text: string): string => text.split(/[^A-Za-z0-9]+/).filter(Boolean).map((word, index) => (index ? capitalize(word) : word.charAt(0).toLowerCase() + word.slice(1))).join('')
 /** The name of one thing of a list: `facts` → `fact`. */
 const IRREGULAR: Record<string, string> = { people: 'person', children: 'child', men: 'man', women: 'woman' }
 export function singular(name: string): string {
@@ -38,14 +38,28 @@ export function singular(name: string): string {
   return /[^s]s$/i.test(name) ? name.slice(0, -1) : 'item'
 }
 
-const shorten = (value: unknown): string => {
-  const text = typeof value === 'string' ? value.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() : Array.isArray(value) ? `${value.length} items` : value === undefined || typeof value === 'object' ? '' : String(value)
+/** The first text in something, to recognize it. */
+export function firstText(value: unknown): string {
+  if (typeof value === 'string') return value.replace(/<[^>]*>/g, '')
+  if (value === null || typeof value !== 'object') return ''
+  for (const one of Object.values(value)) {
+    const found = firstText(one)
+    if (found) return found
+  }
+  return ''
+}
+
+/** `pages/team-page.yml` → `teamPage`. */
+export const fileOf = (file: string): string => camel(file.replace(/^.*\//, '').replace(/\.\w+$/, ''))
+
+export const shorten = (value: unknown): string => {
+  const text = typeof value === 'string' ? value.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim() : Array.isArray(value) ? `${value.length} items` : firstText(value) || (value === undefined || value === null || typeof value === 'object' ? '' : String(value))
   return text.length > 60 ? `${text.slice(0, 59)}…` : text
 }
 
 /* What the component has where the node is. */
 
-interface Known { readonly path: string; readonly type: string; readonly optional: boolean; readonly value: unknown }
+export interface Known { readonly path: string; readonly type: string; readonly optional: boolean; readonly value: unknown }
 
 /** The names that can be used in a node: the props, and the variables of the lists around it. */
 export function scopeAt(project: CompiledProject, html: string, component: string, path: NodePath, example: Fixture | undefined): Known[] {
@@ -75,7 +89,7 @@ function find(scope: readonly Known[], types: Map<string, Members>, path: string
   return rest.reduce<Known | undefined>((known, name) => known && step(known, types, name), scope.findLast((known) => known.path === first))
 }
 
-function* everyKnown(scope: readonly Known[], types: Map<string, Members>, depth = 0): Generator<Known> {
+export function* everyKnown(scope: readonly Known[], types: Map<string, Members>, depth = 0): Generator<Known> {
   for (const known of scope) {
     yield known
     const members = types.get(known.type)
@@ -83,19 +97,19 @@ function* everyKnown(scope: readonly Known[], types: Map<string, Members>, depth
   }
 }
 
-const kindOfType = (type: string): Source['kind'] =>
+export const kindOfType = (type: string): Source['kind'] =>
   (type.endsWith('[]') ? 'list' : type === 'RichText' ? 'rich' : type === 'RichBlocks' ? 'blocks' : type === 'boolean' ? 'boolean' : type === 'string' || type === 'number' || type.includes("'") ? 'text' : 'object')
 
 /* The texts of the site. */
 
 const BLOCKS = /<(?:p|h[2-4]|ul|ol|li|blockquote|pre|dl)\b/i
-const kindOfValue = (value: unknown): Source['kind'] => {
+export const kindOfValue = (value: unknown): Source['kind'] => {
   if (Array.isArray(value)) return 'list'
   if (typeof value === 'string') return BLOCKS.test(value) ? 'blocks' : /<[a-z]/i.test(value) ? 'rich' : 'text'
   return typeof value === 'number' ? 'text' : typeof value === 'boolean' ? 'boolean' : 'object'
 }
 
-function* everyText(value: unknown, file: string, key: readonly string[] = []): Generator<Source> {
+export function* everyText(value: unknown, file: string, key: readonly string[] = []): Generator<Source> {
   if (value === null || value === undefined) return
   const kind = kindOfValue(value)
   if (key.length > 0) yield { key: `${file}#${key.join('.')}`, label: key.join('.'), file, kind, sample: shorten(value), optional: false }
@@ -106,6 +120,8 @@ function* everyText(value: unknown, file: string, key: readonly string[] = []): 
 
 const fits: Readonly<Record<Use, (source: Source) => boolean>> = {
   text: ({ kind }) => kind === 'text' || kind === 'rich' || kind === 'blocks',
+  more: ({ kind }) => kind === 'text',
+  section: ({ kind }) => kind === 'object',
   attribute: ({ kind }) => kind === 'text',
   flag: ({ kind }) => kind === 'boolean',
   repeat: ({ kind }) => kind === 'list',
@@ -135,6 +151,14 @@ export function textsOf({ content }: ProjectSource, language = content?.language
   return Object.entries(files).flatMap(([file, value]) => [...everyText(value, file)])
 }
 
+/** Each file as a whole, as one more part. */
+const filesOfTexts = ({ content }: ProjectSource, language = content?.languages[0]): Source[] =>
+  Object.entries(language === undefined ? {} : content?.files[language] ?? {}).filter(([, value]) => kindOfValue(value) === 'object')
+    .map(([file, value]) => ({ key: file, label: fileOf(file), file, kind: 'object', sample: shorten(value), optional: false }))
+
+/** The keys to a text of the site. */
+export const keyOfText = ({ key }: Source): string[] => key.split('#')[1]?.split('.') ?? []
+
 /** What the node can show, first what the component has. */
 export function sourcesFor(place: Place, use: Use): { here: Source[]; texts: Source[] } {
   const { project, component, path, example, source } = place
@@ -143,12 +167,14 @@ export function sourcesFor(place: Place, use: Use): { here: Source[]; texts: Sou
   const had = [...taken(place).keys()]
   const isHad = (key: string): boolean => had.some((reference) => key === reference || key.startsWith(reference.includes('#') ? `${reference}.` : `${reference}#`))
   // A condition of a text that is always there says nothing.
-  const texts = use === 'condition' ? [] : textsOf(source, place.language).filter((text) => fits[use](text) && !isHad(text.key))
-  return { here, texts }
+  const texts = use === 'condition' ? [] : [...use === 'section' ? filesOfTexts(source, place.language) : [], ...textsOf(source, place.language)].filter((text) => fits[use](text) && !isHad(text.key))
+  return { here: use === 'section' ? [] : here, texts }
 }
 
-/** The type of the values that a text has in each language, and the types that it needs. */
-export function typeOfValues(values: readonly unknown[], name: string, types: Map<string, Members>): { type: string; ops: Operation[] } | undefined {
+/** The type of the values that a text has in each language, and the types that it needs. `wanted` has the ones that are known, by their key inside. */
+export function typeOfValues(values: readonly unknown[], name: string, types: Map<string, Members>, wanted?: ReadonlyMap<string, string>, key = ''): { type: string; ops: Operation[] } | undefined {
+  const known = wanted?.get(key)
+  if (known !== undefined) return { type: known, ops: [] }
   const kinds = new Set(values.map(kindOfValue))
   if (values.length === 0) return undefined
   if (kinds.has('list')) {
@@ -168,7 +194,7 @@ export function typeOfValues(values: readonly unknown[], name: string, types: Ma
   const ops: Operation[] = []
   for (const member of new Set(objects.flatMap((object) => Object.keys(object)))) {
     const present = objects.filter((object) => object[member] !== undefined && object[member] !== null).map((object) => object[member])
-    const inside = NAME.test(member) ? typeOfValues(present, member, types) : undefined
+    const inside = NAME.test(member) ? typeOfValues(present, member, types, wanted, key === '' ? member : `${key}.${member}`) : undefined
     if (!inside) return undefined
     ops.push(...inside.ops)
     members[present.length < objects.length ? `${member}?` : member] = inside.type
@@ -207,15 +233,16 @@ function bring(place: Place, source: Source): { path: string; type: string; valu
     const known = find(scope, types, source.key)
     return known ? { path: known.path, type: known.type, value: known.value, ops: [] } : `There is no "${source.key}" here.`
   }
-  const key = source.label.split('.')
+  const key = keyOfText(source)
+  const word = key.at(-1) ?? fileOf(source.file)
   const values = content!.languages.map((language) => {
     try { return readContent({ file: source.file!, key }, content, language) } catch { return undefined }
   })
   const without = content!.languages.filter((_, index) => values[index] === undefined)
   if (without.length > 0) return `It is not in ${without.join(', ')}.`
-  const found = typeOfValues(values, key.at(-1)!, types)
+  const found = typeOfValues(values, word, types)
   if (!found) return 'Its values are not all of the same kind.'
-  const name = freeName(camel(key.at(-1)!), scope.map((known) => known.path))
+  const name = freeName(camel(word), scope.map((known) => known.path))
   const shown = values[Math.max(0, content!.languages.indexOf(place.language ?? ''))]
   return { path: name, type: found.type, value: shown, ops: [...found.ops, { op: 'addProp', name, type: found.type, fixture: { $content: source.key } }] }
 }
@@ -227,6 +254,18 @@ export function connectText(place: Place, source: Source): Operation[] | string 
   const isBox = ['div', 'section', 'article', 'li', 'dd', 'td', 'blockquote', 'aside', 'main'].includes(place.node.name)
   const tag: Operation[] = brought.type === 'RichBlocks' && !isBox ? [{ op: 'setTag', node: place.path, tag: 'div' }] : []
   return [...brought.ops, ...tag, { op: 'setText', node: place.path, text: `{${brought.path}}` }]
+}
+/** One more thing in a line that already says something: `{city}, {country}`. */
+export function addText(place: Place, source: Source): Operation[] | string {
+  const brought = bring(place, source)
+  if (typeof brought === 'string') return brought
+  const now = textOf(place.node) ?? ''
+  return [...brought.ops, { op: 'setText', node: place.path, text: `${now}${now === '' ? '' : ' '}{${brought.path}}` }]
+}
+/** A prop with a whole part of the texts of the site, such as all the ones of a header. */
+export function addSection(place: Place, source: Source): Operation[] | string {
+  const brought = bring(place, source)
+  return typeof brought === 'string' ? brought : brought.ops
 }
 export function connectAttribute(place: Place, name: string, source: Source): Operation[] | string {
   const brought = bring(place, source)
@@ -319,17 +358,35 @@ export function newSource(place: Place, typed: string, use: Use, value: string):
     if (!owner || !types.has(owner.type) || !NAME.test(member) || use === 'repeat' || step(owner, types, member)) return undefined
     return { key: typed.trim(), label: typed.trim(), kind: use === 'condition' || use === 'flag' ? 'boolean' : 'text', sample: '', optional: true, isNew: true }
   }
+  if (use === 'section') return undefined
   const key = /\s/.test(typed.trim()) ? camel(typed) : typed.trim()
   if (!NAME.test(key) || project.components.get(component)?.props.some(({ name }) => name === key)) return undefined
   const isFlag = use === 'condition' || use === 'flag'
   return { key, label: key, kind: use === 'repeat' ? 'list' : isFlag ? 'boolean' : 'text', sample: isFlag ? '' : value || key, optional: false, isNew: true }
 }
 
+/** What is only shown when there is one can be missing, unless something else in the component needs it. */
+function canBeMissing(place: Place, { key, kind, optional, isNew }: Source): Operation[] {
+  const { project, component, source: { components }, path, example, node } = place
+  if (isNew || optional || kind === 'boolean' || kind === 'list') return []
+  const html = components[component]!.html
+  if (countUses(html, key) !== countUses(serialize([node]), key)) return []
+  const [holder, member] = split(key)
+  if (holder === undefined || member === undefined) {
+    return project.components.get(component)?.props.some(({ name, default: first }) => name === key && first === undefined) ? [{ op: 'setProp', name: key, optional: true }] : []
+  }
+  const types = membersOf(project.types)
+  const owner = find(scopeAt(project, html, component, path, example), types, holder)
+  const members = owner && types.get(owner.type)
+  if (!members || !Object.hasOwn(members, member)) return []
+  return [{ op: 'setType', name: owner.type, members: Object.fromEntries(Object.entries(members).map(([name, type]) => [name === member ? `${name}?` : name, type])) }]
+}
+
 export function showIf(place: Place, source: Source, isNegated: boolean): Operation[] | string {
   const brought = bring(place, source)
   if (typeof brought === 'string') return brought
   const path = source.kind === 'list' ? `${source.key}.length` : source.key
-  return [...brought.ops, ...replace(place, `<template if="${isNegated ? '!' : ''}${path}">${indented(place.node)}</template>`)]
+  return [...brought.ops, ...(isNegated ? [] : canBeMissing(place, source)), ...replace(place, `<template if="${isNegated ? '!' : ''}${path}">${indented(place.node)}</template>`)]
 }
 
 /** What is around the node alone: that it is repeated, or shown only sometimes. */

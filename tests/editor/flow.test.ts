@@ -2,7 +2,7 @@ import { compileProject } from '@onesight/core'
 import type { CompiledProject } from '@onesight/core'
 import { describe, expect, it } from 'vitest'
 import { afterEvent, afterLink, arrowsOf, connect, goTo, mapOf, missingIn, propsOf, startVisit, valueOf } from '../../packages/editor/src/flow.js'
-import { componentItems } from '../../packages/editor/src/palette.js'
+import { componentItem, componentItems } from '../../packages/editor/src/palette.js'
 
 const view = (name: string, props: string, inside: string, example: object) =>
   ({ html: `<template view="${name}" props="${props}"><main>${inside}</main></template>`, css: '', fixtures: JSON.stringify({ default: { props: example } }) })
@@ -72,8 +72,8 @@ it('connects an event, with its argument for the param that it can be', () => {
 })
 
 it('brings the data of a component to the view where it goes, with names that are free', () => {
-  const list = componentItems(source, project, 'lost').find(({ tag }) => tag === 'user-list')!
-  expect(list.html).toBe('<user-list users="{userListUsers}" title="Title" on-select="select($value)"></user-list>')
+  const list = componentItem(source, project, 'lost', 'user-list')
+  expect(list.html).toBe('<user-list users="{userListUsers}" title="T" on-select="select($value)"></user-list>')
   expect(list.before).toEqual([{ op: 'addProp', name: 'userListUsers', type: 'User[]', fixture: [{ id: '7' }] }])
   // A component asks for its data, as before.
   expect(componentItems(source, project, 'x-none').find(({ tag }) => tag === 'user-list')!.problem).toContain('It needs data')

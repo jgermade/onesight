@@ -53,6 +53,9 @@ describe('valid components', () => {
     '<x-child label="{user.name}" size="m" count="{n}" open on-pick="picked($value)" on-leave="left()">Text</x-child>',
     '<x-child label="a" count="3" open="true"><template slot="icon">{user.name}</template></x-child>',
     '<x-child label="a"><slot name="inner"></slot></x-child>',
+    '<template if="opt"><x-child label="{opt}"></x-child><p><x-child label="{opt}"></x-child></p></template>',
+    '<template if="user.boss"><x-child label="{user.boss.name}"></x-child></template>',
+    '<template if="user.boss.nick"><x-child label="{user.boss.name}"><i>x</i></x-child></template>',
     '<!-- note --><slot>{user.name}</slot>',
   ])('%s', (body) => expect(codes(wrap(body))).toEqual([]))
 })
@@ -108,6 +111,11 @@ describe('invalid components', () => {
     ['unknown-prop', '<x-child label="a" class="b"></x-child>'],
     ['invalid-prop', '<x-child label="{n}"></x-child>'],
     ['invalid-prop', '<x-child label="{opt}"></x-child>'],
+    ['invalid-prop', '<template if="!opt"><x-child label="{opt}"></x-child></template>'],
+    ['invalid-prop', '<template if="user.boss"><x-child label="{user.boss.nick}"></x-child></template>'],
+    ['invalid-prop', '<template if="opt"><x-child label="a"><x-child label="{opt}"></x-child></x-child></template>'],
+    ['invalid-prop', '<template if="n"><x-child label="{opt}"></x-child></template>'],
+    ['invalid-prop', '<template if="opt"><template each="u of users" key="u.id"><x-child label="{opt}"></x-child></template></template>'],
     ['invalid-prop', '<x-child label="a" size="xl"></x-child>'],
     ['invalid-prop', '<x-child label="a" size="{user.name}"></x-child>'],
     ['invalid-prop', '<x-child label="a" count="many"></x-child>'],

@@ -183,6 +183,10 @@ only its initial state.
 `<template if="condition">…</template>`. There is no `else` in this version: write a
 second `if` with the negated condition.
 
+Inside, what the condition names is there: `if="user.phone"` lets `{user.phone}` be given to a
+prop that is required. Not in a list, in an event or in what fills a slot, which the code of some
+targets runs later: put the condition there.
+
 ## Lists
 
 `<template each="item of path" key="item.id">…</template>`

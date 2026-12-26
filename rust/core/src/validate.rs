@@ -298,6 +298,8 @@ impl<'a> ProjectChecker<'a> {
 #[derive(Clone)]
 struct Context {
     scope: Rc<Members>,
+    /// What the conditions around say that is there.
+    present: Rc<Vec<Vec<String>>>,
     inside_each: bool,
     inside_drawing: bool,
 }
@@ -376,7 +378,7 @@ impl ComponentChecker<'_, '_> {
         // A prop with a default is never missing inside the component.
         let scope = props.iter().map(|prop| (prop.name.clone(), Member { kind: prop.kind.clone(), optional: prop.optional })).collect();
         self.signature.props = props.into_iter().map(|prop| (prop.name.clone(), prop)).collect();
-        self.visit_all(&root.children, &Context { scope: Rc::new(scope), inside_each: false, inside_drawing: false });
+        self.visit_all(&root.children, &Context { scope: Rc::new(scope), present: Rc::default(), inside_each: false, inside_drawing: false });
 
         if is_view && !self.signature.slots.is_empty() {
             self.report("slot-in-view", "A view has no slots: nothing contains it.", root.span);
@@ -449,7 +451,11 @@ impl ComponentChecker<'_, '_> {
             Meaning::Fill(_) => self.report("misplaced-fill", "<template slot> must be a direct child of a component instance.", element.span),
             Meaning::If(condition) => {
                 self.type_of_condition(&condition, context, element.span);
-                self.visit_all(&element.children, context);
+                let mut present = Vec::clone(&context.present);
+                if !condition.negated {
+                    present.push(condition.path);
+                }
+                self.visit_all(&element.children, &Context { present: Rc::new(present), ..context.clone() });
             }
             Meaning::Each { each, key } => {
                 let list = self.type_of_path(&each.path, context, element.span);
@@ -470,7 +476,7 @@ impl ComponentChecker<'_, '_> {
                 let Some(Member { kind: Type::Array { of }, .. }) = list else { return };
                 let mut scope = Members::clone(&context.scope);
                 scope.insert(variable.clone(), Member { kind: *of, optional: false });
-                let inner = Context { scope: Rc::new(scope), inside_each: true, ..context.clone() };
+                let inner = Context { scope: Rc::new(scope), present: Rc::default(), inside_each: true, ..context.clone() };
                 if let Some(key) = self.type_of_path(&key, &inner, element.span)
                     && (key.optional || !is_printable(&key.kind))
                 {
@@ -598,6 +604,8 @@ impl ComponentChecker<'_, '_> {
     }
 
     fn check_handler(&mut self, attribute: &Attribute, context: &Context, source: &str, values: &EventValues) -> Result<(), FormatError> {
+        // It runs later, when what was there may no longer be.
+        let context = &Context { present: Rc::default(), ..context.clone() };
         let Attribute { name, span, .. } = attribute;
         if source.is_empty() {
             self.report("invalid-handler", "The event name is missing.", *span);
@@ -654,6 +662,8 @@ impl ComponentChecker<'_, '_> {
             Lookup::Invalid => None,
         };
         let target = target.as_deref();
+        // A function in the code of some frameworks, where TypeScript does not know what was there.
+        let filling = Context { present: Rc::default(), ..context.clone() };
 
         for attribute in &element.attributes {
             let Some(event) = attribute.name.strip_prefix("on-") else {
@@ -683,7 +693,7 @@ impl ComponentChecker<'_, '_> {
                     self.report("unknown-slot", format!("\"{name}\" has no default slot."), child.span());
                     filled.insert(DEFAULT_SLOT.into());
                 }
-                self.visit(child, context);
+                self.visit(child, &filling);
                 continue;
             };
             let Some(Meaning::Fill(slot)) = self.attempt(meaning_of(fill)) else { continue };
@@ -694,7 +704,7 @@ impl ComponentChecker<'_, '_> {
                 self.report("duplicate-fill", format!("Slot \"{slot}\" is filled twice."), fill.span);
             }
             filled.insert(slot);
-            self.visit_all(&fill.children, context);
+            self.visit_all(&fill.children, &filling);
         }
     }
 
@@ -732,8 +742,28 @@ impl ComponentChecker<'_, '_> {
         if condition.negated { required(Type::Boolean) } else { Some(found) }
     }
 
+    /// Without what a condition around it says that is there: `if="user.phone"` is about `user` too.
+    fn narrowed(&self, path: &[String], found: Member, context: &Context) -> Member {
+        // As far as something that is there goes, all is.
+        let shared = |known: &Vec<String>| known.iter().zip(path).take_while(|(one, other)| one == other).count();
+        let steps = context.present.iter().map(shared).max().unwrap_or(0);
+        if !found.optional || steps == path.len() {
+            return Member { optional: false, ..found };
+        }
+        if steps == 0 {
+            return found;
+        }
+        resolve_path(&path[..steps], &context.scope, self.types)
+            .and_then(|start| {
+                let scope = Members::from_iter([(path[0].clone(), Member { optional: false, ..start })]);
+                let rest: Vec<String> = path[..1].iter().chain(&path[steps..]).cloned().collect();
+                resolve_path(&rest, &scope, self.types)
+            })
+            .unwrap_or(found)
+    }
+
     fn type_of_path(&mut self, path: &[String], context: &Context, span: Option<Span>) -> Option<Member> {
-        let found = resolve_path(path, &context.scope, self.types);
+        let found = resolve_path(path, &context.scope, self.types).map(|found| self.narrowed(path, found, context));
         // An undeclared type was already reported on its prop.
         let is_undeclared = context.scope.get(&path[0]).is_some_and(|start| unknown_type(&start.kind, self.types).is_some());
         if found.is_none() && !is_undeclared {

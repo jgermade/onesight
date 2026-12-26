@@ -2,41 +2,71 @@
 <script :setup="{ place }: { place: Place }" lang="ts">
   import type { NodePath, Operation } from '@onesight/core'
   import type { Place, Source, Use } from './data'
+  import type { Section } from './sections'
 
   const SourcePicker = await import('./SourcePicker.html')
-  const { aroundOf, connectAttribute, connectText, newSource, repeat, showIf, sourcesFor, tagsFor, textIn, unwrap } = await import('./data')
+  const { addSection, addText, aroundOf, connectAttribute, connectText, keyOfText, newSource, repeat, showIf, sourcesFor, tagsFor, textIn, unwrap } = await import('./data')
+  const { choicesFor, connectProp, isGroup, keyText, sectionsOf, sourcesOfType, take } = await import('./sections')
   const { textOf } = await import('./tree')
 
-  interface Line { id: string; use: Use; label: string; now: string; attribute?: string }
+  interface Line { id: string; use: Use; label: string; now: string; attribute?: string; isMissing?: boolean }
   let opened: string | undefined
   let isNegated = false
   let problem = ''
 
   $: tags = $raw(tagsFor(place.node))
   $: around = $raw(aroundOf(place))
+  $: signature = $raw(place.node.name.includes('-') ? place.project.components.get(place.node.name)?.props : undefined)
+  $: sections = $raw(signature ? sectionsOf(place, place.node.name, place.node).filter(isGroup) : [])
   $: canWrap = place.path.length > 1
   const CONNECTED = new Set(['alt', 'href', 'src', 'title', 'aria-label', 'placeholder', 'value', 'id', 'srcset', 'width', 'height', 'datetime'])
   const FLAGS = new Set(['open', 'disabled', 'checked', 'hidden', 'required'])
+  $: hasTexts = place.source.content !== undefined
   const linesOf = ({ node }: Place): Line[] => {
     const text = node.name.includes('-') || node.children.length === 0 && ['img', 'input'].includes(node.name) ? undefined : textOf(node)
     const isEmpty = node.children.length === 0 && tags.length > 0
     const lines: Line[] = text !== undefined || isEmpty ? [{ id: 'text', use: 'text', label: 'Text', now: /^\s*\{[^}]+\}\s*$/.test(text ?? '') ? text!.trim().slice(1, -1) : '' }] : []
+    if (text !== undefined && text !== '' && !lines[0]!.now) lines.push({ id: 'more', use: 'more', label: 'And more', now: '' })
+    if (signature) {
+      for (const { name } of signature) {
+        const value = node.attributes.find((attribute) => attribute.name === name)?.value
+        const now = value?.kind === 'expression' ? `${value.condition.negated ? '!' : ''}${value.condition.path.join('.')}` : ''
+        lines.push({ id: `attribute ${name}`, use: 'attribute', label: name, attribute: name, now, isMissing: value === undefined })
+      }
+      return lines
+    }
     for (const { name, value } of node.attributes) {
-      const isFlag = FLAGS.has(name) && !node.name.includes('-')
-      if (!CONNECTED.has(name) && !isFlag && !node.name.includes('-') || name.startsWith('on-')) continue
+      const isFlag = FLAGS.has(name)
+      if (!CONNECTED.has(name) && !isFlag || name.startsWith('on-')) continue
       lines.push({ id: `attribute ${name}`, use: isFlag ? 'flag' : 'attribute', label: name, attribute: name, now: value.kind === 'expression' ? value.condition.path.join('.') : '' })
     }
     return lines
   }
   $: lines = $raw(linesOf(place))
-  $: sources = $raw(opened === undefined ? undefined : sourcesFor(place, opened === 'repeat' ? 'repeat' : opened === 'condition' ? 'condition' : opened === 'text' ? 'text' : lines.find(({ id }) => id === opened)?.use ?? 'attribute'))
+  const typeOf = (prop: string | undefined) => signature?.find(({ name }) => name === prop)?.type
+  const sourcesOf = (id: string) => {
+    if (id === 'repeat' || id === 'condition' || id === 'section') return sourcesFor(place, id)
+    const line = lines.find((one) => one.id === id)
+    const type = typeOf(line?.attribute)
+    return type ? sourcesOfType(place, type) : sourcesFor(place, line?.use ?? 'attribute')
+  }
+  $: sources = $raw(opened === undefined || opened.startsWith('texts ') ? undefined : sourcesOf(opened))
+  const choicesOf = (section: Section) => choicesFor(place, section, place.language)
+  const takeAll = (section: Section, source: Source): void => {
+    const taken = take(place, place.node.name, section, source.file!, keyOfText(source), place.path, place.node)
+    done(taken?.before ?? 'It does not have the same texts.')
+  }
 
   /** The value that the node has now is the one of the new property in the example. */
   const create = (typed: string): Source | undefined => {
+    if (opened === 'section') return undefined
     const line = lines.find(({ id }) => id === opened)
+    const type = typeOf(line?.attribute)
+    if (type && !['string', 'boolean'].includes(type.kind)) return undefined
     const attribute = line?.attribute === undefined ? undefined : place.node.attributes.find(({ name }) => name === line.attribute)?.value
+    if (line?.use === 'more') return newSource(place, typed, 'text', typed)
     const value = attribute ? (attribute.kind === 'static' ? attribute.value : '') : line ? textOf(place.node) ?? '' : textIn(place.node)?.text ?? ''
-    return newSource(place, typed, line?.use ?? (opened === 'repeat' ? 'repeat' : 'condition'), /^\s*\{/.test(value) ? '' : value)
+    return newSource(place, typed, type?.kind === 'boolean' ? 'flag' : line?.use ?? (opened === 'repeat' ? 'repeat' : 'condition'), /^\s*\{/.test(value) ? '' : value)
   }
   const toggle = (id: string): void => {
     problem = ''
@@ -50,7 +80,11 @@
   }
   const choose = (source: Source): void => {
     const line = lines.find(({ id }) => id === opened)
-    if (line?.use === 'text') done(connectText(place, source))
+    const type = typeOf(line?.attribute)
+    if (opened === 'section') done(addSection(place, source))
+    else if (line?.use === 'more') done(addText(place, source))
+    else if (type) done(connectProp(place, line!.attribute!, type, source))
+    else if (line?.use === 'text') done(connectText(place, source))
     else if (line?.attribute !== undefined) done(connectAttribute(place, line.attribute, source))
     else done(opened === 'repeat' ? repeat(place, source) : showIf(place, source, isNegated), [...place.path, 0])
   }
@@ -63,9 +97,18 @@
       <option :each="tag in tags" :key="tag" :value="tag">{{ tag }}</option>
     </select>
   </label>
+  <div :each="section in sections" :key="section.file" class="line">
+    <div class="value"><span>Texts</span>
+      <button type="button" class="source" :title="`${section.parts.map(({ prop }) => prop).join(', ')} from ${keyText(section.file, section.key)}`" :aria-expanded="opened === `texts ${section.file}`" :aria-label="`Texts from ${keyText(section.file, section.key)}`" @click="toggle(`texts ${section.file}`)">{{ keyText(section.file, section.key) }}</button>
+    </div>
+    <SourcePicker
+      :each="found in opened === `texts ${section.file}` ? [choicesOf(section)] : []" :key="0" label="Texts" :here="found.page" :texts="found.others" :titles="['Of this page', 'Of the site']" :create="() => undefined"
+      @choose="takeAll(section, $event.detail)" @close="opened = undefined"
+    />
+  </div>
   <div :each="line in lines" :key="line.id" class="line">
     <div class="value"><span>{{ line.label }}</span>
-      <button type="button" class="source" :aria-expanded="opened === line.id" :aria-label="`Connect ${line.label}`" @click="toggle(line.id)">{{ line.now || (line.use === 'flag' ? 'Always' : 'Written here') }}</button>
+      <button type="button" class="source" :aria-expanded="opened === line.id" :aria-label="`Connect ${line.label}`" @click="toggle(line.id)">{{ line.now || (line.use === 'more' ? 'Add data…' : line.isMissing ? 'Nothing' : line.use === 'flag' ? 'Always' : 'Written here') }}</button>
     </div>
     <SourcePicker :if="opened === line.id && sources" :label="line.label" :here="sources.here" :texts="sources.texts" :create="create" @choose="choose($event.detail)" @close="opened = undefined" />
   </div>
@@ -76,6 +119,10 @@
     <button :if="!around.some((it) => it.kind === 'each')" type="button" class="action" :aria-expanded="opened === 'repeat'" @click="toggle('repeat')">Repeat…</button>
     <button :if="!around.some((it) => it.kind === 'if')" type="button" class="action" :aria-expanded="opened === 'condition'" @click="toggle('condition')">Show only if…</button>
   </div>
+  <div :if="!canWrap && hasTexts" class="wraps">
+    <button type="button" class="action" :aria-expanded="opened === 'section'" title="A property with all the texts of a part of the site" @click="toggle('section')">Take a part of the texts…</button>
+  </div>
+  <SourcePicker :if="opened === 'section' && sources" label="Part of the texts" :here="[]" :texts="sources.texts" :create="create" @choose="choose($event.detail)" @close="opened = undefined" />
   <label :if="opened === 'condition'" class="hint"><input type="checkbox" :checked="isNegated" @change="isNegated = $event.target.checked"> When there is none, or it is not</label>
   <SourcePicker :if="(opened === 'repeat' || opened === 'condition') && sources" :label="opened === 'repeat' ? 'Repeat' : 'Condition'" :here="sources.here" :texts="sources.texts" :create="create" @choose="choose($event.detail)" @close="opened = undefined" />
   <p :if="problem" class="problem" role="alert">{{ problem }}</p>

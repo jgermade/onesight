@@ -68,6 +68,13 @@ it('creates the data that does not exist yet', async () => {
   expect(await file('types.ts')).toMatch(/interface Link \{\n {2}id: string\n {2}title: string\n {2}url\?: string\n\}/)
   await connect('Show only if…', 'isOpen')
   await expect.poll(html).toContain('<template if="isOpen">')
+  // What is shown only if there is one can be missing.
+  await row('0').click()
+  await insert('Text', 'p')
+  await connect('Connect Text', 'note')
+  await connect('Show only if…', 'note')
+  await expect.poll(html).toContain('note?: string')
+  expect(await html()).toContain('<template if="note"><p>{note}</p></template>')
 
   // Written by hand, it is created too.
   await row('0').click()
@@ -75,7 +82,7 @@ it('creates the data that does not exist yet', async () => {
   await field('Content').fill('By {author}')
   await field('Content').press('Enter')
   await expect.poll(html).toContain('author: string')
-  await expect.poll(() => preview('p').innerText()).toBe('By author')
+  await expect.poll(() => preview('p').last().innerText()).toBe('By author')
 }, 30_000)
 
 it('puts an icon that was copied inside a button, and refuses what is not safe', async () => {

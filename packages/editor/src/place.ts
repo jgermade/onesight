@@ -10,6 +10,8 @@ export interface Dragged {
   readonly tag: string
   readonly path?: NodePath
   readonly html?: string
+  /** A component of the project, which takes its texts when it goes in. */
+  readonly isComponent?: boolean
   /** What changes before it goes in. */
   readonly before?: readonly Operation[]
   /** The node stays where it is, and a copy goes to the new place. */

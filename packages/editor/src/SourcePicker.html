@@ -1,5 +1,5 @@
 <!-- Finds something to show: what the component has, or a text of the site. -->
-<script :setup="{ label, here, texts, create }: { label: string; here: readonly Source[]; texts: readonly Source[]; create: (typed: string) => Source | undefined }" lang="ts">
+<script :setup="{ label, here, texts, titles, create }: { label: string; here: readonly Source[]; texts: readonly Source[]; titles?: readonly [string, string]; create: (typed: string) => Source | undefined }" lang="ts">
   import type { Source } from './data'
 
   const MOST = 40
@@ -12,8 +12,8 @@
     })
   }
   $: groups = $raw([
-    { title: 'In this component', sources: matching(here, search) },
-    { title: 'Texts of the site', sources: matching(texts, search) },
+    { title: titles?.[0] ?? 'In this component', sources: matching(here, search) },
+    { title: titles?.[1] ?? 'Texts of the site', sources: matching(texts, search) },
   ].filter(({ sources }) => sources.length > 0))
   $: added = $raw(create(search))
   const onKeydown = (event: KeyboardEvent): void => {

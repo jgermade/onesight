@@ -413,5 +413,7 @@ describe('the exports to a site', () => {
     await writeFile(join(root, 'design/onesight.json'), '{ "export": { "react": 3 } }')
     expect((await use('read_exports')).text).toContain('--- problems in onesight.json ---')
     expect((await use('set_export', { target: 'react', settings: { to: '../src/design' } })).failed).toBe(true)
+    const refused = await use('apply_ops', { component: 'x-new', ops: [{ op: 'create', html: '<b>{nope}</b>' }] })
+    expect([refused.failed, refused.text]).toEqual([true, expect.stringContaining('--- problems in onesight.json ---')])
   })
 })

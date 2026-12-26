@@ -311,7 +311,8 @@ impl Tools {
 
     fn apply_ops(&self, ChangeArguments { component, brand, revision, ops }: ChangeArguments) -> Answer {
         let operations = read_operations(ops).map_err(|error| invalid("apply_ops", &error))?;
-        match self.workspace.enter().apply_change(&component, revision.as_deref(), &operations, brand) {
+        let mut session = self.workspace.enter();
+        match session.apply_change(&component, revision.as_deref(), &operations, brand) {
             Ok(Saved { project, files }) => {
                 let saved = if files.is_empty() { "The operations changed nothing.".into() } else { format!("Saved: {}", files.join(", ")) };
                 let source = project.components.get(&component).map(|source| describe(&project, &component, source)).unwrap_or_default();
@@ -321,7 +322,12 @@ impl Tools {
             Err(Failure::Refused(refusal)) => Err(match refusal.reason {
                 Reason::Conflict => format!("{} Nothing was saved. Call read_component and check the paths.", refusal.message),
                 Reason::Missing => format!("{} To create it, start with \"create\".", unknown_component(&refusal.project, &component)),
-                Reason::Invalid => nothing_saved(&refusal),
+                Reason::Invalid => {
+                    // Without the texts of the site, for instance, every example that takes one is wrong.
+                    let wrong = load_site(session.directory).map_err(failed)?.problems;
+                    let why = (!wrong.is_empty()).then(|| section(&format!("problems in {SETTINGS}"), &wrong.join("\n")));
+                    [nothing_saved(&refusal)].into_iter().chain(why).collect::<Vec<_>>().join("\n\n")
+                }
             }),
         }
     }
