@@ -2,6 +2,8 @@
 
 export const TARGETS = { vue: 'Vue', react: 'React', svelte: 'Svelte', astro: 'Astro', jq79: 'jq79' } as const
 export type Target = keyof typeof TARGETS
+/** Who follows the addresses of an application. */
+export type Router = 'history' | 'vue-router'
 export type Shape = 'components' | 'web' | 'application'
 
 export interface ExportSettings {
@@ -10,6 +12,7 @@ export interface ExportSettings {
   readonly pages: string | null
   readonly prefixFirst: boolean
   readonly endSlash: boolean
+  readonly router: Router | null
 }
 export interface CodeFile {
   readonly file: string
@@ -39,14 +42,31 @@ export interface Integration {
 export const SHAPES: readonly { shape: Shape; name: string; what: string; targets: readonly Target[] }[] = [
   { shape: 'components', name: 'Components', what: 'The pieces, and your code puts them together.', targets: ['vue', 'react', 'svelte', 'astro', 'jq79'] },
   { shape: 'web', name: 'Web', what: 'A page for each view, with its address in each language.', targets: ['astro'] },
-  { shape: 'application', name: 'Application', what: 'It goes from one view to another, without addresses.', targets: ['vue'] },
+  { shape: 'application', name: 'Application', what: 'It goes from one view to another, with their state and their data.', targets: ['vue', 'react', 'svelte'] },
 ]
 export const shapesOf = (target: Target): typeof SHAPES => SHAPES.filter(({ targets }) => targets.includes(target))
 
+/** Whether an application has addresses, and who follows them. */
+export const ROUTERS: readonly { router: Router | null; name: string; what: string; targets: readonly Target[] }[] = [
+  { router: null, name: 'Without addresses', what: 'As an application of a phone, or a part of a page.', targets: ['vue', 'react', 'svelte'] },
+  { router: 'history', name: 'With addresses', what: 'Each view has its own, in each language. Nothing to install.', targets: ['vue', 'react', 'svelte'] },
+  { router: 'vue-router', name: 'Vue Router', what: 'The same, next to your other routes.', targets: ['vue'] },
+]
+export const routersOf = (target: Target): typeof ROUTERS => ROUTERS.filter(({ targets }) => targets.includes(target))
+export const hasAddresses = ({ as, router }: ExportSettings): boolean => as === 'web' || (as === 'application' && router !== null)
+const slashIn = (as: Shape): boolean => as === 'web'
+
+/** With another shape, whose addresses end in another way. */
+export const reshaped = (settings: ExportSettings, as: Shape): ExportSettings => ({ ...settings, as, endSlash: slashIn(as) })
+
 /** As `onesight.json` has it: only what is not the usual. */
-export function written({ to, as, pages, prefixFirst, endSlash }: ExportSettings): unknown {
+export function written(settings: ExportSettings): unknown {
+  const { to, as, pages, prefixFirst, endSlash, router } = settings
   if (as === 'components') return to
-  return { to, as, ...(as === 'web' && { ...(pages && { pages }), ...(prefixFirst && { prefixFirst }), ...(!endSlash && { endSlash }) }) }
+  return {
+    to, as, ...(as === 'web' && pages && { pages }), ...(as === 'application' && router && { router }),
+    ...(hasAddresses(settings) && { ...(prefixFirst && { prefixFirst }), ...(endSlash !== slashIn(as) && { endSlash }) }),
+  }
 }
 
 export type CodeState = 'none' | 'missing' | 'started' | 'ready'

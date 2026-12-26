@@ -49,6 +49,16 @@ it('exports an application, and begins the code of its views', async () => {
   expect(await item('team').locator('.need').allInnerTexts()).toEqual(['name', 'leave()'])
   expect(await item('about').locator('.state').innerText()).toBe('Needs no code')
 
+  await vue.getByRole('button', { name: /^With addresses/ }).click()
+  await expect.poll(settings).toEqual({ margin: 0, export: { vue: { to: '../src/design', as: 'application', router: 'history' } } })
+  await vue.getByLabel('A slash at the end of the addresses').click()
+  await expect.poll(settings).toMatchObject({ export: { vue: { router: 'history', endSlash: true } } })
+  await expect.poll(() => read('src/design/addresses.ts')).toContain('"/about/"')
+  await vue.getByRole('button', { name: /^Without addresses/ }).click()
+  await expect.poll(settings).toEqual({ margin: 0, export: { vue: { to: '../src/design', as: 'application' } } })
+  // What it does not need any more goes away.
+  await expect.poll(() => read('src/design/addresses.ts')).toBeUndefined()
+
   await vue.getByRole('button', { name: 'Start the code of team' }).click()
   await item('team').getByText('Started').waitFor()
   const code = (await read('src/design/team/team.code.ts'))!

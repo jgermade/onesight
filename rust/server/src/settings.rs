@@ -39,6 +39,15 @@ pub struct ExportSettings {
     pub pages: Option<String>,
     pub prefix_first: bool,
     pub end_slash: bool,
+    /// Who follows the addresses of an application. Without it, there are none.
+    pub router: Option<RouterKind>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouterKind {
+    History,
+    VueRouter,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -63,20 +72,19 @@ enum WrittenExport {
         pages: Option<String>,
         #[serde(default)]
         prefix_first: bool,
-        #[serde(default = "yes")]
-        end_slash: bool,
+        end_slash: Option<bool>,
+        router: Option<RouterKind>,
     },
-}
-
-fn yes() -> bool {
-    true
 }
 
 impl From<WrittenExport> for ExportSettings {
     fn from(written: WrittenExport) -> Self {
         match written {
-            WrittenExport::To(to) => Self { to, shape: Shape::Components, pages: None, prefix_first: false, end_slash: true },
-            WrittenExport::Whole { to, shape, pages, prefix_first, end_slash } => Self { to, shape, pages, prefix_first, end_slash },
+            WrittenExport::To(to) => Self { to, shape: Shape::Components, pages: None, prefix_first: false, end_slash: true, router: None },
+            // Astro serves directories, `/team/`. The address of an application is usually without the slash.
+            WrittenExport::Whole { to, shape, pages, prefix_first, end_slash, router } => {
+                Self { to, shape, pages, prefix_first, end_slash: end_slash.unwrap_or(shape != Shape::Application), router }
+            }
         }
     }
 }
@@ -204,14 +212,23 @@ pub fn check_export(target: &str, value: &Value, add: &mut impl FnMut(&str, &str
         add("to", &expected("string", settings.get("to").unwrap_or(&Value::Null)));
     }
     let is_web = settings.get("as").is_some_and(|shape| shape == "web");
+    let is_application = settings.get("as").is_some_and(|shape| shape == "application");
+    let has_addresses = is_web || is_application && settings.contains_key("router");
     for (key, value) in settings {
         match key.as_str() {
             "to" => {}
             "as" if is_web && target != "astro" => add(key, "Only astro makes a web of the views for now."),
-            "as" if value == "application" && target != "vue" => add(key, "Only vue makes an application of the views for now."),
+            "as" if value == "application" && !["vue", "react", "svelte"].contains(&target) => {
+                add(key, "Only vue, react and svelte make an application of the views.")
+            }
             "as" if !["components", "web", "application"].iter().any(|shape| value == shape) => add(key, "It is \"components\", \"web\" or \"application\"."),
             "as" => {}
-            "pages" | "prefixFirst" | "endSlash" if !is_web => add(key, "It is only for a web: { \"as\": \"web\" }."),
+            "pages" if !is_web => add(key, "It is only for a web: { \"as\": \"web\" }."),
+            "prefixFirst" | "endSlash" if !has_addresses => add(key, "It is only for a web, { \"as\": \"web\" }, or for an application with a \"router\"."),
+            "router" if !is_application => add(key, "It is only for an application: { \"as\": \"application\" }."),
+            "router" if value == "vue-router" && target != "vue" => add(key, "Vue Router is only for vue. The others have \"history\"."),
+            "router" if value != "history" && value != "vue-router" => add(key, "It is \"history\" or \"vue-router\"."),
+            "router" => {}
             "pages" if !value.is_string() => add(key, &expected("string", value)),
             "prefixFirst" | "endSlash" if !value.is_boolean() => add(key, &expected("boolean", value)),
             "pages" | "prefixFirst" | "endSlash" => {}

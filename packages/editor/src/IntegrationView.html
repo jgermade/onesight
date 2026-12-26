@@ -4,7 +4,7 @@
 
   const AppIcon = await import('./AppIcon.html')
   const ValueField = await import('./ValueField.html')
-  const { beginCode, readIntegration, shapesOf, stateOf, STATES, TARGETS, written } = await import('./exports')
+  const { beginCode, hasAddresses, readIntegration, reshaped, routersOf, shapesOf, stateOf, STATES, TARGETS, written } = await import('./exports')
 
   let found: Integration | undefined
   let problem = ''
@@ -58,13 +58,16 @@
       <button type="button" class="action" title="The code that is there stays" @click="set(it.target, null)">Stop exporting</button>
     </header>
     <div :if="shapesOf(it.target).length > 1" class="shapes" role="group" aria-label="What it makes">
-      <button :each="one in shapesOf(it.target)" :key="one.shape" type="button" :aria-pressed="it.settings.as === one.shape" @click="change(it, { as: one.shape })"><b>{{ one.name }}</b><span>{{ one.what }}</span></button>
+      <button :each="one in shapesOf(it.target)" :key="one.shape" type="button" :aria-pressed="it.settings.as === one.shape" @click="it.settings.as !== one.shape && change(it, reshaped(it.settings, one.shape))"><b>{{ one.name }}</b><span>{{ one.what }}</span></button>
+    </div>
+    <div :if="it.settings.as === 'application'" class="shapes" role="group" aria-label="Its addresses">
+      <button :each="one in routersOf(it.target)" :key="one.name" type="button" :aria-pressed="it.settings.router === one.router" @click="change(it, { router: one.router })"><b>{{ one.name }}</b><span>{{ one.what }}</span></button>
     </div>
     <div class="places">
       <ValueField label="Its code goes to" :now="it.settings.to" @commit="$event.detail.trim() && change(it, { to: $event.detail.trim() })" />
       <ValueField :if="it.settings.as === 'web'" label="Pages of the site" :now="it.settings.pages ?? ''" placeholder="../src/pages" @commit="change(it, { pages: $event.detail.trim() || null })" />
     </div>
-    <div :if="it.settings.as === 'web'" class="options">
+    <div :if="hasAddresses(it.settings)" class="options">
       <label><input type="checkbox" :checked="it.settings.prefixFirst" @change="change(it, { prefixFirst: $event.target.checked })"> The first language in the address too</label>
       <label><input type="checkbox" :checked="it.settings.endSlash" @change="change(it, { endSlash: $event.target.checked })"> A slash at the end of the addresses</label>
     </div>

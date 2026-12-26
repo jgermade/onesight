@@ -1,13 +1,14 @@
 //! A whole web in Astro, with a page for each view and language. On top of the components there are the addresses,
 //! the data of each view and the list of pages, which the site takes to `getStaticPaths`.
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use onesight_core::diagnostics::FormatError;
 use onesight_core::json::quote;
 use onesight_core::model::{CompiledProject, pascal_case};
 use onesight_core::project::ProjectSource;
 
-use crate::pages::{CodeTypes, Page, add_data, add_types, code_of, languages_of, needs_pages, pages_of, print_languages, print_view_params, warn_of_examples};
+use crate::addresses::{AddressKind, AddressOptions, print_addresses};
+use crate::pages::{CodeTypes, Page, add_data, add_types, languages_of, needs_pages, pages_of, warn_of_examples};
 use crate::{ExportResult, astro};
 
 #[derive(Clone, Copy, Debug)]
@@ -25,7 +26,15 @@ pub fn export(project: &CompiledProject, source: &ProjectSource, options: WebOpt
     let mut result = astro::export(project, true)?;
     let languages = languages_of(source);
     let pages = pages_of(project);
-    result.files.insert("addresses.ts".into(), print_addresses(project, &pages, &languages, options));
+    result.files.insert(
+        "addresses.ts".into(),
+        print_addresses(
+            project,
+            &pages,
+            &languages,
+            AddressOptions { prefix_first: options.prefix_first, end_slash: options.end_slash, kind: AddressKind::Web },
+        ),
+    );
     result.files.insert("web.ts".into(), print_web(&pages));
     add_data(&mut result, source, &pages, &languages, &[]);
     let alternates = "/** The same page in every language. */ alternates: Alternate[]";
@@ -59,75 +68,6 @@ pub fn export(project: &CompiledProject, source: &ProjectSource, options: WebOpt
         }
     }
     Ok(result)
-}
-
-fn print_addresses(project: &CompiledProject, pages: &[Page], languages: &[String], options: WebOptions) -> String {
-    let path = |view: &str, language: &String| {
-        let own = project.views.address(view, code_of(language));
-        let has_prefix = !language.is_empty() && (options.prefix_first || Some(language) != languages.first());
-        let prefix = if has_prefix { format!("/{language}") } else { String::new() };
-        let whole = format!("{prefix}{}", own.trim_end_matches('/'));
-        if options.end_slash || whole.is_empty() { format!("{whole}/") } else { whole }
-    };
-    let mut paths = String::new();
-    for Page { model, .. } in pages {
-        let own: IndexMap<&String, String> = languages.iter().map(|language| (language, path(&model.name, language))).collect();
-        let own: Vec<String> = own.iter().map(|(language, path)| format!("{}: {}", quote(language), quote(path))).collect();
-        paths += &format!("  {}: {{ {} }},\n", quote(&model.name), own.join(", "));
-    }
-    let prefixed: Vec<String> = languages.iter().skip(usize::from(!options.prefix_first)).filter(|code| !code.is_empty()).map(|code| quote(code)).collect();
-    format!(
-        "\
-// Generated from views.json. Do not edit.
-
-{}
-/** What each view takes from its address. */
-{}export interface Alternate {{ language: Language; address: string; isCurrent: boolean }}
-
-const paths: Record<View, Record<Language, string>> = {{
-{paths}}}
-const prefixed: readonly string[] = [{}]
-export const views = Object.keys(paths) as View[]
-const base = import.meta.env.BASE_URL.replace(/\\/$/, '')
-
-/** The language of a page, by its address. */
-export function languageOf({{ pathname }}: URL): Language {{
-  const [first = ''] = (pathname.startsWith(base) ? pathname.slice(base.length) : pathname).split('/').filter(Boolean)
-  return prefixed.includes(first) ? first as Language : languages[0]
-}}
-
-/** The address of a view, as `address('team', 'en')`. What has no place in it goes in the query. */
-export function address<V extends View>(view: V, language: Language, ...[params]: Record<never, never> extends ViewParams[V] ? [params?: ViewParams[V]] : [params: ViewParams[V]]): string {{
-  const left = new Map<string, unknown>(Object.entries(params ?? {{}}))
-  const path = paths[view][language].replace(/\\{{(\\w+)\\}}/g, (_, name: string) => {{
-    const value = left.get(name)
-    left.delete(name)
-    return encodeURIComponent(String(value))
-  }})
-  const query = [...left].filter(([, value]) => value !== undefined).map(([name, value]) => `${{name}}=${{encodeURIComponent(String(value))}}`)
-  return `${{base}}${{path}}${{query.length > 0 ? `?${{query.join('&')}}` : ''}}`
-}}
-
-/** The same page in every language. */
-export const alternatesOf = (view: View, language: Language, params: Readonly<Record<string, unknown>> = {{}}): Alternate[] =>
-  languages.map((other) => ({{ language: other, address: address(view, other, params as never), isCurrent: other === language }}))
-
-/** What a link to the page where it is has, so that it can look different. */
-export const currentIn = ({{ pathname }}: URL, link: string): 'page' | undefined =>
-  link.replace(/\\/?(\\?.*)?$/, '') === pathname.replace(/\\/$/, '') ? 'page' : undefined
-
-/** The same without slashes around, as the routes of Astro have it. */
-export function routeOf(view: View, language: Language, params: Readonly<Record<string, unknown>>): string | undefined {{
-  return paths[view][language].replace(/\\{{(\\w+)\\}}/g, (_, name: string) => String(params[name])).replace(/^\\/|\\/$/g, '') || undefined
-}}
-
-/** Whether the address of a view has params. */
-export const hasParams = (view: View): boolean => paths[view][languages[0]].includes('{{')
-",
-        print_languages(languages),
-        print_view_params(pages),
-        prefixed.join(", ")
-    )
 }
 
 fn print_web(pages: &[Page]) -> String {

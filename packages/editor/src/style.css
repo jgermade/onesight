@@ -697,7 +697,7 @@ a.home-link:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
 .export > header { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
 .export h2 { margin: 0; font-size: 18px; }
 .shapes { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
-.shapes button { display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: start; }
+.shapes button { align-content: start; display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); text-align: start; }
 .shapes button span { color: var(--muted); font-size: 12px; }
 .shapes button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); }
 .places { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 8px 20px; }

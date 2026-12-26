@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 use indexmap::{IndexMap, IndexSet};
 use onesight_core::model::{CompiledProject, compile_project};
 use onesight_core::validate::is_view_name;
-use onesight_export::application;
+use onesight_export::application::{self, ApplicationOptions, Router};
 use onesight_export::pages::{SHARED_CODE, UNFINISHED};
 use onesight_export::web::{self, WebOptions};
 use onesight_export::{Target, export};
 
 use crate::files::{load_layers, save_files};
 use crate::paths::{children, relative, resolve, within};
-use crate::settings::{SETTINGS, Shape, load_settings};
+use crate::settings::{RouterKind, SETTINGS, Shape, load_settings};
 
 #[derive(Clone, Debug, Default)]
 pub struct Exported {
@@ -59,7 +59,16 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
         }
         let code = match settings.shape {
             Shape::Components => export(*target, &project),
-            Shape::Application => application::export(&project, &layers.project, &views_with_code(&output, &project)),
+            Shape::Application => {
+                let router = match settings.router {
+                    None => Router::None,
+                    Some(RouterKind::History) => Router::History,
+                    Some(RouterKind::VueRouter) => Router::VueRouter,
+                };
+                let with_code = views_with_code(&output, &project);
+                let (prefix_first, end_slash) = (settings.prefix_first, settings.end_slash);
+                application::export(&project, &layers.project, ApplicationOptions { target: *target, router, prefix_first, end_slash, with_code: &with_code })
+            }
             Shape::Web => {
                 let with_code = views_with_code(&output, &project);
                 let options = WebOptions { prefix_first: settings.prefix_first, end_slash: settings.end_slash, with_code: &with_code };
@@ -70,7 +79,7 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
             Err(error) => result.problems.push(error.to_string()),
             Ok(code) => {
                 result.changed.extend(save_files(&output, &code.files)?.into_iter().map(|file| output.join(file)));
-                result.changed.extend(remove_gone(&output, &project)?);
+                result.changed.extend(remove_gone(&output, &project, &code.files)?);
                 result.targets.insert(*target, code.warnings.clone());
                 result.warnings.extend(code.warnings);
                 if let Some(pages) = &settings.pages {
@@ -120,10 +129,15 @@ pub fn problem_with(output: &Path, directory: &Path, root: &Path) -> io::Result<
     Ok(is_shared.then(|| "needs a directory of its own".into()))
 }
 
-/// Deletes what was exported for components that are no longer there, and nothing else.
-fn remove_gone(output: &Path, project: &CompiledProject) -> io::Result<Vec<PathBuf>> {
+/// Deletes what was exported for components that are no longer there, or for another shape, and nothing else.
+fn remove_gone(output: &Path, project: &CompiledProject, files: &IndexMap<String, String>) -> io::Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
     for entry in children(output)? {
+        if entry.is_file && !files.contains_key(&entry.name) && starts_with(&std::fs::read(&entry.path)?, "Generated from views.json.") {
+            std::fs::remove_file(&entry.path)?;
+            removed.push(entry.path);
+            continue;
+        }
         if !entry.is_directory || !is_view_name(&entry.name) || project.components.contains_key(&entry.name) {
             continue;
         }

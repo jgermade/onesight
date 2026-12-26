@@ -113,9 +113,9 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 
 | | Only components | Application | Static web | SSR |
 |---|---|---|---|---|
-| Vue | done | with or without router | Nuxt | Nuxt |
-| React | done | with or without router | Next or React Router | Next or React Router |
-| Svelte | done | with or without router | SvelteKit | SvelteKit |
+| Vue | done | done, with addresses or not, and with Vue Router | Nuxt | Nuxt |
+| React | done | done, with addresses or not | Next or React Router | Next or React Router |
+| Svelte | done | done, with addresses or not | SvelteKit | SvelteKit |
 | Astro | done | – | yes | yes |
 | jq79 | done | without router | – | – |
 
@@ -136,7 +136,7 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 | 11b. Map | The drawing, connecting views, links, "Try", and the MCP tools | An app of four views is connected and gone through without writing a file |
 | 11c. Application without router (**done**) | State, params and the user's code, in Vue. The mode Integration, which also chooses the exports of today | That app works in a browser, with its data |
 | 11d. Static web (**done**) | Addresses, titles and links, in Astro | The web of the test bench is built with its views made in onesight |
-| 11e. Routers and frameworks | Vue Router, and then React and Svelte | The app of 11c works in the three, with and without addresses |
+| 11e. Routers and frameworks (**done**) | Addresses, Vue Router, and then React and Svelte | The app of 11c works in the three, with and without addresses |
 | 11f. SSR | The check of rendering in a server, and one framework | A view with data comes complete from the server and starts without changing |
 
 ```mermaid
@@ -151,16 +151,16 @@ gantt
     SSR                        :f, after d e, 5d
 ```
 
-11a to 11d are done. The days are indicative. 11c and 11d do not depend on each other.
+11a to 11e are done. The days are indicative. 11c and 11d do not depend on each other.
 
 ## Open questions
 
 | Question | Before | Proposal |
 |---|---|---|
-| Nothing can be compared, so "the chosen tab" cannot be state: the data has to say `tab.active` | 11e | 11c began with booleans and the text of fields. Still to decide: whether a condition can be `{tab.id == chosen}` |
+| Nothing can be compared, so "the chosen tab" cannot be state: the data has to say `tab.active` | When a design needs it | 11c began with booleans and the text of fields, and 11e did not need more. It is new syntax, so it is asked before: whether a condition can be `{tab.id == chosen}` |
 | What is shown while `load` works, and if it fails | 11c | **Done**: an example of the view with that name, `loading` or `error`, if it has one. Without it, the view before stays |
 | Which framework is the first one with SSR | 11f | The one that the user needs then |
-| Vue Router and the others are dependencies of the tests | 11e | Ask then |
+| Vue Router and the others are dependencies of the tests | 11e | **Done**: only `vue-router`. React and Svelte follow the addresses alone, with the code of the export. The router of another library is asked when somebody uses it |
 
 ## Risks
 

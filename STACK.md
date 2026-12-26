@@ -180,23 +180,31 @@ export const load: Load = async ({ params, language, address }) => ({ person: aw
   A form is sent by the browser unless that script calls `preventDefault()`.
 - The export says which pages show an example, and which ones have no addresses yet.
 
-The export of Vue can be a whole application, without a router and without addresses:
+The export of Vue, React or Svelte can be a whole application, with addresses or without them:
 
 ```json
-{ "export": { "vue": { "to": "../src/design", "as": "application" } } }
+{ "export": { "react": { "to": "../src/design", "as": "application", "router": "history" } } }
 ```
 
-- `createApp(App).mount('#app')`, with the `App.vue` that goes next to the components, is all that the site needs. It needs Vite, for `import.meta.glob`.
-- `navigation.ts` has `go('person', { id })`, `back()`, `restart('team')`, which leaves nothing to go back to, `speak('en')` and `now`, for the code of the user. Going back finds a view as it was.
+- The `App` that goes next to the components (`App.vue`, `App.tsx`, `App.svelte`) is all that the site needs to show. It needs Vite, for `import.meta.glob`. In React it is the default export.
+- `navigation.ts` is the same in the three: `go('person', { id })`, `back()`, `restart('team')`, which leaves nothing to go back to, `speak('en')`, and `current()` with `subscribe()`, for the code of
+  the user. Going back finds a view as it was. Each framework draws it with a small file, `links`.
+- Without `router` there are no addresses. With `"history"` each view has the ones of `views.json`, in each language, as in a web, and the application follows the browser: back, forward,
+  loading the page again and opening a link in another tab. `prefixFirst` and `endSlash` work here too; without saying it, there is no slash at the end.
+  - The server has to answer every address with the same page, as any application of this kind needs.
+  - An address of no view shows the view `not-found`, if there is one, and if not the first one. The params are read with their types, so `/users/two` is no address for a `number`.
+  - A param that is an object cannot be in an address: pass its `id`, and ask for the rest in `load`.
+- `"router": "vue-router"`, only for Vue, does the same inside Vue Router: `createRouter({ history: createWebHistory(import.meta.env.BASE_URL), routes: [...routes, ...yours] })`, with the `routes` of
+  `router.ts`, and `<RouterView />` where the application goes. The guards and the other routes of the site keep working.
 - What `views.json` says of an event is done there. The rest is the code of the user, in `<view>/<view>.code.ts`, with its types next to it. Each part is optional:
 
 ```ts
 import type { Handlers, Load, Use } from './team.types'
 /** Before the view is shown. It may be a promise. */
 export const load: Load = async ({ params, language }) => ({ people: await allPeople() })
-/** The events that the design does not say. `actions` has go, back, reload and set, which changes what is shown. */
+/** The events that the design does not say. `actions` has go, back, restart, speak, reload and set, which changes what is shown. */
 export const on: Handlers = { find: async (text, { actions }) => actions.set({ people: await peopleWith(text) }) }
-/** What only works inside a component of Vue: composables and stores. It can return refs. */
+/** What only works inside a component: composables of Vue, which can return refs; hooks of React; or an object with getters of runes in Svelte. */
 export const use: Use = () => ({ isOnline: useOnline() })
 ```
 

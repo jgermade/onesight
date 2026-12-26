@@ -12,8 +12,8 @@ use onesight_core::types::{Literal, Type};
 
 use crate::ExportResult;
 use crate::code::{
-    self, Names, RICH_IS_OF_ITS_ELEMENT, all_types, escape_attribute, only_tag, pad, print_attributes, print_literal, print_plain, scope_mark, shared_files,
-    static_classes,
+    self, Names, RICH_IS_OF_ITS_ELEMENT, all_types, escape_attribute, only_tag, pad, print_attributes, print_literal, print_plain, print_target, scope_mark,
+    shared_files, static_classes,
 };
 
 /// In an application, a link goes to its view without leaving the page.
@@ -38,7 +38,7 @@ fn print_component(model: &ComponentModel, is_application: bool) -> String {
     let mut script: Vec<String> = names.import_types(all_types(model)).into_iter().collect();
     script.extend(instances.iter().map(|name| format!("import {} from '../{name}/{name}.vue'", pascal_case(name))));
     if is_application && code::elements(&model.root).iter().any(|element| element.link.is_some()) {
-        script.push("import { linkTo } from '../navigation'".into());
+        script.push("import { linkTo } from '../links'".into());
     }
 
     if !model.props.is_empty() {
@@ -114,7 +114,7 @@ impl Printer<'_> {
         let mut attributes = extra.to_vec();
         let link = node.link.as_ref().filter(|_| self.is_application);
         // Before the others, so that the ones of the user go over it.
-        attributes.extend(link.map(|link| format!("v-bind=\"linkTo({})\"", print_target(link))));
+        attributes.extend(link.map(|link| format!("v-bind=\"linkTo({})\"", escape_attribute(&print_target(link)))));
         attributes.extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(print_attribute));
         attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
         attributes.extend(node.handlers.iter().map(|handler| {
@@ -183,15 +183,6 @@ impl Printer<'_> {
 }
 
 /// `'team', { id: user.id }`, inside an attribute.
-fn print_target(link: &ModelLink) -> String {
-    let value = |value: &ModelValue<Literal>| match value {
-        ModelValue::Expression { condition } => print_resolved(condition),
-        ModelValue::Static { value } => escape_attribute(&print_literal(value)),
-    };
-    let params: Vec<String> = link.params.iter().map(|param| format!("{}: {}", param.name, value(&param.value))).collect();
-    if params.is_empty() { format!("'{}'", link.view) } else { format!("'{}', {{ {} }}", link.view, params.join(", ")) }
-}
-
 fn print_attribute(ModelAttribute { name, value }: &ModelAttribute) -> String {
     match value {
         ModelValue::Static { value: AttributeText::Present } => name.clone(),

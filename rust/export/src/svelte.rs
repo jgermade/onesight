@@ -15,21 +15,22 @@ use onesight_core::types::Literal;
 
 use crate::ExportResult;
 use crate::code::{
-    self, Names, WIDTH, all_types, break_inside, handler_name, pad, print_attributes, print_pattern, print_plain, prop_names, scope_mark, scoped_css,
-    shared_files, slot_prop,
+    self, Names, WIDTH, all_types, break_inside, handler_name, link_helpers, pad, print_attributes, print_link, print_pattern, print_plain, prop_names,
+    scope_mark, scoped_css, shared_files, slot_prop,
 };
 
-pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
+/// In an application, a link goes to its view without leaving the page.
+pub fn export(project: &CompiledProject, is_application: bool) -> Result<ExportResult, FormatError> {
     let mut result = shared_files(project);
     for (name, model) in &project.components {
-        result.files.insert(format!("{name}/{name}.svelte"), print_component(model));
+        result.files.insert(format!("{name}/{name}.svelte"), print_component(model, is_application));
         // Svelte's own scoped styles also drop rules that it believes unused.
         result.files.insert(format!("{name}/{name}.css"), scoped_css(model)?);
     }
     Ok(result)
 }
 
-fn print_component(model: &ComponentModel) -> String {
+fn print_component(model: &ComponentModel, is_application: bool) -> String {
     let instances = code::instances(model);
     let names = Names::new(&["Props", "Snippet"], &instances);
 
@@ -39,6 +40,10 @@ fn print_component(model: &ComponentModel) -> String {
     }
     script.extend(names.import_types(all_types(model)));
     script.extend(instances.iter().map(|name| format!("import {} from '../{name}/{name}.svelte'", pascal_case(name))));
+    let (has_links, is_heard) = if is_application { link_helpers(model) } else { (false, false) };
+    if has_links {
+        script.push(format!("import {{ {}linkTo }} from '../links.svelte'", if is_heard { "also, " } else { "" }));
+    }
     script.push(format!("import './{}.css'", model.name));
 
     let mut members = names.print_props(model);
@@ -67,12 +72,13 @@ fn print_component(model: &ComponentModel) -> String {
     let script = script.join("\n");
     let script: Vec<String> = script.split('\n').map(|line| if line.is_empty() { String::new() } else { format!("  {line}") }).collect();
     let name = &model.name;
-    let markup = Printer { component: name, event, hoisted: 0 }.node(&model.root, 0);
+    let markup = Printer { component: name, is_application, event, hoisted: 0 }.node(&model.root, 0);
     format!("<!-- Generated from {name}.html. Do not edit. -->\n\n<script lang=\"ts\">\n{}\n</script>\n\n{markup}\n", script.join("\n"))
 }
 
 struct Printer<'a> {
     component: &'a str,
+    is_application: bool,
     /// Name of the parameter of the handlers.
     event: &'static str,
     hoisted: usize,
@@ -102,9 +108,13 @@ impl Printer<'_> {
     }
 
     fn element(&mut self, node: &ModelElement, indent: usize) -> String {
-        let mut attributes: Vec<String> = node.attributes.iter().map(print_attribute).collect();
-        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
-        attributes.extend(node.handlers.iter().map(|handler| self.dom_handler(handler)));
+        let link = node.link.as_ref().filter(|_| self.is_application);
+        let click = node.handlers.iter().find(|handler| handler.on == "click").map(|handler| self.dom_handler(handler));
+        // Before the others, so that the ones of the design go over it.
+        let mut attributes: Vec<String> = link.map(|link| print_link(link, click.as_deref())).into_iter().collect();
+        attributes.extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(print_attribute));
+        attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
+        attributes.extend(node.handlers.iter().filter(|handler| link.is_none() || handler.on != "click").map(|handler| self.dom_handler(handler)));
         attributes.push(scope_mark(self.component, node));
         let name = node.name.as_str();
         let open = format!("<{name}{}", print_attributes(&attributes, indent));
