@@ -1,0 +1,149 @@
+# Views: whole webs and applications
+
+Phase 11. A project can give a web that is built before, an application of one page, or one that a server renders, from the same design.
+
+## What is on the canvas
+
+| Kind | What it is | Today |
+|---|---|---|
+| Component | A piece, with props and events | Done |
+| Component with a slot | The same, and others go inside. It is not another type: having a `<slot>` is enough | Done; the palette and the canvas do not show the difference |
+| View | A screen, made of components. Nothing contains it | New |
+
+What several views share, such as a header and a menu, is a component with a slot.
+
+## Decisions
+
+- A view has a **name**. An address is optional: an application may have no router.
+- Views do not depend on how the app is exported.
+- Exporting has two separate choices, the framework and how it is served, and none of them is only for Astro.
+- There is no JavaScript in the format. Navigation and simple state are declared; everything else is code of the user, in files that onesight does not change.
+
+## How it is written
+
+To confirm in 11a, before any code: it adds syntax to the format.
+
+A view is a file as those of the components, with `view` instead of `component`. Its name needs no hyphen, and it cannot be the name of a component:
+
+```html
+<template view="users" props="users: User[]; isMenuOpen: boolean">
+  <app-layout is-open="{isMenuOpen}" on-menu="toggleMenu()">
+    <user-list title="Team" users="{users}" on-select="open($value)"></user-list>
+  </app-layout>
+</template>
+```
+
+- It has props, events and examples as a component, so the canvas, the checks and the exporters work with it. Its examples are its states: empty, with an error, full.
+- Its root can be an instance. In a component it cannot, so each exporter has to be checked.
+- What happens with its events is **not** in the template. It is in `views.json`, one for each app, which is what the map draws:
+
+```json
+{
+  "start": "users",
+  "views": {
+    "users": {
+      "title": "Team",
+      "state": { "isMenuOpen": false },
+      "on": {
+        "open": { "go": "user-detail", "with": { "id": "$value" } },
+        "toggleMenu": { "toggle": "isMenuOpen" }
+      }
+    },
+    "user-detail": { "path": "/team/{id}", "params": ["id"] }
+  }
+}
+```
+
+Each prop of a view comes from one of three places: `params` (who goes there gives it), `state` (it starts with a value and events change it), or, if it is in neither, the
+data of the user's code. An event in `on` does what it says; the others go to the user's code. The core checks everything: views, events, params and
+their types. So the format does not grow, and a view is the same with a router, without one, or alone.
+
+A link is in the template, because a web without JavaScript needs a real one, also deep inside a component:
+
+```html
+<a view="user-detail" with-id="{user.id}">{user.name}</a>
+```
+
+It is exported with the address of that view, or with its name in an app without addresses. A component of a brand cannot have one: its apps do not have the same views. It
+emits an event or has a slot.
+
+## The map
+
+The views of the app with their miniatures, and an arrow for each link and each `go`. It is made from the files, so it cannot be out of date.
+
+- Pulling from a view to another one asks which event takes there. A new view can be made at the end of an arrow.
+- It marks the views that nothing takes to, and the events that go to the user's code.
+- "Try" goes through the app in the canvas, with the examples as its data. The editor hears the events: the canvas still runs no scripts.
+- The MCP server reads and changes the same, with operations of the core that can be undone.
+
+## The user's code
+
+Next to each exported view that needs it, a file that is created once and never written again. The types next to it are written each time:
+
+```ts
+import type { Data, Handlers, Params } from './user-detail.types'
+
+export const load = async ({ id }: Params): Promise<Data> => ({ user: await getUser(id) })
+export const on: Handlers = { save: async (user, { go }) => { await saveUser(user); go('users') } }
+```
+
+`load` runs in the browser in an application, when building in a static web, and in the server with SSR. `on` always runs in the browser. Sessions, validation, payments and
+anything else are here or behind it. Who wants another way exports only the components, as today.
+
+## Exporting
+
+| | Only components | Application | Static web | SSR |
+|---|---|---|---|---|
+| Vue | done | with or without router | Nuxt | Nuxt |
+| React | done | with or without router | Next or React Router | Next or React Router |
+| Svelte | done | with or without router | SvelteKit | SvelteKit |
+| Astro | done | – | yes | yes |
+| jq79 | done | without router | – | – |
+
+- `export` in `onesight.json` takes `{ "vue": { "to": "../src/design", "as": "application" } }`. A text alone is still only the components.
+- Always the same: the views, and a neutral list with the name, props, component and address of each one. On top, a thin layer for each case. Only the cases that somebody uses are made.
+- Without an address, the one of a view in a web is its name: `checkout` → `/checkout`, and `start` is `/`.
+- It writes in a project that exists. It does not create one, or its settings.
+- In Astro without JavaScript there are links, and no `state` or `on`: the export says which ones are lost.
+- SSR needs a check that does not exist: that the code renders in a server and starts in the browser without changing anything. Today only Astro is rendered out of a browser.
+
+## Phases
+
+| Phase | Deliverable | Done when |
+|---|---|---|
+| 11a. Views | `view` in the format, `views.json` in the core, and views in the editor, apart from the components; which components have slots | A view with a layout looks the same in the canvas and in every exporter |
+| 11b. Map | The drawing, connecting views, links, "Try", and the MCP tools | An app of four views is connected and gone through without writing a file |
+| 11c. Application without router | State, params and the user's code, in Vue | That app works in a browser, with its data |
+| 11d. Static web | Addresses, titles and links, in Astro | The web of the test bench is built with its views made in onesight |
+| 11e. Routers and frameworks | Vue Router, and then React and Svelte | The app of 11c works in the three, with and without addresses |
+| 11f. SSR | The check of rendering in a server, and one framework | A view with data comes complete from the server and starts without changing |
+
+```mermaid
+gantt
+    title Views
+    dateFormat YYYY-MM-DD
+    Views                      :a, 2027-06-19, 5d
+    Map                        :b, after a, 6d
+    Application without router :c, after b, 5d
+    Static web                 :d, after b, 5d
+    Routers and frameworks     :e, after c, 5d
+    SSR                        :f, after d e, 5d
+```
+
+The days are indicative. 11c and 11d do not depend on each other.
+
+## Open questions
+
+| Question | Before | Proposal |
+|---|---|---|
+| Nothing can be compared, so "the chosen tab" cannot be state: the data has to say `tab.active` | 11c | Begin with booleans and the text of fields. Decide then whether a condition can be `{tab.id == chosen}` |
+| What is shown while `load` works, and if it fails | 11c | An example of the view with that name, `loading` or `error`, if it has one |
+| Languages in the addresses of a web | 11d | `/es/…`, with the languages of `content`, and the first one without prefix |
+| Which pages there are of an address with params, when building | 11d | Another function in the user's code, `pages` |
+| Which framework is the first one with SSR | 11f | The one that the user needs then |
+| Vue Router and the others are dependencies of the tests | 11e | Ask then |
+
+## Risks
+
+- `views.json` grows into a programming language. What is not `go`, `toggle` or `set` is the user's code.
+- Each case of the table has to be tested for years. That is why the layer is thin, and there is one case at a time.
