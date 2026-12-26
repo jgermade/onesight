@@ -67,6 +67,19 @@ A link is in the template, because a web without JavaScript needs a real one, al
 It is exported with the address of that view, or with its name in an app without addresses. A component of a brand cannot have one: its apps do not have the same views. It
 emits an event or has a slot.
 
+## Three modes in the editor
+
+| Mode | What is there | What it leaves for the next one |
+|---|---|---|
+| Components | The canvas and the panels of today, with the values of the design and the brand | Components, and which ones have slots |
+| Structure | The map. Going into a view opens it in the same canvas, with the same tools | Views, connected, and what each one needs |
+| Integration | The framework, how it is served, addresses, and the code if it is wanted. For each view: where its props come from, which events go to the code, its files, and what is lost in that export | The exported code |
+
+- It is an order, not a wizard: any mode opens at any time, and the address of the page says which one. Who only wants components never leaves the first one, and exports from the third.
+- What is missing is said where it is solved, with a number in its mode: a view that nothing takes to in Structure, an event without code in Integration.
+- Going into a component from a view stays in the canvas, as today, without changing mode.
+- The code is written in the editor of the user. Integration shows its files and what is missing in them, and does not try to be another one.
+
 ## The map
 
 The views of the app with their miniatures, and an arrow for each link and each `go`. It is made from the files, so it cannot be out of date.
@@ -117,9 +130,9 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| 11a. Views | `view` in the format, `views.json` in the core, and views in the editor, apart from the components; which components have slots | A view with a layout looks the same in the canvas and in every exporter |
+| 11a. Views | `view` in the format, `views.json` in the core, and views in the editor, apart from the components; which components have slots. The modes Components and Structure, this one with a list | A view with a layout looks the same in the canvas and in every exporter |
 | 11b. Map | The drawing, connecting views, links, "Try", and the MCP tools | An app of four views is connected and gone through without writing a file |
-| 11c. Application without router | State, params and the user's code, in Vue | That app works in a browser, with its data |
+| 11c. Application without router | State, params and the user's code, in Vue. The mode Integration, which also chooses the exports of today | That app works in a browser, with its data |
 | 11d. Static web | Addresses, titles and links, in Astro | The web of the test bench is built with its views made in onesight |
 | 11e. Routers and frameworks | Vue Router, and then React and Svelte | The app of 11c works in the three, with and without addresses |
 | 11f. SSR | The check of rendering in a server, and one framework | A view with data comes complete from the server and starts without changing |
