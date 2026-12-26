@@ -12,11 +12,11 @@ use crate::parser::parse;
 use crate::project::ProjectSource;
 use crate::rich_text::RichKind;
 use crate::semantics::{DEFAULT_SLOT, Meaning, meaning_of, static_value};
-use crate::text::{self, is_blank, is_markup_space};
+use crate::text::{self, encode_uri_component, is_blank, is_markup_space};
 use crate::tree::{NodePath, is_space};
 use crate::types::{Literal, Member, Members, Prop, Type, TypeTable, print_type, resolve_path};
-use crate::validate::{BOOLEAN_ATTRIBUTES, ProjectDiagnostic, Signature, validate_project};
-use crate::views::{Views, parse_views};
+use crate::validate::{BOOLEAN_ATTRIBUTES, LINK, LINK_PARAM, ProjectDiagnostic, Signature, validate_project};
+use crate::views::{Flow, Views, flow_of, param_of, parse_address, parse_views};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ResolvedPath {
@@ -99,6 +99,39 @@ pub struct ModelElement {
     pub attributes: Vec<ModelAttribute>,
     pub handlers: Vec<ModelHandler>,
     pub children: Vec<ModelNode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<ModelLink>,
+}
+
+/// Where an `<a view>` goes.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ModelLink {
+    pub view: String,
+    /// What it gives to the view: values of its props.
+    pub params: Vec<ModelProp>,
+    /// Its address. If all of it is text, it is also the `href` of the element.
+    pub address: Vec<AddressPart>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum AddressPart {
+    /// As it is written in an address.
+    Text(String),
+    /// A value to encode, which is never missing.
+    Value(ResolvedPath),
+}
+
+impl ModelLink {
+    /// The address as code, if it has values.
+    pub fn code(&self) -> Option<String> {
+        let has_values = self.address.iter().any(|part| matches!(part, AddressPart::Value(_)));
+        let print = |part: &AddressPart| match part {
+            AddressPart::Text(text) => text.clone(),
+            AddressPart::Value(path) => format!("${{encodeURIComponent({})}}", print_access(path)),
+        };
+        has_values.then(|| format!("`{}`", self.address.iter().map(print).collect::<String>()))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -173,6 +206,7 @@ pub struct CompiledProject {
     pub components: IndexMap<String, ComponentModel>,
     /// What the views do.
     pub views: Views,
+    pub flow: Vec<Flow>,
 }
 
 const RICH_CODE: [(RichKind, &str); 2] = [
@@ -190,10 +224,11 @@ pub fn compile_project(source: &ProjectSource) -> Result<CompiledProject, Vec<Pr
         return Err(analysis.diagnostics);
     }
     let (types, signatures) = (&analysis.types, &analysis.signatures);
+    let views = parse_views(&source.views).unwrap_or_default();
     let mut components = IndexMap::new();
     for (name, signature) in signatures {
         let Some(component) = source.components.get(name) else { continue };
-        let builder = Builder { types, props: &|name| signatures.get(name).map(|signature| &signature.props), is_document: true };
+        let builder = Builder { types, props: &|name| signatures.get(name).map(|signature| &signature.props), views: &views, is_document: true };
         let model = builder
             .component(signature, &component.html, &component.css)
             .map_err(|FormatError(diagnostic)| vec![ProjectDiagnostic { file: format!("{name}/{name}.html"), diagnostic }])?;
@@ -210,8 +245,8 @@ pub fn compile_project(source: &ProjectSource) -> Result<CompiledProject, Vec<Pr
         (false, true) => code.join("\n\n"),
         (false, false) => format!("{}\n\n{}", own.trim_start_matches(text::is_space), code.join("\n\n")),
     };
-    let views = parse_views(&source.views).unwrap_or_default();
-    Ok(CompiledProject { types: types_code, type_names: types.keys().cloned().collect(), tokens: source.tokens.clone(), components, views })
+    let flow = flow_of(&components, &views);
+    Ok(CompiledProject { types: types_code, type_names: types.keys().cloned().collect(), tokens: source.tokens.clone(), components, views, flow })
 }
 
 fn rich_of(kind: &Type) -> Option<RichKind> {
@@ -224,7 +259,7 @@ fn rich_of(kind: &Type) -> Option<RichKind> {
 
 /// Builds the model of static HTML, such as the slot content of a fixture.
 pub fn compile_static(html: &str) -> Result<Vec<ModelNode>, FormatError> {
-    let builder = Builder { types: &TypeTable::new(), props: &|_| None, is_document: false };
+    let builder = Builder { types: &TypeTable::new(), props: &|_| None, views: &Views::default(), is_document: false };
     builder.nodes(&builder.locate(&parse(html)?, &[]), &Members::new(), false)
 }
 
@@ -244,6 +279,7 @@ struct Builder<'a> {
     types: &'a TypeTable,
     /// The props that a component declares.
     props: &'a dyn Fn(&str) -> Option<&'a IndexMap<String, Prop>>,
+    views: &'a Views,
     /// Static HTML belongs to no document, so its nodes have no path.
     is_document: bool,
 }
@@ -363,8 +399,13 @@ impl Builder<'_> {
     }
 
     fn element(&self, node: &ElementNode, at: NodePath, scope: &Members, preserve: bool) -> Result<ModelElement, FormatError> {
+        let link = if node.name == "a" { self.link(node, scope)? } else { None };
+        let is_own = |name: &str| !name.starts_with("on-") && (link.is_none() || name != LINK && !name.starts_with(LINK_PARAM));
         let mut attributes = Vec::new();
-        for attribute in node.attributes.iter().filter(|attribute| !attribute.name.starts_with("on-")) {
+        if let Some([AddressPart::Text(address)]) = link.as_ref().map(|link| link.address.as_slice()) {
+            attributes.push(ModelAttribute { name: "href".into(), value: ModelValue::Static { value: AttributeText::Text(address.clone()) } });
+        }
+        for attribute in node.attributes.iter().filter(|attribute| is_own(&attribute.name)) {
             let is_boolean = BOOLEAN_ATTRIBUTES.contains(&attribute.name.as_str());
             let value = match &attribute.value {
                 AttributeValue::Expression { condition } => ModelValue::Expression { condition: self.condition(condition, scope)? },
@@ -384,7 +425,55 @@ impl Builder<'_> {
                 children.remove(0);
             }
         }
-        Ok(ModelElement { at, name: node.name.clone(), attributes, handlers: self.handlers(node, scope)?, children })
+        Ok(ModelElement { at, name: node.name.clone(), attributes, handlers: self.handlers(node, scope)?, children, link })
+    }
+
+    fn link(&self, node: &ElementNode, scope: &Members) -> Result<Option<ModelLink>, FormatError> {
+        let Some(view) = node.attribute(LINK).map(static_value).transpose()? else { return Ok(None) };
+        let declared = (self.props)(view).ok_or_else(|| broken("unknown view"))?;
+        let mut params = Vec::new();
+        for attribute in &node.attributes {
+            let Some(name) = attribute.name.strip_prefix(LINK_PARAM) else { continue };
+            let prop = declared.get(name).ok_or_else(|| broken("unknown param"))?;
+            let value = match &attribute.value {
+                AttributeValue::Expression { condition } => ModelValue::Expression { condition: self.condition(condition, scope)? },
+                _ => ModelValue::Static { value: literal_of(&prop.kind, static_value(attribute)?) },
+            };
+            params.push(ModelProp { name: name.into(), value });
+        }
+
+        let mut address: Vec<AddressPart> = Vec::new();
+        let mut add = |part: AddressPart| match (address.last_mut(), part) {
+            (Some(AddressPart::Text(before)), AddressPart::Text(text)) => before.push_str(&text),
+            (_, part) => address.push(part),
+        };
+        let value_of = |param: &ModelProp| match &param.value {
+            ModelValue::Expression { condition } => AddressPart::Value(condition.path.clone()),
+            ModelValue::Static { value } => AddressPart::Text(encode_uri_component(&match value {
+                Literal::Text(text) => text.clone(),
+                Literal::Number(number) => crate::json::print_number(*number),
+                Literal::Flag(flag) => flag.to_string(),
+            })),
+        };
+        let path = self.views.address(view);
+        let parts = parse_address(&path).unwrap_or_default();
+        if parts.is_empty() {
+            add(AddressPart::Text("/".into()));
+        }
+        for part in &parts {
+            add(AddressPart::Text("/".into()));
+            match param_of(part) {
+                Some(name) => params.iter().find(|param| param.name == name).map(value_of).into_iter().for_each(&mut add),
+                None => add(AddressPart::Text((*part).into())),
+            }
+        }
+        // The ones without a place in the address go after it.
+        let rest = params.iter().filter(|param| !parts.iter().any(|part| param_of(part) == Some(&param.name)));
+        for (index, param) in rest.enumerate() {
+            add(AddressPart::Text(format!("{}{}=", if index == 0 { '?' } else { '&' }, param.name)));
+            add(value_of(param));
+        }
+        Ok(Some(ModelLink { view: view.into(), params, address }))
     }
 
     fn instance(&self, node: &ElementNode, at: NodePath, scope: &Members, preserve: bool) -> Result<ModelInstance, FormatError> {

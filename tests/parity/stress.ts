@@ -218,8 +218,13 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
     fixtures: JSON.stringify({ default: { props: { person, isOpen: true } } }),
   },
   screen: {
-    html: `<template view="screen" props="label: string"><main class="page"><x-footer label="{label}"></x-footer><button type="button" on-click="go(label)">go</button></main></template>`,
+    html: `<template view="screen" props="label: string; n: number"><main class="page"><x-footer label="{label}"></x-footer><a view="person">p</a><a class="to" view="detail" with-id="{label}" with-n="{n}">d</a><button type="button" on-click="go(label)">go</button></main></template>`,
     css: `.page { padding: 8px; background: #eef }`,
-    fixtures: JSON.stringify({ default: { props: { label: 'l' } } }),
+    fixtures: JSON.stringify({ default: { props: { label: 'l /é"`${1}', n: 2 } } }),
+  },
+  detail: {
+    html: `<template view="detail" props="id: string; n?: number"><p>{id} {n}</p></template>`,
+    css: '',
+    fixtures: JSON.stringify({ default: { props: { id: 'a', n: 1 } } }),
   },
 }

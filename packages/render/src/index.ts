@@ -1,5 +1,5 @@
 import type {
-  CompiledProject, ComponentModel, DataPath, ModelArgument, ModelElement, ModelHandler, ModelInstance, ModelNode,
+  CompiledProject, ComponentModel, DataPath, ModelArgument, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode,
   NodePath, ResolvedCondition, ResolvedPath,
 } from '@onesight/core'
 import { compileStatic, scopeAttribute, scopeCss, scopeValue } from '@onesight/core'
@@ -17,6 +17,8 @@ export interface RenderOptions {
   readonly onNode?: (node: Node, at: NodePath, items: Items) => void
   /** Called for every text at any depth that shows a value of the props, with its place in them. */
   readonly onValue?: (text: Text, place: DataPath) => void
+  /** Called when the user follows a link to a view, at any depth, instead of what the browser does. */
+  readonly onLink?: (view: string, params: Readonly<Record<string, unknown>>) => void
 }
 
 export type Items = ReadonlyMap<string, DataPath>
@@ -50,7 +52,7 @@ export function renderStyles(project: CompiledProject): string {
 export function renderComponent(
   project: CompiledProject,
   name: string,
-  { props, slots = {}, onEvent = () => {}, onNode, onValue }: RenderOptions,
+  { props, slots = {}, onEvent = () => {}, onNode, onValue, onLink }: RenderOptions,
   document: Document,
 ): Element {
   const model = componentOf(project, name)
@@ -59,7 +61,7 @@ export function renderComponent(
     const nodes = compileStatic(html)
     return [slot, (namespace: string) => renderer.nodes(nodes, none, namespace)] as const
   })
-  const renderer = new Renderer(project, document, onValue)
+  const renderer = new Renderer(project, document, onValue, onLink)
   const places = new Map(model.props.map(({ name }) => [name, [name]]))
   return renderer.component(model, props, places, new Map(content), onEvent, HTML, onNode)
 }
@@ -71,7 +73,10 @@ function componentOf(project: CompiledProject, name: string): ComponentModel {
 }
 
 class Renderer {
-  constructor(private readonly project: CompiledProject, private readonly document: Document, private readonly onValue: RenderOptions['onValue']) {}
+  constructor(
+    private readonly project: CompiledProject, private readonly document: Document,
+    private readonly onValue: RenderOptions['onValue'], private readonly onLink: RenderOptions['onLink'],
+  ) {}
 
   component(
     model: ComponentModel,
@@ -165,8 +170,21 @@ class Renderer {
     for (const { name, value } of node.attributes) {
       setAttribute(element, name, value.kind === 'static' ? value.value : evaluate(value.condition, frame.scope), value.kind)
     }
+    if (node.link) this.link(element, node.link, frame.scope)
     for (const handler of node.handlers) this.listen(element, handler, frame)
     return element
+  }
+
+  private link(element: Element, { view, params, address }: ModelLink, scope: Scope): void {
+    if (address.some((part) => typeof part !== 'string')) {
+      element.setAttribute('href', address.map((part) => (typeof part === 'string' ? part : encodeURIComponent(String(read(part, scope))))).join(''))
+    }
+    const { onLink } = this
+    if (!onLink) return
+    element.addEventListener('click', (event) => {
+      event.preventDefault()
+      onLink(view, Object.fromEntries(params.map(({ name, value }) => [name, value.kind === 'static' ? value.value : evaluate(value.condition, scope)])))
+    })
   }
 
   private listen(element: Element, handler: ModelHandler, frame: Frame): void {

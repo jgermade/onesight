@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::json::print_json;
+use crate::model::{ComponentModel, ModelElement, ModelNode, walk_model};
 use crate::types::{Member, Prop, Type, TypeTable, is_assignable, matches_type, print_type};
 use crate::validate::Signature;
 
@@ -68,6 +69,88 @@ pub struct Toggle {
 pub struct Set {
     pub set: String,
     pub to: Value,
+}
+
+impl Views {
+    /// The address of a view, as `/team/{id}`. Without one of its own it is its name, or `/` if it is the first.
+    pub fn address(&self, view: &str) -> String {
+        match self.views.get(view).and_then(|settings| settings.path.clone()) {
+            Some(path) => path,
+            None if self.start.as_deref() == Some(view) => "/".into(),
+            None => format!("/{view}"),
+        }
+    }
+}
+
+/// A view of the map: what takes from it to others, and what is left for the code of the user.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Flow {
+    pub view: String,
+    pub address: String,
+    pub to: Vec<Step>,
+    /// Its events that `views.json` does not have.
+    pub free: Vec<String>,
+    /// Whether something takes there from the first view.
+    #[serde(rename = "isReached")]
+    pub is_reached: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Step {
+    pub view: String,
+    /// The event that takes there, if it is not a link.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
+    /// The view, or the component inside it, that has the link.
+    #[serde(rename = "linkIn", skip_serializing_if = "Option::is_none")]
+    pub link_in: Option<String>,
+}
+
+/// The map of the views, which is only what the files say.
+pub fn flow_of(components: &IndexMap<String, ComponentModel>, views: &Views) -> Vec<Flow> {
+    let all: Vec<&ComponentModel> = components.values().filter(|model| model.is_view).collect();
+    let mut flow: Vec<Flow> = all
+        .iter()
+        .map(|model| {
+            let empty = ViewSettings::default();
+            let on = &views.views.get(&model.name).unwrap_or(&empty).on;
+            let events = model.events.keys().filter_map(|event| match on.get(event) {
+                Some(Action::Go(Go { go, .. })) => Some(Step { view: go.clone(), event: Some(event.clone()), link_in: None }),
+                _ => None,
+            });
+            let mut to: Vec<Step> = events.collect();
+            // Also the ones deep inside its components.
+            let mut inside: IndexSet<&str> = IndexSet::from([model.name.as_str()]);
+            let mut at = 0;
+            while let Some(name) = inside.get_index(at).copied() {
+                at += 1;
+                let Some(model) = components.get(name) else { continue };
+                walk_model(std::slice::from_ref(&model.root), &mut |node| match node {
+                    ModelNode::Instance(instance) => drop(inside.insert(&instance.component)),
+                    ModelNode::Element(ModelElement { link: Some(link), .. }) => {
+                        let step = Step { view: link.view.clone(), event: None, link_in: Some(name.into()) };
+                        if !to.contains(&step) {
+                            to.push(step);
+                        }
+                    }
+                    _ => {}
+                });
+            }
+            let free = model.events.keys().filter(|event| !on.contains_key(*event)).cloned().collect();
+            Flow { view: model.name.clone(), address: views.address(&model.name), to, free, is_reached: false }
+        })
+        .collect();
+    let first = views.start.clone().or_else(|| flow.iter().map(|flow| flow.view.clone()).min());
+    let mut reached: IndexSet<String> = first.into_iter().collect();
+    let mut at = 0;
+    while let Some(name) = reached.get_index(at).cloned() {
+        at += 1;
+        reached.extend(flow.iter().filter(|flow| flow.view == name).flat_map(|flow| flow.to.iter().map(|step| step.view.clone())));
+    }
+    for view in &mut flow {
+        view.is_reached = reached.contains(&view.view);
+    }
+    flow
 }
 
 /// Reads the file. Without one, nothing is connected.
@@ -186,8 +269,10 @@ impl<'a> Checker<'a> {
 
     fn check_addresses(&mut self) {
         let mut taken: IndexMap<String, &str> = IndexMap::new();
-        for (name, settings) in &self.views.views {
-            let Some(path) = &settings.path else { continue };
+        for name in self.signatures.values().filter(|signature| signature.is_view).map(|signature| signature.name.as_str()) {
+            let empty = ViewSettings::default();
+            let settings = self.views.views.get(name).unwrap_or(&empty);
+            let path = &settings.path.clone().unwrap_or_else(|| self.views.address(name));
             let Some(parts) = parse_address(path) else {
                 self.problems.push(format!("\"{name}\": \"{path}\" is not an address, as /team/{{id}}."));
                 continue;
@@ -198,13 +283,13 @@ impl<'a> Checker<'a> {
                     self.problems.push(format!("\"{name}\": \"{param}\" is in its address and not in \"params\"."));
                 }
             }
-            for param in settings.params.iter().filter(|param| !in_path.contains(param.as_str())) {
+            for param in settings.params.iter().filter(|_| settings.path.is_some()).filter(|param| !in_path.contains(param.as_str())) {
                 if self.view(name).and_then(|view| view.props.get(param)).is_some_and(is_required) {
                     self.problems.push(format!("\"{name}\": its address needs {{{param}}}, which is required."));
                 }
             }
             // Which params they have is not seen from out of them.
-            let shape = parts.iter().map(|part| if param_of(part).is_some() { "{}" } else { part }).collect::<Vec<_>>().join("/");
+            let shape = parts.iter().map(|part| if param_of(part).is_some() { "{}" } else { *part }).collect::<Vec<_>>().join("/");
             if let Some(other) = taken.insert(shape, name) {
                 self.problems.push(format!("\"{name}\" and \"{other}\" have the same address."));
             }
@@ -212,16 +297,16 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn is_required(prop: &Prop) -> bool {
+pub(crate) fn is_required(prop: &Prop) -> bool {
     !prop.optional && prop.default.is_none()
 }
 
-fn is_in_address(kind: &Type) -> bool {
+pub(crate) fn is_in_address(kind: &Type) -> bool {
     matches!(kind, Type::String | Type::Number | Type::Union { .. })
 }
 
 /// The parts of an address between its slashes. `/` has none.
-fn parse_address(path: &str) -> Option<Vec<&str>> {
+pub(crate) fn parse_address(path: &str) -> Option<Vec<&str>> {
     let rest = path.strip_prefix('/')?;
     if rest.is_empty() {
         return Some(Vec::new());
@@ -231,7 +316,7 @@ fn parse_address(path: &str) -> Option<Vec<&str>> {
     parts.iter().all(|part| is_plain(param_of(part).unwrap_or(part))).then_some(parts)
 }
 
-fn param_of(part: &str) -> Option<&str> {
+pub(crate) fn param_of(part: &str) -> Option<&str> {
     part.strip_prefix('{')?.strip_suffix('}')
 }
 

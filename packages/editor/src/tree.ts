@@ -150,6 +150,8 @@ function describe(node: Node): Pick<Row, 'kind' | 'name' | 'detail'> {
   }
   if (node.name === 'slot') return { kind: 'slot', name: 'slot', detail: valueOf('name') ?? 'default' }
   if (node.name.includes('-')) return { kind: 'instance', name: node.name, detail: '' }
+  const view = node.name === 'a' ? valueOf('view') : undefined
+  if (view !== undefined) return { kind: 'element', name: 'a', detail: `→ ${view}` }
   return { kind: 'element', name: node.name, detail: classesOf(node).map((name) => `.${name}`).join('') }
 }
 

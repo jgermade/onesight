@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { applyChange, applyName, loadProject, shareWithBrand, takeStep, usesOf } from './rust.js'
+import { applyChange, applyName, loadLayers, loadProject, revisionOf, shareWithBrand, takeStep, usesOf } from './rust.js'
 
 let root: string
 let web: string
@@ -164,6 +164,19 @@ describe('a view', () => {
     expect(await applyName(web, { action: 'remove', kind: 'component', name: 'users' })).toMatchObject({ ok: true })
     expect(await views()).toEqual({ views: { about: { title: 'A' } } })
     expect(await read('web/design/users/users.html')).toBeUndefined()
+  })
+
+  it('has another name in the links to it, and is not deleted while there is one', async () => {
+    await put('web/design/app-card/app-card.html', component('app-card', '<a class="b" view="about">A</a>'))
+    expect(await applyName(web, { action: 'remove', kind: 'component', name: 'about' })).toMatchObject({ ok: false, message: expect.stringContaining('"app-card"') })
+    expect(await applyName(web, { action: 'rename', kind: 'component', name: 'about', to: 'about-us' })).toMatchObject({ ok: true })
+    expect(await read('web/design/app-card/app-card.html')).toContain('<a class="b" view="about-us">')
+  })
+
+  it('has no links from a component of the brand', async () => {
+    const { project } = await loadLayers(web)
+    const link = [{ op: 'insert', parent: [0], html: '<a view="about">A</a>' }] as const
+    expect(await applyChange(web, 'app-badge', revisionOf(project.components['app-badge']!), link)).toMatchObject({ ok: false, message: expect.stringContaining('do not have the same views') })
   })
 
   it('is of an app, and not of a brand', async () => {

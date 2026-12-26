@@ -6,7 +6,7 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::diagnostics::FormatError;
 use onesight_core::json::quote;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelNode, ModelValue,
+    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
     ResolvedPath, pascal_case, print_access, print_resolved, print_rich_text, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
@@ -103,6 +103,7 @@ impl Printer<'_> {
 
     fn element(&mut self, node: &ModelElement, indent: usize) -> String {
         let mut attributes: Vec<String> = node.attributes.iter().map(print_attribute).collect();
+        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
         attributes.extend(node.handlers.iter().map(|handler| self.dom_handler(handler)));
         attributes.push(scope_mark(self.component, node));
         let name = node.name.as_str();
@@ -222,6 +223,7 @@ fn names_in(instance: &ModelInstance) -> HashSet<&str> {
                 }
                 ModelNode::Element(element) => {
                     element.attributes.iter().for_each(|attribute| add_condition(&mut names, &attribute.value));
+                    element.link.iter().flat_map(|link| &link.params).for_each(|param| add_condition(&mut names, &param.value));
                     return add_handlers(&mut names, &element.handlers);
                 }
                 ModelNode::Instance(instance) => return add_instance(&mut names, instance),

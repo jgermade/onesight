@@ -60,6 +60,49 @@ describe('a view', () => {
   })
 })
 
+describe('a link to a view', () => {
+  const withLink = (link: string, props = 'id: string; n?: number; ids: string[]'): ProjectSource => project(VIEWS, {
+    ...COMPONENTS,
+    'app-menu': source(`<template component="app-menu" props="${props}"><nav>${link}</nav></template>`, props === '' ? {} : { id: 'a b', ids: [] }),
+    about: source('<template view="about"><main><app-menu id="a" ids="{ids}"></app-menu></main></template>'.replace('view="about"', 'view="about" props="ids: string[]"'), { ids: [] }),
+  })
+
+  it.each([
+    ['<a view="users">x</a>', '/'],
+    ['<a view="about" class="b">x</a>', '/about'],
+    ['<a view="user-detail" with-id="a/é">x</a>', '/team/a%2F%C3%A9'],
+    ['<a view="user-detail" with-tab="2" with-id="1">x</a>', '/team/1?tab=2'],
+  ])('%s has the address of the view', (link, address) => {
+    const compiled = compileProject(withLink(link))
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+    const menu = compiled.project.components.get('app-menu')!.root
+    const a = menu.kind === 'element' ? menu.children[0] : undefined
+    expect(a?.kind === 'element' && a.attributes).toContainEqual({ name: 'href', value: { kind: 'static', value: address } })
+  })
+
+  it('is in the map, from the views that have it inside', () => {
+    const compiled = compileProject(withLink('<a view="user-detail" with-id="{id}">x</a>'))
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+    expect(compiled.project.flow).toEqual(expect.arrayContaining([
+      { view: 'users', address: '/', to: [{ view: 'user-detail', event: 'open' }], free: [], isReached: true },
+      { view: 'user-detail', address: '/team/{id}', to: [], free: [], isReached: true },
+      { view: 'about', address: '/about', to: [{ view: 'user-detail', linkIn: 'app-menu' }], free: [], isReached: false },
+    ]))
+  })
+
+  it.each([
+    ['<a view="none">x</a>', 'There is no view "none"'],
+    ['<a view="app-layout">x</a>', 'There is no view "app-layout"'],
+    ['<a view="users" href="/x">x</a>', 'has no "href"'],
+    ['<a view="user-detail">x</a>', 'needs its param "id"'],
+    ['<a view="user-detail" with-id="1" with-x="1">x</a>', '"x" is not a param'],
+    ['<a view="user-detail" with-id="1" with-tab="b">x</a>', '"tab" is a value of type number'],
+    ['<a view="user-detail" with-id="{ids}">x</a>', '"id" is'],
+    ['<a view="user-detail" with-id="1" with-tab="{n}">x</a>', 'may be missing'],
+    ['<b view="users">x</b>', 'only for a <template> or an <a>'],
+  ])('%s is wrong', (link, message) => expect(messages(withLink(link)).join('\n')).toContain(message))
+})
+
 describe('views.json', () => {
   it.each<[string, unknown, string]>([
     ['is JSON', '{', 'cannot be read'],

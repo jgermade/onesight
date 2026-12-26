@@ -4,7 +4,7 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::css::{extend_to_rich_text, selectors_matching};
 use onesight_core::diagnostics::FormatError;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelNode, ModelValue,
+    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
     may_be_empty, pascal_case, print_access, print_resolved, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
@@ -108,6 +108,7 @@ impl Printer<'_> {
         let name = &node.name;
         let mut attributes = extra.to_vec();
         attributes.extend(node.attributes.iter().map(print_attribute));
+        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
         attributes.extend(node.handlers.iter().map(|handler| {
             let on = if handler.on == "submit" { "submit.prevent" } else { &handler.on };
             print_handler(handler, on, Some(field_type(node)))

@@ -6,7 +6,7 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::css::{scope_css, selectors_matching};
 use onesight_core::diagnostics::FormatError;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelNode, ModelValue,
+    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
     ResolvedPath, pascal_case, print_access, print_resolved, print_rich_text,
 };
 use onesight_core::rich_text::RichKind;
@@ -174,6 +174,7 @@ impl Printer<'_> {
         let is_content = |attribute: &ModelAttribute| name == "textarea" && attribute.name == "value" && matches!(attribute.value, ModelValue::Static { .. });
         let mut attributes = directives.to_vec();
         attributes.extend(node.attributes.iter().filter(|attribute| !is_content(attribute)).map(print_attribute));
+        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
         attributes.extend(node.handlers.iter().map(|handler| {
             let on = if handler.on == "submit" { "submit.prevent" } else { &handler.on };
             let property = if handler.argument == Some(ModelArgument::Checked) { "checked" } else { "value" };

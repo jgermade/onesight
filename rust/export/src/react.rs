@@ -6,7 +6,7 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::diagnostics::FormatError;
 use onesight_core::json::quote;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelNode, ModelValue,
+    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
     pascal_case, print_access, print_resolved, print_rich_text,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
@@ -80,6 +80,7 @@ impl Printer<'_> {
     fn element(&mut self, node: &ModelElement, indent: usize, extra: &[String], inline: bool) -> String {
         let mut attributes = extra.to_vec();
         attributes.extend(node.attributes.iter().map(|attribute| print_attribute(node, attribute)));
+        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
         attributes.extend(node.handlers.iter().filter_map(|handler| self.dom_handler(node, handler)));
         // React warns about a controlled field that nobody listens to.
         if needs_handler(node) {

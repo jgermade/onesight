@@ -15,6 +15,7 @@ const examples = loadExamples()
 const { project, cases } = withCases({
   types: examples.types + STRESS_TYPES,
   tokens: examples.tokens,
+  views: JSON.stringify({ start: 'person', views: { detail: { path: '/d/{id}', params: ['id', 'n'] } } }),
   components: { ...examples.components, ...STRESS },
 })
 const compiled = compileProject(project)

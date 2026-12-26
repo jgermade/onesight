@@ -34,7 +34,7 @@ use crate::site::{Site, load_site};
 use crate::tools::{Examples, Tools, examples_of, read_operations, read_scalar};
 use crate::values::{VALUES, ValueChange, known_values};
 use crate::watch::{Watch, watch_components};
-use crate::workspace::{Direction, Failure, ItemChange, Outcome, Reason, Session, TextChange, Workspace, revision_of};
+use crate::workspace::{Direction, Failure, ItemChange, Outcome, Reason, Session, TextChange, Workspace, revision_in};
 
 /// What every server of this program shares.
 #[derive(Clone)]
@@ -224,7 +224,8 @@ impl Editor {
         let is_brand = brand_name.is_some();
         let name = brand_name.map_or_else(|| name_of(session.directory), Ok)?;
         let (undo, redo) = session.next_steps();
-        let revisions: HashMap<&String, String> = layers.project.components.iter().map(|(name, source)| (name, revision_of(source))).collect();
+        let revisions: HashMap<&String, String> =
+            layers.project.components.keys().filter_map(|name| Some((name, revision_in(&layers.project, name)?))).collect();
         let state = json!({
             "project": layers.project,
             "revisions": revisions,

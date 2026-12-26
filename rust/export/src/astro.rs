@@ -4,8 +4,8 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::diagnostics::FormatError;
 use onesight_core::json::quote;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelAttribute, ModelElement, ModelInstance, ModelNode, ModelValue, ResolvedCondition, pascal_case,
-    print_access, print_resolved, print_rich_text, walk_model,
+    AttributeText, CompiledProject, ComponentModel, ModelAttribute, ModelElement, ModelInstance, ModelLink, ModelNode, ModelValue, ResolvedCondition,
+    pascal_case, print_access, print_resolved, print_rich_text, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
 use onesight_core::types::{Literal, Type};
@@ -109,6 +109,7 @@ impl Printer<'_> {
         // The text of a <textarea> is its content, and a <select> has no value in HTML.
         let is_attribute = |attribute: &&ModelAttribute| attribute.name != "value" || !matches!(name, "textarea" | "select");
         let mut attributes: Vec<String> = node.attributes.iter().filter(is_attribute).map(print_attribute).collect();
+        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
         attributes.push(scope_mark(self.component, node));
         let value = value_of(node).map(print_value);
         if name == "option"

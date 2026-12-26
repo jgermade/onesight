@@ -17,7 +17,7 @@ use onesight_core::serializer::serialize;
 use onesight_core::tree::{node_at, print_node_path};
 use onesight_core::types::{print_prop, print_type};
 use onesight_core::validate::{ProjectDiagnostic, validate_project};
-use onesight_core::views::VIEWS;
+use onesight_core::views::{Flow, Step, VIEWS};
 use onesight_export::{Target, export};
 use regex::Regex;
 use serde::Deserialize;
@@ -33,7 +33,7 @@ use crate::selection::{Selection, Selections};
 use crate::settings::SETTINGS;
 use crate::site::{Site, load_site};
 use crate::values::ValueChange;
-use crate::workspace::{Failure, Outcome, Reason, Refusal, Saved, TextChange, Workspace, revision_of};
+use crate::workspace::{Failure, Outcome, Reason, Refusal, Saved, TextChange, Workspace, revision_in};
 
 const MAX_SHOTS: usize = 8;
 /// How long the editor may take to follow a change.
@@ -223,6 +223,11 @@ impl Tools {
         if !project.views.is_empty() {
             parts.push(section(VIEWS, &project.views));
         }
+        if let Ok(compiled) = compile_project(project)
+            && !compiled.flow.is_empty()
+        {
+            parts.push(section("map of the views", &compiled.flow.iter().map(print_flow).collect::<Vec<_>>().join("\n")));
+        }
         if let Some(brand) = &layers.brand {
             let shared: Vec<&str> = brand.files.components.keys().filter(|name| !layers.own.components.contains_key(*name)).map(String::as_str).collect();
             let shared = if shared.is_empty() { "no components yet".into() } else { shared.join(", ") };
@@ -240,7 +245,7 @@ impl Tools {
         let Some(source) = project.components.get(component) else { return Err(unknown_component(&project, component)) };
         let start = format!("{component}/");
         let own: Vec<ProjectDiagnostic> = validate_project(&project).diagnostics.into_iter().filter(|problem| problem.file.starts_with(&start)).collect();
-        let mut parts = describe(component, source);
+        let mut parts = describe(&project, component, source);
         parts.extend(problems(&project, &own));
         text(&parts)
     }
@@ -253,8 +258,8 @@ impl Tools {
             };
             let project = self.project()?;
             let source = project.components.get(&current.component);
-            if let Some(source) = source.filter(|source| revision_of(source) == current.revision) {
-                return text(&describe_selection(&current, source)?);
+            if let Some(source) = source.filter(|_| revision_in(&project, &current.component).as_ref() == Some(&current.revision)) {
+                return text(&describe_selection(&project, &current, source)?);
             }
             if Instant::now() >= deadline {
                 return Err(match source {
@@ -272,7 +277,7 @@ impl Tools {
         match self.workspace.enter().apply_change(&component, revision.as_deref(), &operations) {
             Ok(Saved { project, files }) => {
                 let saved = if files.is_empty() { "The operations changed nothing.".into() } else { format!("Saved: {}", files.join(", ")) };
-                let source = project.components.get(&component).map(|source| describe(&component, source)).unwrap_or_default();
+                let source = project.components.get(&component).map(|source| describe(&project, &component, source)).unwrap_or_default();
                 text(&[vec![saved], source].concat())
             }
             Err(Failure::Io(error)) => Err(failed(error)),
@@ -413,17 +418,21 @@ fn nothing_saved(refusal: &Refusal) -> String {
     parts.join("\n\n")
 }
 
-fn describe_selection(Selection { component, node, fixture, language, width, .. }: &Selection, source: &ComponentSource) -> Result<Vec<String>, String> {
+fn describe_selection(
+    project: &ProjectSource,
+    Selection { component, node, fixture, language, width, .. }: &Selection,
+    source: &ComponentSource,
+) -> Result<Vec<String>, String> {
     let language = language.as_ref().map(|language| format!(" in \"{language}\"")).unwrap_or_default();
     let width = width.map(|width| format!(" at {width} pixels")).unwrap_or_default();
     let view = format!("The user has {component} open, with the example \"{fixture}\"{language}{width}.");
-    let Some(path) = node else { return Ok([vec![format!("{view} No node is selected.")], describe(component, source)].concat()) };
+    let Some(path) = node else { return Ok([vec![format!("{view} No node is selected.")], describe(project, component, source)].concat()) };
     // With the same revision, the path is that of the document that the editor has.
     let nodes = parse(&source.html).map_err(|error| error.to_string())?;
     let root = nodes.iter().find_map(|node| if let Node::Element(root) = node { Some(root) } else { None }).ok_or("The component is empty.")?;
     let selected = node_at(root, path).map_err(|error| error.0)?;
     let parts = vec![format!("{view} The selected node is {}:", print_node_path(path)), section("selected", &serialize(std::slice::from_ref(selected)))];
-    Ok([parts, describe(component, source)].concat())
+    Ok([parts, describe(project, component, source)].concat())
 }
 
 /// Fixtures of a component, ready to show.
@@ -457,14 +466,27 @@ pub fn examples_of(project: &ProjectSource, component: &str, wanted: &[String], 
     Ok(Examples { names, shots })
 }
 
-fn describe(name: &str, source: &ComponentSource) -> Vec<String> {
+fn describe(project: &ProjectSource, name: &str, source: &ComponentSource) -> Vec<String> {
     vec![
-        format!("revision: {}", revision_of(source)),
+        format!("revision: {}", revision_in(project, name).unwrap_or_default()),
         section(&format!("{name}.html"), &source.html),
         section("nodes", &outline_of(&source.html)),
         section(&format!("{name}.css"), &source.css),
         section(&format!("{name}.fixtures.json"), &source.fixtures),
     ]
+}
+
+/// A line of the map: `users (/team): goes to user-detail (open)`.
+fn print_flow(Flow { view, address, to, free, is_reached }: &Flow) -> String {
+    let way = |step: &Step| match (&step.event, &step.link_in) {
+        (Some(event), _) => format!("{} (with {event})", step.view),
+        (None, Some(place)) => format!("{} (a link in {place})", step.view),
+        (None, None) => step.view.clone(),
+    };
+    let goes = if to.is_empty() { "goes nowhere".into() } else { format!("goes to {}", to.iter().map(way).collect::<Vec<_>>().join(", ")) };
+    let free = if free.is_empty() { String::new() } else { format!("; for the code of the user: {}", free.join(", ")) };
+    let lost = if *is_reached { "" } else { "; nothing takes to it" };
+    format!("{view} ({address}): {goes}{free}{lost}")
 }
 
 fn outline_of(html: &str) -> String {

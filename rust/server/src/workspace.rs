@@ -8,7 +8,9 @@ use indexmap::{IndexMap, IndexSet};
 use onesight_core::content::{ContentReference, ListChange, changed_list, read_content};
 use onesight_core::operations::{Operation, apply_operations, introduced_problems};
 use onesight_core::project::{ComponentSource, ProjectSource, project_files};
+use onesight_core::rename::has_links;
 use onesight_core::validate::ProjectDiagnostic;
+use onesight_core::views::parse_views;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -23,8 +25,20 @@ const MAX_STEPS: usize = 200;
 
 /// Of a component, to know if somebody changed it.
 pub fn revision_of(ComponentSource { html, css, fixtures }: &ComponentSource) -> String {
-    let text = Value::from(vec![html.as_str(), css, fixtures]).to_string();
-    hex::encode(Sha256::digest(text))[..12].into()
+    revision_with(&[html, css, fixtures])
+}
+
+/// The one of a component of a project. A view has also what it does.
+pub fn revision_in(project: &ProjectSource, name: &str) -> Option<String> {
+    let source = project.components.get(name)?;
+    let ComponentSource { html, css, fixtures } = source;
+    let views = parse_views(&project.views).unwrap_or_default();
+    let does = views.views.get(name).and_then(|settings| serde_json::to_string(settings).ok());
+    Some(does.map_or_else(|| revision_of(source), |does| revision_with(&[html, css, fixtures, &does])))
+}
+
+fn revision_with(texts: &[&str]) -> String {
+    hex::encode(Sha256::digest(Value::from(texts.to_vec()).to_string()))[..12].into()
 }
 
 /// Whole texts, not only the difference: a step is undone only if nobody touched its files.
@@ -161,7 +175,7 @@ impl Session<'_> {
         let layers = load_layers(self.directory)?;
         let project = &layers.project;
         match project.components.get(component) {
-            Some(source) if revision != Some(&revision_of(source)) => {
+            Some(_) if revision != revision_in(project, component).as_deref() => {
                 let message = if revision.is_none() { "The revision is missing.".into() } else { format!("\"{component}\" has changed since that revision.") };
                 return refuse(Reason::Conflict, project, message);
             }
@@ -182,6 +196,15 @@ impl Session<'_> {
         };
         if !result.introduced.is_empty() {
             return refuse_with(result.introduced, &result.project, "The operations leave errors.");
+        }
+        let is_shared =
+            layers.brand.as_ref().is_some_and(|brand| brand.files.components.contains_key(component)) && !layers.own.components.contains_key(component);
+        if is_shared && result.project.components.get(component).is_some_and(|source| has_links(&source.html)) {
+            return refuse(
+                Reason::Invalid,
+                project,
+                "It is of the brand, and its apps do not have the same views. It can emit an event, or have a slot for the link.",
+            );
         }
         let (mut before, mut after) = (project_files(project), project_files(&result.project));
         let files: IndexSet<String> = result.edits.into_iter().map(|edit| edit.file).collect();

@@ -39,30 +39,51 @@ pub fn rename_value_in(source: &ComponentSource, from: &str, to: &str) -> Compon
     ComponentSource { html: uses(&source.html), css: rename_value(&source.css, from, to), fixtures: uses(&source.fixtures) }
 }
 
-/// Whether a component uses another one, also in the slots of its examples.
+/// Whether a component has links to views, which only the views of one app can answer.
+pub fn has_links(html: &str) -> bool {
+    html.match_indices("view=").any(|(at, _)| is_in_tag(&html[..at], "<a"))
+}
+
+/// Whether a component uses another one, or goes to it if it is a view, also in the slots of its examples.
 pub fn uses_component(source: &ComponentSource, name: &str) -> bool {
     let tag = format!("<{name}");
-    [&source.html, &source.fixtures].iter().any(|text| {
-        text.match_indices(&tag).any(|(at, _)| {
-            let after = &text[at + tag.len()..];
-            ends_tag(after)
+    let has_link = source.html.match_indices(name).any(|(at, _)| is_link(&source.html[..at], &source.html[at + name.len()..]));
+    has_link
+        || [&source.html, &source.fixtures].iter().any(|text| {
+            text.match_indices(&tag).any(|(at, _)| {
+                let after = &text[at + tag.len()..];
+                ends_tag(after)
+            })
         })
-    })
 }
 
 /// Gives another name to a component in the files of one: its own, or one that uses it.
 pub fn rename_component_in(source: &ComponentSource, from: &str, to: &str) -> ComponentSource {
     let tags = |text: &str| replace_where(text, from, to, |before, after| (before.ends_with('<') || before.ends_with("</")) && ends_tag(after));
-    let html = replace_where(&tags(&source.html), from, to, is_declaration);
+    let html = replace_where(&tags(&source.html), from, to, |before, after| is_declaration(before, after) || is_link(before, after));
     ComponentSource { html, css: source.css.clone(), fixtures: tags(&source.fixtures) }
 }
 
 /// Whether a name is the value of `component` or `view` in a `<template>`.
 fn is_declaration(before: &str, after: &str) -> bool {
+    is_value_of(before, after, "component=", "<template") || is_value_of(before, after, "view=", "<template")
+}
+
+/// Whether a name is the value of `view` in an `<a>`.
+fn is_link(before: &str, after: &str) -> bool {
+    is_value_of(before, after, "view=", "<a")
+}
+
+fn is_value_of(before: &str, after: &str, attribute: &str, tag: &str) -> bool {
     let quote = before.chars().next_back().filter(|c| matches!(c, '"' | '\''));
     let after = quote.map_or(Some(after), |quote| after.strip_prefix(quote));
     let before = quote.map_or(before, |_| &before[..before.len() - 1]);
-    let (Some(after), Some(before)) = (after, ["component=", "view="].iter().find_map(|name| before.strip_suffix(name))) else { return false };
-    let Some(tag) = before.rfind("<template").map(|at| &before[at + "<template".len()..]) else { return false };
-    after.starts_with(|c: char| is_space(c) || c == '>') && !tag.contains('>') && tag.ends_with(|c: char| !is_name(c)) && run(tag, is_name) == 0
+    let (Some(after), Some(before)) = (after, before.strip_suffix(attribute)) else { return false };
+    after.starts_with(|c: char| is_space(c) || c == '>') && is_in_tag(before, tag)
+}
+
+/// Whether a text ends where an attribute of a tag starts.
+fn is_in_tag(before: &str, tag: &str) -> bool {
+    let Some(inside) = before.rfind(tag).map(|at| &before[at + tag.len()..]) else { return false };
+    !inside.contains('>') && inside.ends_with(|c: char| !is_name(c)) && run(inside, is_name) == 0
 }

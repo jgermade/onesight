@@ -9,6 +9,7 @@ use crate::content::{ProjectContent, has_content, resolve_content};
 use crate::css::check_css;
 use crate::diagnostics::{Diagnostic, FormatError};
 use crate::expression::{Condition, EventArgument, parse_handler, print_condition, print_path};
+use crate::operations::is_view;
 use crate::parser::parse;
 use crate::project::{ComponentSource, ProjectSource};
 use crate::rich_text::{BLOCK_HOLDERS, RichKind, rich_text_problem};
@@ -16,7 +17,7 @@ use crate::semantics::{DEFAULT_SLOT, Meaning, meaning_of, static_value};
 use crate::types::{
     Member, Members, Prop, Type, TypeTable, is_assignable, matches_type, number_length, parse_props, parse_types, print_type, resolve_path, unknown_type,
 };
-use crate::views::{VIEWS, views_problems};
+use crate::views::{VIEWS, is_in_address, is_required, parse_views, views_problems};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProjectDiagnostic {
@@ -166,7 +167,7 @@ pub fn validate_project(project: &ProjectSource) -> ProjectAnalysis {
             return result;
         }
     }
-    let mut checker = ProjectChecker { project, result, state: IndexMap::new() };
+    let mut checker = ProjectChecker { project, result, state: IndexMap::new(), links: Vec::new() };
     checker.check_css("tokens.css".into(), &project.tokens);
     for name in project.components.keys() {
         checker.lookup(name);
@@ -176,7 +177,26 @@ pub fn validate_project(project: &ProjectSource) -> ProjectAnalysis {
         let problems = views_problems(&project.views, signatures, types);
         checker.report_all(VIEWS, problems.into_iter().map(|message| Diagnostic { code: "invalid-views", message, span: None }));
     }
+    checker.check_links();
     checker.result
+}
+
+/// The attribute of an `<a>` that goes to a view.
+pub const LINK: &str = "view";
+/// Starts the ones that give a param to it.
+pub const LINK_PARAM: &str = "with-";
+
+/// An `<a view>`. The view can contain the component that has it, so it is checked at the end.
+struct Link {
+    file: String,
+    span: Option<Span>,
+    view: String,
+    params: Vec<(String, LinkValue)>,
+}
+
+enum LinkValue {
+    Text(String),
+    Data(Member),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -196,6 +216,7 @@ struct ProjectChecker<'a> {
     project: &'a ProjectSource,
     result: ProjectAnalysis,
     state: IndexMap<&'a str, State>,
+    links: Vec<Link>,
 }
 
 impl<'a> ProjectChecker<'a> {
@@ -230,6 +251,37 @@ impl<'a> ProjectChecker<'a> {
             self.result.signatures.insert(name.into(), Rc::new(signature));
         }
         self.state.insert(name, State::Done);
+    }
+
+    fn check_links(&mut self) {
+        let views = parse_views(&self.project.views).unwrap_or_default().views;
+        for Link { file, span, view, params } in std::mem::take(&mut self.links) {
+            let mut problems = Vec::new();
+            if let Some(target) = self.result.signatures.get(&view).filter(|signature| signature.is_view) {
+                let known = views.get(&view).map(|settings| settings.params.as_slice()).unwrap_or_default();
+                for (name, value) in &params {
+                    let Some(prop) = target.props.get(name).filter(|_| known.contains(name)) else {
+                        problems.push(format!("\"{name}\" is not a param of \"{view}\"."));
+                        continue;
+                    };
+                    let expected = describe(&prop.kind);
+                    match value {
+                        _ if !is_in_address(&prop.kind) => problems.push(format!("\"{name}\" is {expected}, which cannot be in an address.")),
+                        LinkValue::Text(text) if !accepts_text(&prop.kind, Some(text)) => problems.push(format!("\"{name}\" is {expected}.")),
+                        LinkValue::Data(member) if !is_assignable(&member.kind, &prop.kind) => {
+                            problems.push(format!("\"{name}\" is {expected}, not {}.", describe(&member.kind)));
+                        }
+                        LinkValue::Data(Member { optional: true, .. }) => problems.push(format!("\"{name}\" is in an address, and its value may be missing.")),
+                        _ => {}
+                    }
+                }
+                let missing = known.iter().filter(|name| target.props.get(*name).is_some_and(is_required) && !params.iter().any(|(given, _)| given == *name));
+                problems.extend(missing.map(|name| format!("\"{view}\" needs its param \"{name}\": write {LINK_PARAM}{name}.")));
+            } else if !self.project.components.get(&view).is_some_and(|source| is_view(&source.html)) {
+                problems.push(format!("There is no view \"{view}\"."));
+            }
+            self.report_all(&file, problems.into_iter().map(|message| Diagnostic { code: "invalid-link", message, span }));
+        }
     }
 
     fn report_all(&mut self, file: &str, diagnostics: impl IntoIterator<Item = Diagnostic>) {
@@ -473,16 +525,47 @@ impl ComponentChecker<'_, '_> {
         }
     }
 
+    /// `<a view="user-detail" with-id="{user.id}">`.
+    fn check_link(&mut self, element: &ElementNode, view: &Attribute, context: &Context) -> Result<(), FormatError> {
+        if let Some(href) = element.attribute("href") {
+            self.report("invalid-link", "A link to a view has no \"href\": it is the address of the view.", href.span);
+        }
+        let mut params = Vec::new();
+        for attribute in &element.attributes {
+            let Some(name) = attribute.name.strip_prefix(LINK_PARAM) else { continue };
+            let value = match &attribute.value {
+                AttributeValue::Expression { condition } => match self.type_of_condition(condition, context, attribute.span) {
+                    Some(member) => LinkValue::Data(member),
+                    None => continue,
+                },
+                _ => LinkValue::Text(static_value(attribute)?.into()),
+            };
+            params.push((name.into(), value));
+        }
+        let file = format!("{0}/{0}.html", self.signature.name);
+        self.project.links.push(Link { file, span: view.span, view: static_value(view)?.into(), params });
+        Ok(())
+    }
+
     fn check_attribute(&mut self, element: &ElementNode, attribute: &Attribute, context: &Context) -> Result<(), FormatError> {
         let Attribute { name, value, span, .. } = attribute;
         if let Some(event) = name.strip_prefix("on-") {
             return self.check_handler(attribute, context, event, &element_event(element));
+        }
+        let is_link = element.name == "a" && element.attribute(LINK).is_some();
+        if is_link && name == LINK {
+            return self.check_link(element, attribute, context);
+        }
+        if is_link && name.starts_with(LINK_PARAM) {
+            return Ok(());
         }
         let lower = name.to_ascii_lowercase();
         let problem = if lower.starts_with("on") {
             Some(("native-handler", format!("Write events as on-<event>, not \"{name}\".")))
         } else if lower == "style" {
             Some(("inline-style", "Styles belong in the component CSS.".into()))
+        } else if name == LINK {
+            Some(("unexpected-attribute", "\"view\" is only for a <template> or an <a>.".into()))
         } else if TEMPLATE_ATTRIBUTES.contains(&name.as_str()) {
             Some(("unexpected-attribute", format!("\"{name}\" is only allowed on <template>.")))
         } else if name == "ref" || name.starts_with("v-") || name.starts_with("data-c-") {

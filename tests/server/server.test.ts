@@ -63,6 +63,7 @@ describe('MCP server', () => {
     const listed = (await call('list_components')).text
     expect(listed).toContain('--- views ---\nteam\n  props: none')
     expect(listed).toContain('"start": "team"')
+    expect(listed).toContain('--- map of the views ---\nteam (/): goes to team (with open)')
     const wrong = await call('apply_ops', { component: 'team', revision: revision(text), ops: [{ op: 'setView', settings: { on: { open: { go: 'none' } } } }] })
     expect(wrong.text).toContain('there is no view "none"')
   })
