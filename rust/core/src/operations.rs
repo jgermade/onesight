@@ -20,7 +20,7 @@ use crate::tree::{
 };
 use crate::types::{Literal, Prop, Type, interface_ranges, parse_props, print_prop};
 use crate::validate::{ProjectDiagnostic, RESERVED_VIEWS, is_component_name, is_view_name, validate_project};
-use crate::views::{prune_view, set_start, set_view};
+use crate::views::{fill_params, prune_view, set_start, set_view};
 
 /// Declarations to set by property; `None` removes one.
 pub type Declarations = IndexMap<String, Option<String>>;
@@ -232,6 +232,9 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
         }
         let changed = if let Operation::SetView { settings } = operation { set_view(&project.views, name, settings) } else { set_start(&project.views, name) };
         project.views = changed.map_err(Problem)?;
+        if matches!(operation, Operation::SetView { settings } if settings.contains_key("params")) {
+            project.views = fill_params(&project.views, name, &validate_project(project).signatures).map_err(Problem)?;
+        }
         return Ok(());
     }
     if let Operation::Create { html, view } = operation {

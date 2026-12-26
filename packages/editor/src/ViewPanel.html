@@ -1,0 +1,105 @@
+<!-- What a view is in its app: its title and address, where its props come from and what its events do. -->
+<script :setup="{ project, view, wanted }: Props" lang="ts">
+  import type { CompiledProject, Operation, Prop, ViewAction } from '@onesight/core'
+
+  interface Props {
+    project: CompiledProject
+    view: string
+    /** A connection that was started in the map, and needs something. */
+    wanted: { event: string; action: ViewAction } | undefined
+  }
+  type Origin = 'data' | 'param' | 'state'
+
+  const ActionField = await import('./ActionField.html')
+  const AppIcon = await import('./AppIcon.html')
+  const ValueField = await import('./ValueField.html')
+  const { connect, firstValue, freeName, printType, settingsOf, valueOf } = await import('./flow')
+
+  $: model = $raw(project.components.get(view))
+  $: settings = $raw(settingsOf(project, view))
+  $: flow = $raw(project.flow.find((item) => item.view === view))
+  $: events = $raw([...model?.events.keys() ?? []])
+
+  const change = (...ops: Operation[]): void => { $emit('change', ops) }
+  const originOf = ({ name }: Prop): Origin => (settings.params?.includes(name) ? 'param' : Object.hasOwn(settings.state ?? {}, name) ? 'state' : 'data')
+  /** The settings with a prop that comes from another place. */
+  const withOrigin = (name: string, origin: Origin, first: unknown): Operation => {
+    const { [name]: _, ...state } = settings.state ?? {}
+    const params = (settings.params ?? []).filter((other) => other !== name)
+    return { op: 'setView', settings: { params: origin === 'param' ? [...params, name] : params, state: origin === 'state' ? { ...state, [name]: first } : state } }
+  }
+  const setOrigin = (prop: Prop, origin: string): void => change(withOrigin(prop.name, origin as Origin, firstValue(prop.type)))
+  const setFirst = (prop: Prop, typed: string): void => {
+    const value = valueOf(prop.type, typed)
+    if (value !== undefined) change(withOrigin(prop.name, 'state', value))
+  }
+  /** Only what can start with a plain value changes with an event alone. */
+  const canChange = (prop: Prop): boolean => firstValue(prop.type) !== undefined
+  const canBeGiven = (prop: Prop): boolean => ['string', 'number', 'union'].includes(prop.type.kind)
+
+  const KINDS = [{ name: 'Text', type: 'string' }, { name: 'Number', type: 'number' }, { name: 'Yes or no', type: 'boolean' }] as const
+  let isAdding = false
+  let added = { name: '', type: 'string', origin: 'param' }
+  const add = (): void => {
+    const words = added.name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean)
+    const typed = words.map((word, index) => (index === 0 ? word.charAt(0).toLowerCase() : word.charAt(0).toUpperCase()) + word.slice(1)).join('').replace(/^\d+/, '')
+    if (typed === '') return
+    const name = freeName(typed, model?.props.map((prop) => prop.name) ?? [])
+    const fixture = added.type === 'number' ? 1 : added.type === 'boolean' ? false : added.name.trim()
+    const origin = added.type === 'boolean' && added.origin === 'param' ? 'state' : added.origin as Origin
+    const ops: Operation[] = [{ op: 'addProp', name, type: added.type, fixture }]
+    if (origin !== 'data') ops.push(withOrigin(name, origin, added.type === 'string' ? '' : added.type === 'number' ? 0 : false))
+    change(...ops)
+    isAdding = false
+    added = { name: '', type: 'string', origin: 'param' }
+  }
+</script>
+
+<div class="view-panel">
+  <header><AppIcon name="page" /><h2>{{ view }}</h2><slot></slot></header>
+  <section class="group">
+    <ValueField label="Title" :now="settings.title ?? ''" placeholder="Team" @commit="change({ op: 'setView', settings: { title: $event.detail.trim() || null } })" />
+    <ValueField label="Address" :now="settings.path ?? ''" :placeholder="flow?.address" @commit="change({ op: 'setView', settings: { path: $event.detail.trim() || null } })" />
+    <p :if="project.views.start === view" class="hint">It is the first one that the app shows.</p>
+    <p :if="flow && !flow.isReached" class="hint">Nothing takes here from the first view.</p>
+  </section>
+  <section class="group" aria-label="Events">
+    <h3>What happens</h3>
+    <ActionField
+      :each="event in events" :key="event" :project="project" :view="view" :event="event" :wanted="wanted?.event === event ? wanted.action : undefined"
+      @change="change(connect(project, view, event, $event.detail ?? undefined))"
+    />
+    <p :if="events.length === 0" class="hint">Nothing in it emits an event yet. Open it, select a button and choose where it goes.</p>
+  </section>
+  <section class="group" aria-label="Properties">
+    <div class="title"><h3>What it needs</h3><button type="button" :aria-expanded="isAdding" @click="isAdding = !isAdding">Add</button></div>
+    <form :if="isAdding" class="variant" aria-label="New property" @submit.prevent="add">
+      <label>Name <input :value="added.name" autocomplete="off" spellcheck="false" placeholder="id" @input="added.name = $event.target.value"></label>
+      <label>Kind
+        <select :value="added.type" @change="added.type = $event.target.value"><option :each="kind in KINDS" :key="kind.type" :value="kind.type">{{ kind.name }}</option></select>
+      </label>
+      <label>From
+        <select :value="added.origin" @change="added.origin = $event.target.value">
+          <option :if="added.type !== 'boolean'" value="param">Who goes to it</option><option value="state">Changes in it</option><option value="data">Your data</option>
+        </select>
+      </label>
+      <button type="submit" class="action">Add</button>
+    </form>
+    <div :each="prop in model?.props ?? []" :key="prop.name" class="origin">
+      <label class="value" :title="printType(prop.type)"><span>{{ prop.name }}</span>
+        <select :value="originOf(prop)" :aria-label="`Where ${prop.name} comes from`" @change="setOrigin(prop, $event.target.value)">
+          <option value="data">Your data</option>
+          <option :if="canBeGiven(prop) || originOf(prop) === 'param'" value="param">Who goes to it</option>
+          <option :if="canChange(prop) || originOf(prop) === 'state'" value="state">Changes in it</option>
+        </select>
+      </label>
+      <label :if="originOf(prop) === 'state' && canChange(prop)" class="value given"><span>Starts as</span>
+        <select :if="prop.type.kind === 'boolean' || prop.type.kind === 'union'" :value="String(settings.state?.[prop.name])" :aria-label="`${prop.name} starts as`" @change="setFirst(prop, $event.target.value)">
+          <option :each="value in prop.type.kind === 'union' ? prop.type.values : ['true', 'false']" :key="value" :value="value">{{ prop.type.kind === 'union' ? value : value === 'true' ? 'yes' : 'no' }}</option>
+        </select>
+        <input :else :value="String(settings.state?.[prop.name] ?? '')" :aria-label="`${prop.name} starts as`" autocomplete="off" @change="setFirst(prop, $event.target.value)">
+      </label>
+    </div>
+    <p :if="model?.props.length === 0 && !isAdding" class="hint">Nothing. A component that needs data brings it when it is inserted.</p>
+  </section>
+</div>

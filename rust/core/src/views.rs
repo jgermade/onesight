@@ -388,6 +388,34 @@ pub fn remove_view(text: &str, view: &str) -> Result<String, String> {
     Ok(print(json))
 }
 
+/// Gives the argument of the events that go to a view to a param that it needs and they lack, if it can be it.
+pub fn fill_params(text: &str, view: &str, signatures: &IndexMap<String, std::rc::Rc<Signature>>) -> Result<String, String> {
+    let known = parse_views(text)?;
+    let (Some(target), Some(settings)) = (signatures.get(view), known.views.get(view)) else { return Ok(text.into()) };
+    let mut json = read(text)?;
+    let mut has_changed = false;
+    for (name, from) in &known.views {
+        for (event, action) in &from.on {
+            let Action::Go(Go { go, with }) = action else { continue };
+            let argument = signatures.get(name).and_then(|from| from.events.get(event)?.as_ref());
+            let missing: Vec<&Prop> = settings
+                .params
+                .iter()
+                .filter(|name| !with.contains_key(*name))
+                .filter_map(|name| target.props.get(name))
+                .filter(|prop| is_required(prop))
+                .collect();
+            let ([only], Some(argument)) = (missing.as_slice(), argument) else { continue };
+            let is_used = with.values().any(|value| value == EVENT_VALUE);
+            if go == view && !is_used && !argument.optional && is_assignable(&argument.kind, &only.kind) {
+                json["views"][name]["on"][event]["with"][&only.name] = EVENT_VALUE.into();
+                has_changed = true;
+            }
+        }
+    }
+    Ok(if has_changed { print(json) } else { text.into() })
+}
+
 /// Takes away what the file says of a view that its props and events no longer have.
 pub fn prune_view(text: &str, view: &Signature) -> Result<String, String> {
     let known = parse_views(text)?;

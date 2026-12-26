@@ -86,6 +86,8 @@ What its events do is not in the template. It is in `views.json`:
 - An event goes to a view (`go`, with its params in `with`), changes a boolean of the state (`toggle`) or gives a value to it (`set` and `to`). `$value` is the argument of the
   event, and is the whole value. An event that is not in `on` is for the user's code.
 - `path` is optional. Each part between its slashes is a text or a param. A param that is not in it has to be optional.
+- A link to a view is `<a view="user-detail" with-id="{user.id}">`, without `href`. Each `with-<param>` is a text or an expression alone. It can be in any component of an app,
+  and in none of a brand. It is exported as a normal address: the `path` of the view with its params, `/` for the first one, or its name. What is not in the path goes in the query.
 - Views, events, params, state and their types are checked. All of it is optional: the exported components do not have it.
 
 ## Props

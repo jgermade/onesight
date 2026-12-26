@@ -1,7 +1,7 @@
-import type { CompiledProject, NodePath } from '@onesight/core'
+import type { CompiledProject, NodePath, Operation } from '@onesight/core'
 import { DEFAULT_SLOT, VOID_ELEMENTS, indexedChildren } from '@onesight/core'
-import { cell } from './derive'
-import { contains, nodeOf } from './tree'
+import { cell } from './derive.js'
+import { contains, nodeOf } from './tree.js'
 
 /** What is being dragged: a node of the document, or new markup. */
 export interface Dragged {
@@ -10,6 +10,8 @@ export interface Dragged {
   readonly tag: string
   readonly path?: NodePath
   readonly html?: string
+  /** What changes before it goes in. */
+  readonly before?: readonly Operation[]
   /** The node stays where it is, and a copy goes to the new place. */
   readonly isCopy?: boolean
 }

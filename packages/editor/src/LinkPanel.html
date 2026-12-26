@@ -1,0 +1,99 @@
+<!-- Where the selected element takes to when it is clicked. -->
+<script :setup="{ project, component, node, path }: Props" lang="ts">
+  import type { CompiledProject, ElementNode, NodePath, Operation, Prop } from '@onesight/core'
+
+  interface Props { project: CompiledProject; component: string; node: ElementNode; path: NodePath }
+
+  const ActionField = await import('./ActionField.html')
+  const ValueField = await import('./ValueField.html')
+  const { getAttribute, serialize } = await import('@onesight/core')
+  const { connect, EVENT_VALUE, freeName, isRequired, paramsOf, settingsOf, valueOf } = await import('./flow')
+
+  $: model = $raw(project.components.get(component))
+  $: views = $raw([...project.components.values()].filter((other) => other.isView).map(({ name }) => name).sort())
+  $: isLink = node.name === 'a'
+  /** The events of the view that this element emits. */
+  const eventsOf = (from: ElementNode): string[] => from.attributes.flatMap(({ name, value }) =>
+    (name.startsWith('on-') && value.kind === 'static' ? [/^[^(]*/.exec(value.value)![0].trim()] : []))
+  $: events = $raw(model?.isView ? [...new Set(eventsOf(node))] : [])
+  const linkOf = (from: ElementNode): string => {
+    const value = from.name === 'a' ? getAttribute(from, 'view')?.value : undefined
+    return value?.kind === 'static' ? value.value : ''
+  }
+  $: linked = linkOf(node)
+  /** A view that was chosen and needs its params. */
+  let started = ''
+  const forget = (..._: readonly unknown[]): void => { started = '' }
+  $: forget(linked, component, path.join())
+  $: target = started || linked
+  $: params = $raw(target === '' ? [] : paramsOf(project, target))
+  let given: Record<string, string> = {}
+  const written = (name: string): string => {
+    const value = getAttribute(node, `with-${name}`)?.value
+    return given[name] ?? (value?.kind === 'static' ? value.value : value?.kind === 'expression' ? `{${value.condition.path.join('.')}}` : '')
+  }
+  $: isInstance = node.name.includes('-')
+  /** The events of a component that the view does not hear, so nothing can be connected to them. */
+  $: unheard = $raw(!isInstance || !model?.isView ? [] : [...project.components.get(node.name)?.events ?? []].filter(([name]) => getAttribute(node, `on-${name}`) === undefined))
+  const hear = (name: string, hasArgument: boolean): void => {
+    const event = freeName(name, [...model?.events.keys() ?? []])
+    emit([{ op: 'setAttr', node: path, name: `on-${name}`, value: `${event}(${hasArgument ? EVENT_VALUE : ''})` }])
+  }
+  $: hasClick = getAttribute(node, 'on-click') !== undefined
+  $: canClick = isLink || (model?.isView === true && !isInstance && !hasClick)
+
+  const finish = (view: string, needed: readonly Prop[]): void => {
+    started = view
+    if (needed.some((param) => isRequired(param) && written(param.name) === '')) return
+    const values = needed.flatMap((param) => (written(param.name) === '' ? [] : [{ param, text: written(param.name) }]))
+    if (isLink) {
+      const old = node.attributes.filter(({ name }) => name === 'href' || name.startsWith('with-')).map(({ name }) => name)
+      return emit([
+        ...old.map((name): Operation => ({ op: 'setAttr', node: path, name, value: null })),
+        { op: 'setAttr', node: path, name: 'view', value: view },
+        ...values.map(({ param, text }): Operation => ({ op: 'setAttr', node: path, name: `with-${param.name}`, value: text })),
+      ])
+    }
+    // A button emits an event of the view, which can take one value of its data.
+    const event = freeName(`goTo${view.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('')}`, [...model?.events.keys() ?? []])
+    const bound = values.find(({ text }) => /^\{.+\}$/.test(text))
+    const given = Object.fromEntries(values.map(({ param, text }) => [param.name, bound?.param === param ? EVENT_VALUE : valueOf(param.type, text) ?? text]))
+    emit([
+      { op: 'setAttr', node: path, name: 'on-click', value: `${event}(${bound ? bound.text.slice(1, -1).trim() : ''})` },
+      connect(project, component, event, { go: view, ...(values.length > 0 && { with: given }) }),
+    ])
+  }
+  const emit = (ops: Operation[]): void => {
+    given = {}
+    $emit('change', ops)
+  }
+  const choose = (view: string): void => {
+    given = {}
+    if (view !== '') return finish(view, paramsOf(project, view))
+    started = ''
+    if (linked === '') return
+    const old = node.attributes.filter(({ name }) => name === 'view' || name.startsWith('with-')).map(({ name }) => name)
+    emit([...old.map((name): Operation => ({ op: 'setAttr', node: path, name, value: null })), { op: 'setAttr', node: path, name: 'href', value: '#' }])
+  }
+  const give = (name: string, text: string): void => {
+    given = { ...given, [name]: text.trim() }
+    finish(target, params)
+  }
+  const describe = (element: ElementNode): string => (serialize(element.children).includes('<') ? element.name : serialize(element.children).trim() || element.name)
+</script>
+
+<section :if="views.length > 0 && (canClick || events.length > 0 || unheard.length > 0)" class="group" aria-label="Where it goes">
+  <h3>{{ isInstance ? 'What happens' : 'When it is clicked' }}</h3>
+  <label :if="canClick" class="value"><span>Go to</span>
+    <select :value="target" :aria-label="`Where ${describe(node)} goes`" @change="choose($event.target.value)">
+      <option value="">{{ isLink ? 'An address' : 'Nothing' }}</option>
+      <option :each="view in views" :key="view" :value="view">{{ view }}</option>
+    </select>
+  </label>
+  <div :if="target !== '' && params.length > 0" class="given">
+    <ValueField :each="param in params" :key="param.name" :label="param.name" :now="written(param.name)" placeholder="{user.id}" @commit="give(param.name, $event.detail)" />
+    <p :if="started !== '' && started !== linked" class="hint">It needs {{ params.filter(isRequired).map((param) => param.name).join(', ') }}: a text, or {name} for a property.</p>
+  </div>
+  <ActionField :each="event in events" :key="event" :project="project" :view="component" :event="event" :wanted="undefined" @change="$emit('change', [connect(project, component, event, $event.detail ?? undefined)])" />
+  <button :each="it in unheard" :key="it[0]" type="button" class="action" @click="hear(it[0], it[1] !== undefined)">Use its event “{{ it[0] }}”</button>
+</section>

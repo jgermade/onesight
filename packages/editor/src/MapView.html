@@ -1,0 +1,106 @@
+<!-- The views of the app, and what takes from one to another. It is only what the files say. -->
+<script :setup="{ project, thumbs, chosen }: Props" lang="ts">
+  import type { CompiledProject } from '@onesight/core'
+  import type { MapCard, Point } from './flow'
+  import type { Thumbs } from './thumbs'
+
+  interface Props { project: CompiledProject; thumbs: Thumbs | undefined; chosen: string | undefined }
+
+  const AppIcon = await import('./AppIcon.html')
+  const ComponentThumb = await import('./ComponentThumb.html')
+  const NameForm = await import('./NameForm.html')
+  const { arrowsOf, CARD, looseArrow, mapOf, rowPoint } = await import('./flow')
+
+  $: map = $raw(mapOf(project))
+  $: arrows = $raw(arrowsOf(map.cards))
+
+  /** An arrow that is being pulled. Without an event, which one it is comes after. */
+  let pulled: { view: string; event: string | undefined; from: Point; to: Point; over: string | undefined } | undefined
+  /** What is asked where an arrow was left: which event takes there, or the name of a new view. */
+  let asked: { view: string; event: string | undefined; to: string | undefined; at: Point } | undefined
+
+  const eventsOf = (view: string): string[] => [...project.components.get(view)?.events.keys() ?? []]
+  const pointOf = (event: PointerEvent): Point => {
+    const { left, top } = $self('.map-area')!.getBoundingClientRect()
+    return { x: event.clientX - left, y: event.clientY - top }
+  }
+  const cardAt = ({ x, y }: Point): MapCard | undefined => map.cards.find((card) => x >= card.x && x <= card.x + CARD.width && y >= card.y && y <= card.y + card.height)
+
+  const pull = (event: PointerEvent, card: MapCard, index: number | undefined): void => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    ;(event.currentTarget as Element).setPointerCapture(event.pointerId)
+    const from = index === undefined ? { x: card.x + CARD.width, y: card.y + 20 } : rowPoint(card, index, false)
+    asked = undefined
+    pulled = { view: card.view, event: index === undefined ? undefined : card.rows[index]!.event, from, to: pointOf(event), over: undefined }
+  }
+  const onPull = (event: PointerEvent): void => {
+    if (!pulled) return
+    const to = pointOf(event)
+    pulled = { ...pulled, to, over: cardAt(to)?.view }
+  }
+  const leave = (event: PointerEvent): void => {
+    if (!pulled) return
+    const { view, event: name, over, from } = pulled
+    const at = pointOf(event)
+    pulled = undefined
+    // A click on the point is not a pull.
+    if (Math.hypot(at.x - from.x, at.y - from.y) < 12) return
+    if (over === undefined && name === undefined && eventsOf(view).length === 0) return void $emit('choose', view)
+    if (over !== undefined && name !== undefined) $emit('connect', { view, event: name, to: over })
+    else asked = { view, event: name, to: over, at }
+  }
+  const answer = (event: string): void => {
+    if (!asked) return
+    if (asked.to === undefined) return void (asked = { ...asked, event })
+    $emit('connect', { view: asked.view, event, to: asked.to })
+    asked = undefined
+  }
+  const create = (name: string): void => {
+    if (asked?.event !== undefined) $emit('create', { name, from: { view: asked.view, event: asked.event } })
+    asked = undefined
+  }
+  const pixels = ({ x, y }: Point): string => `left: ${x}px; top: ${y}px`
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (event.key !== 'Escape' || !(asked || pulled)) return
+    event.stopPropagation()
+    asked = pulled = undefined
+  }
+</script>
+
+<div class="canvas map" role="group" aria-label="Map" @keydown="onKeydown" @click="$event.target.closest('.map-card, .map-ask') || $emit('choose', undefined)">
+  <div class="map-area" :style="`width: ${map.width}px; height: ${map.height}px`">
+    <svg class="arrows" :width="map.width" :height="map.height" aria-hidden="true">
+      <defs><marker id="arrow-end" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M1 1 7 4 1 7" /></marker></defs>
+      <path :each="arrow in arrows" :key="arrow.key" class="arrow" :class="{ lit: chosen === arrow.from || chosen === arrow.to }" :d="arrow.path" marker-end="url(#arrow-end)" />
+      <path :if="pulled" class="arrow lit" :d="looseArrow(pulled.from, pulled.to)" marker-end="url(#arrow-end)" />
+    </svg>
+    <article
+      :each="card in map.cards" :key="card.view" class="map-card" :class="{ chosen: card.view === chosen, over: card.view === pulled?.over, lost: !card.isReached }"
+      :aria-label="card.view" :style="`${pixels(card)}; width: ${CARD.width}px; height: ${card.height}px`"
+    >
+      <button type="button" class="map-name" :aria-pressed="card.view === chosen" title="Double click to open it" @click="$emit('choose', card.view)" @dblclick="$emit('open', card.view)">
+        <span class="name"><AppIcon :if="card.isStart" name="flag" />{{ card.view }}</span><small>{{ card.address }}</small>
+        <ComponentThumb :name="card.view" :thumbs="thumbs" />
+      </button>
+      <span class="port head" title="Pull to the view that it takes to" @pointerdown="pull($event, card, undefined)" @pointermove="onPull" @pointerup="leave" @pointercancel="pulled = undefined"></span>
+      <button type="button" class="action map-open" @click="$emit('open', card.view)">Open</button>
+      <p :if="!card.isReached" class="map-lost">Nothing takes here</p>
+      <ul>
+        <li :each="row, index in card.rows" :key="row.key" :class="{ free: !row.to }" :title="`${row.label}: ${row.does}`">
+          <span class="name">{{ row.label }}</span><span class="does">{{ row.does }}</span>
+          <span :if="row.event" class="port" :data-event="row.event" title="Pull to the view that it takes to" @pointerdown="pull($event, card, index)" @pointermove="onPull" @pointerup="leave" @pointercancel="pulled = undefined"></span>
+        </li>
+      </ul>
+    </article>
+    <div :if="asked" class="map-ask" role="dialog" aria-label="Connect" :style="pixels(asked.at)">
+      <div :if="asked.event === undefined" class="which">
+        <strong>{{ asked.to === undefined ? `What takes from ${asked.view} to it?` : `What takes to ${asked.to}?` }}</strong>
+        <button :each="event in eventsOf(asked.view)" :key="event" type="button" class="action" @click="answer(event)">{{ event }}</button>
+        <p :if="eventsOf(asked.view).length === 0" class="hint">Nothing in {{ asked.view }} emits an event yet. Open it, select a button and choose where it goes.</p>
+      </div>
+      <NameForm :else kind="view" @create="create($event.detail.name)" />
+      <button type="button" class="action" @click="asked = undefined">Cancel</button>
+    </div>
+  </div>
+</div>

@@ -196,6 +196,13 @@ The editor has two modes, at the top. "Components" is for the pieces, and "Struc
 `docs/format.md`). A new view can start inside a component that others go inside, which is how views share a header and a menu; the icon of a diamond with a cross
 marks those components. The flag is the first view that the app shows. Going into a component from a view does not change the mode.
 
+"Structure" opens the map of the views. Pulling from the point of an event to a view connects them, and to an empty place makes a new view. From the point of a view,
+it asks which event. What nothing takes to from the first view is marked, and counted at the top. The panel of a view has its title and address, what its events do and
+where its props come from. "Go to", in the panel of an element, connects it: a link gets `view`, and a button an event of the view. A component inserted in a view brings the
+props that it needs, with its example, and its events. "Try" goes through the app with the examples as data: the user's code does not run, and nothing is saved.
+
+The panels at the sides fold to a narrow strip, remembered in the browser. The left one keeps the icons to insert, without the list and the nodes.
+
 A light bar next to the selected element (`W` opens it) has one button for each thing:
 background, color, type, space, border, corners, shadow, opacity and, if it has children, how they are
 placed: rows, columns, a grid and their alignment.

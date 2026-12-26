@@ -166,3 +166,14 @@ describe('operations of views', () => {
     expect(() => apply('images', [{ op: 'create', view: true, html: '<p></p>' }])).toThrow('not names of views')
   })
 })
+
+it('gives the argument of an event to a param that the view needs now, only if it can be it', () => {
+  const go = { open: { go: 'user-detail' }, toggleMenu: { go: 'user-detail' } }
+  const project = (event: keyof typeof go): ProjectSource =>
+    ({ types: '', tokens: '', views: JSON.stringify({ views: { users: { on: { [event]: go[event] } } } }), components: COMPONENTS })
+  const needed = [{ op: 'setView', settings: { params: ['id'] } }] as const
+  const done = applyOperations(project('open'), 'user-detail', needed)
+  expect(JSON.parse(done.project.views!).views.users.on).toEqual({ open: { go: 'user-detail', with: { id: '$value' } } })
+  // Without an argument, nothing can be given, and that is said.
+  expect(applyOperations(project('toggleMenu'), 'user-detail', needed).introduced.map(({ message }) => message).join()).toContain('id')
+})
