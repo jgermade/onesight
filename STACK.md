@@ -60,7 +60,8 @@ cargo test
 `setup.sh` installs a release, as a program, in Docker or in Kubernetes, and `tests/setup.test.ts` runs it with false commands. The workflow
 `Release` makes one: it is started by hand on `main`, raises the version of `rust/Cargo.toml`, and publishes the programs, the
 image, the chart and `setup.sh`. `docker build .` makes the image from the code.
-The version in the code is the one of the last release: `0.0.0` until the first one, which is a `minor`. `node rust/notices.mjs` collects the licenses of
+The version in the code is the one of the last release. `npm/` has the packages for `npx onesight`: `npm/pack.mjs` makes them from the archives of a
+release, and `tests/npm.test.ts` tries them. They are published if the variable `PUBLISH_NPM` of the repository is `true`. `node rust/notices.mjs` collects the licenses of
 what the program has inside. The chart is in `deploy/helm/onesight`; with Helm, check it with
 `helm lint --strict deploy/helm/onesight -f deploy/helm/onesight/ci/full-values.yaml`, and with `minimal-values.yaml`.
 

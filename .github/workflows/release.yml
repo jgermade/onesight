@@ -312,6 +312,45 @@ jobs:
             --title "onesight ${TAG}" \
             --generate-notes
 
+  # `npx onesight`: a package that chooses, and one for each system with the program. It is off until the variable
+  # PUBLISH_NPM of the repository is "true". The first time it needs the secret NPM_TOKEN; later, only that this
+  # workflow is the trusted publisher of the four packages.
+  npm-publish:
+    if: needs.prepare.outputs.should_publish == 'true' && vars.PUBLISH_NPM == 'true'
+    needs: [prepare, build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: onesight-*
+          merge-multiple: true
+      - name: Publish the packages
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          node npm/pack.mjs "${TAG#v}" artifacts packages-npm
+          # The one that chooses is the last: when it is there, the others are too. Running it again goes on where it was.
+          for name in linux-x64 linux-arm64 darwin-arm64 onesight; do
+            package="$(node -p "require('./packages-npm/${name}/package.json').name")"
+            if npm view "${package}@${TAG#v}" version >/dev/null 2>&1; then echo "${package} is already there"; continue; fi
+            (cd "packages-npm/${name}" && npm publish --provenance --access public)
+          done
+
   # Container image: one native build per architecture, pushed by digest, then
   # joined into one multi-arch index that is tagged and signed.
   image:
