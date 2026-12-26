@@ -1,0 +1,12 @@
+{
+  "default": {
+    "props": {
+      "source": "&lt;<strong>template</strong>&gt;",
+      "vue": "&lt;<strong>template</strong>&gt;",
+      "react": "&lt;<strong>template</strong>&gt;",
+      "svelte": "&lt;<strong>template</strong>&gt;",
+      "astro": "&lt;<strong>template</strong>&gt;",
+      "jq79": "&lt;<strong>template</strong>&gt;"
+    }
+  }
+}

@@ -67,6 +67,10 @@ what the program has inside. The chart is in `deploy/helm/onesight`; with Helm, 
 
 The workflow `Check` runs all of this in each pull request and in `main`, and `Release` runs it first. If the pixels of a framework differ, it keeps the images as `parity-differences`.
 
+`site/` is the landing page, made with onesight: its design is in `site/design`, and `onesight site/design --editor` opens it. `npm run site` exports it and builds it with Astro in
+`site/dist`. The workflow `Pages` publishes it from `main`, and again after a release, because until then the page says how to build the program. What onesight writes there is not in git;
+`home.code.ts`, `[...path].astro` and `landing.ts` are of the page.
+
 Without `npm run build` the program compiles anyway, and says what it lacks when it is needed.
 `rust/export/tests/expected` has the code that the exporters must write. After a change on purpose,
 `UPDATE=1 cargo test -p onesight-export` writes it again: read the difference before the commit.

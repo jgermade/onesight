@@ -1,0 +1,8 @@
+@import '@fontsource-variable/onest';
+
+:root { color-scheme: light dark; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--color-page, #fff); color: var(--color-text, #16181d); font: 17px/1.55 'Onest Variable', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+* { box-sizing: border-box; }
+:focus-visible { outline: 3px solid #16181d; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

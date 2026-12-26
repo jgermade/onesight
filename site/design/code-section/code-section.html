@@ -1,0 +1,27 @@
+<template component="code-section" props="source: RichText; vue: RichText; react: RichText; svelte: RichText; astro: RichText; jq79: RichText">
+  <section class="section" id="code">
+    <h2 class="title">Draw it once, use it in five frameworks</h2>
+    <p class="lead">This is what the exporters wrote for this card. No library comes with it: each framework gets a component as you would write it, with its types and its styles.</p>
+    <div class="parts">
+      <div class="drawn">
+        <coffee-card id="cortado" name="Cortado" price="€1.80" isNew></coffee-card>
+        <h3 class="label">What onesight saves</h3>
+        <div class="code" role="region" tabindex="0" aria-label="The component as onesight saves it">{source}</div>
+      </div>
+      <div class="written">
+        <fieldset class="tabs"><legend class="label">What your site gets</legend>
+          <label class="tab"><input type="radio" name="framework" class="choice" value="vue" checked>Vue</label>
+          <label class="tab"><input type="radio" name="framework" class="choice" value="react">React</label>
+          <label class="tab"><input type="radio" name="framework" class="choice" value="svelte">Svelte</label>
+          <label class="tab"><input type="radio" name="framework" class="choice" value="astro">Astro</label>
+          <label class="tab"><input type="radio" name="framework" class="choice" value="jq79">jq79</label>
+        </fieldset>
+        <div class="code pane vue" role="region" tabindex="0" aria-label="The code for Vue">{vue}</div>
+        <div class="code pane react" role="region" tabindex="0" aria-label="The code for React">{react}</div>
+        <div class="code pane svelte" role="region" tabindex="0" aria-label="The code for Svelte">{svelte}</div>
+        <div class="code pane astro" role="region" tabindex="0" aria-label="The code for Astro">{astro}</div>
+        <div class="code pane jq79" role="region" tabindex="0" aria-label="The code for jq79">{jq79}</div>
+      </div>
+    </div>
+  </section>
+</template>

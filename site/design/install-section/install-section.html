@@ -1,0 +1,23 @@
+<template component="install-section" props="isReleased: boolean">
+  <section class="section" id="install">
+    <h2 class="title">Put it on your computer</h2>
+    <div class="ways">
+      <div class="way main">
+        <template if="isReleased">
+          <p class="text">Linux and macOS with Apple silicon. It asks what to do: install, update or uninstall. It does not use sudo, and never deletes your designs.</p>
+          <command-line command="curl -fsSL https://github.com/jgermade/onesight/releases/latest/download/setup.sh | sh" on-copy="copy($value)"></command-line>
+        </template>
+        <template if="!isReleased">
+          <p class="text">The first release is not out yet. Until then, Docker builds it from the code, and it opens at 127.0.0.1:4310.</p>
+          <command-line command="docker build -t onesight https://github.com/jgermade/onesight.git" on-copy="copy($value)"></command-line>
+          <command-line command="mkdir -p ~/designs && docker run --rm --init --user $(id -u):$(id -g) -p 127.0.0.1:4310:4310 -v ~/designs:/designs onesight" on-copy="copy($value)"></command-line>
+        </template>
+      </div>
+      <div class="way">
+        <h3 class="name">For a team</h3>
+        <p class="text">The same program in a server, with Docker or in Kubernetes with its chart. People enter with a passkey or a code by mail, and see only the projects that are shared with them.</p>
+        <p class="more"><a href="https://github.com/jgermade/onesight#for-several-people" class="link">How to set it up</a></p>
+      </div>
+    </div>
+  </section>
+</template>

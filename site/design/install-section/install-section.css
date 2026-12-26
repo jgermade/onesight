@@ -1,0 +1,9 @@
+.section { padding: var(--band) var(--side); background: var(--color-brand); color: var(--color-ink); }
+.title { margin: 0; font-size: clamp(40px, 6.2vw, 84px); font-weight: 800; letter-spacing: -0.035em; line-height: 1; text-wrap: balance; }
+.ways { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 40px 64px; margin-top: 44px; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+.text { max-width: 38em; margin: 0; font-size: 18px; font-weight: 500; }
+.name { margin: 0 0 6px; font-size: 22px; font-weight: 750; line-height: 1.2; }
+.more { margin: 14px 0 0; }
+.link { color: inherit; font-weight: 700; text-underline-offset: 4px; }
+@media (max-width: 820px) { .ways { grid-template-columns: minmax(0, 1fr); } }

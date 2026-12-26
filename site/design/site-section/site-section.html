@@ -1,0 +1,15 @@
+<template component="site-section" props="picture: string">
+  <section class="section">
+    <div class="words">
+      <h2 class="title">From a button to the whole site</h2>
+      <p class="lead">Components go into views, and the map says where each view takes to. Then you choose what comes out.</p>
+      <dl class="kinds">
+        <dt class="kind">Components</dt><dd class="what">The pieces, for the app that you already have.</dd>
+        <dt class="kind">A web</dt><dd class="what">With Astro: a page for each view, in each language, made once or on each visit.</dd>
+        <dt class="kind">An application</dt><dd class="what">With Vue, React or Svelte: it keeps its state, and has addresses if you want them.</dd>
+      </dl>
+      <p class="own">Your data and your logic stay in TypeScript files of yours, which onesight never changes.</p>
+    </div>
+    <img class="picture" src="{picture}" width="2020" height="1160" alt="The map of an app of a coffee shop: arrows go from the menu to a coffee, to the order, and to the page that says that it is on its way." loading="lazy">
+  </section>
+</template>

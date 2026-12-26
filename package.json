@@ -15,7 +15,8 @@
     "core": "rust/build.sh",
     "check": "npm run check --workspaces && tsc -p tests/tsconfig.json",
     "test": "vitest run",
-    "build": "npm run build --workspaces --if-present"
+    "build": "npm run build --workspaces --if-present",
+    "site": "cargo run --quiet --manifest-path rust/Cargo.toml -p onesight-server -- site/design --export && astro build --root site"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

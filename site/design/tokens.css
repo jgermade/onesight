@@ -1,0 +1,14 @@
+:root {
+  --color-brand: #f0500f;
+  --color-ink: #16181d;
+  --color-page: light-dark(#ffffff, #101216);
+  --color-text: light-dark(#16181d, #f3f4f6);
+  --color-soft: light-dark(#5a606b, #a9afba);
+  --color-line: light-dark(#dcdfe4, #30343c);
+  --color-code: light-dark(#f4f5f7, #191c22);
+  --color-mark: light-dark(#b93a05, #ff8a57);
+  --side: max(5vw, 20px);
+  --band: clamp(64px, 9vw, 128px);
+  --title: clamp(32px, 4.6vw, 56px);
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}

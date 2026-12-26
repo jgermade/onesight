@@ -1,0 +1,6 @@
+# What onesight writes. `npm run site` makes it again.
+src/code/
+src/design/**/*
+!src/design/**/
+!src/design/**/*.code.ts
+.astro/

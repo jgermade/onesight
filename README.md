@@ -1,5 +1,7 @@
 # onesight
 
+**[See what it does](https://jgermade.github.io/onesight/)**
+
 A visual editor for the components and pages of your sites, over files that are yours. It is also an MCP server, so an
 assistant such as Claude can design with you in the same files.
 
