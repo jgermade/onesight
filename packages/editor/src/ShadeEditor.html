@@ -45,7 +45,7 @@
     <button
       :each="choice in SIDES" :key="choice.label" type="button" :title="choice.label" :aria-label="choice.label" :aria-pressed="saved.value !== undefined && saved.value.side === choice.side"
       @pointerenter="$emit('preview', withChange({ side: choice.side }))" @pointerleave="$emit('back')" @click="$emit('save', withChange({ side: choice.side }))"
-    ><i class="sample" :style="choice.side ? `background: linear-gradient(${choice.side}, #14181c, #fff)` : 'background: #6b737c'"></i></button>
+    ><i class="sample" :style="choice.side ? `background: linear-gradient(${choice.side}, #181818, #fff)` : 'background: #727272'"></i></button>
   </div>
   <div class="swatches row" role="group" aria-label="Color of the shade">
     <button
