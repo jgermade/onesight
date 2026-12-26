@@ -15,9 +15,11 @@ https://github.com/jgermade/onesight#install`)
   process.exit(1)
 }
 
-const child = spawn(program, process.argv.slice(2), { stdio: 'inherit' })
 // Ctrl+C reaches both: the program closes what it has open, and this waits for it.
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+// Before the program starts, so that no signal leaves it alone.
+let child
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child?.kill(signal))
+child = spawn(program, process.argv.slice(2), { stdio: 'inherit' })
 child.on('error', (error) => {
   console.error(error.message)
   process.exit(1)
