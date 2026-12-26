@@ -51,21 +51,21 @@ it('edits the eye with the pointer and with the keyboard', async () => {
   await page.mouse.down()
   await page.mouse.move(x + width / 2 + 400, y + height / 2 + 400)
   await page.mouse.up()
-  expect(await page.locator('.rule').innerText()).toContain('border-radius: 50%')
+  expect(await page.locator('.values').innerText()).toContain('Corners 64%')
+  await corner.press('Home')
+  expect(await page.locator('.values').innerText()).toContain('Corners 0%')
+  await corner.press('End')
   await corner.press('ArrowLeft')
-  expect(await corner.getAttribute('aria-valuenow')).toBe('49')
+  expect(await corner.getAttribute('aria-valuenow')).toBe('63')
   await page.getByRole('slider', { name: 'Padding' }).press('End')
-  expect(await page.locator('.rule').innerText()).toContain('padding: 30%')
+  expect(await page.locator('.values').innerText()).toContain('Space inside 30%')
 })
 
-it('shows the code of each framework, and copies a command', async () => {
-  for (const [name, text] of [['React', 'export function CoffeeCard'], ['Svelte', '$props()'], ['Astro', 'Astro.props'], ['jq79', ':setup'], ['Vue', 'defineProps']] as const) {
-    await page.getByRole('radio', { name, exact: true }).check()
-    expect(await page.locator('.pane:visible').allInnerTexts()).toEqual([expect.stringContaining(text)])
-  }
-  await page.locator('#assistants').getByRole('button', { name: 'Copy' }).click()
+it('copies a command', async () => {
+  const line = page.locator('#install .line').first()
+  await line.getByRole('button', { name: 'Copy' }).click()
   await page.getByRole('button', { name: 'Copied' }).waitFor()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/^claude mcp add /)
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await line.locator('.command').innerText())
 })
 
 it('has everything it asks for, and fits in a phone', async () => {

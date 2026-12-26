@@ -10,10 +10,6 @@
       "to": "../src/design",
       "as": "web",
       "pages": "../src/pages"
-    },
-    "vue": "../src/code/vue",
-    "react": "../src/code/react",
-    "svelte": "../src/code/svelte",
-    "jq79": "../src/code/jq79"
+    }
   }
 }

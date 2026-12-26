@@ -1,12 +1,13 @@
-<template view="home" props="editor: string; map: string; source: RichText; vue: RichText; react: RichText; svelte: RichText; astro: RichText; jq79: RichText; isReleased: boolean">
+<template view="home" props="editor: string; map: string; isReleased: boolean">
   <div class="page">
     <site-header></site-header>
     <main>
       <hero-section></hero-section>
       <editor-section picture="{editor}"></editor-section>
-      <code-section source="{source}" vue="{vue}" react="{react}" svelte="{svelte}" astro="{astro}" jq79="{jq79}"></code-section>
+      <pieces-section></pieces-section>
       <site-section picture="{map}"></site-section>
-      <agent-section on-copy="copy($value)"></agent-section>
+      <brand-section></brand-section>
+      <agent-section></agent-section>
       <install-section isReleased="{isReleased}" on-copy="copy($value)"></install-section>
     </main>
     <site-footer></site-footer>

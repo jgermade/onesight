@@ -5,7 +5,7 @@ type Name = 'round' | 'space'
 const canvas = document.querySelector<HTMLElement>('[data-demo]')
 const eye = canvas?.querySelector<HTMLElement>('.eye')
 if (canvas && eye) {
-  const now: Record<Name, number> = { round: 28, space: 11 }
+  const now: Record<Name, number> = { round: 64, space: 11 }
   const handles = [...canvas.querySelectorAll<HTMLElement>('[data-handle]')]
 
   const set = (handle: HTMLElement, wanted: number): void => {
