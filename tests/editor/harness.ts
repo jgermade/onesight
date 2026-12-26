@@ -24,6 +24,9 @@ export let errors: string[]
 let allowed: RegExp
 export const allow = (pattern: RegExp): void => { allowed = pattern }
 
+/** The canvas does not let scripts run. Chromium sometimes says so, although there are none in it. */
+const BLOCKED = /^Blocked script execution in 'about:srcdoc'/
+
 beforeAll(async () => {
   ;[browser] = await Promise.all([
     chromium.launch(),
@@ -51,7 +54,7 @@ afterEach(async () => {
   await page.close()
   await server.close()
   await rm(directory, { recursive: true })
-  expect(errors.filter((error) => !allowed.test(error))).toEqual([])
+  expect(errors.filter((error) => !allowed.test(error) && !BLOCKED.test(error))).toEqual([])
 })
 
 export const open = async (component: string): Promise<void> => {

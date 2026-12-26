@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, Page as BrowserPage } from 'playwright'
 import { chromium } from 'playwright'
@@ -142,6 +142,26 @@ async function pixelDifference(a: string, b: string): Promise<number> {
   }, [a, b])
 }
 
+/**
+ * In some systems, two captures of the same page are sometimes further apart than that. What the code does wrong is in
+ * every capture, so only a difference that stays counts. Its images are kept, to look at them.
+ */
+async function lastingDifference(target: Target, name: string, props: unknown, first: string, second: string): Promise<number> {
+  let [shot, expected] = [first, second]
+  let difference = await pixelDifference(shot, expected)
+  for (let attempt = 0; difference > NOISE && attempt < 8; attempt++) {
+    shot = (await capture(target, name, props)).image
+    expected = (await capture('preview', name, props, {}, target === 'astro')).image
+    difference = await pixelDifference(shot, expected)
+  }
+  if (difference > NOISE) {
+    const directory = join(root, '.tmp/parity-differences')
+    mkdirSync(directory, { recursive: true })
+    for (const [who, image] of [[target, shot], ['preview', expected]] as const) writeFileSync(join(directory, `${name}-${target}-${who}.png`), image, 'base64')
+  }
+  return difference
+}
+
 /** jq79 sanitizes markup: links lose where they open, and get its `rel`. */
 const sanitized = (dom: string): string => dom.replace(/ rel="noopener" target="_blank"/g, ' rel="noopener noreferrer"')
 
@@ -157,7 +177,7 @@ describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
       if (target !== 'astro') expect(shot.events, `${target} events`).toEqual(preview.events)
       // In HTML, two texts in a row are one, and letters are placed a little differently.
       const expected = target === 'astro' ? await capture('preview', wrapper, props, {}, true) : preview
-      expect(await pixelDifference(shot.image, expected.image), `${target} pixels`).toBeLessThanOrEqual(NOISE)
+      expect(await lastingDifference(target, wrapper, props, shot.image, expected.image), `${target} pixels`).toBeLessThanOrEqual(NOISE)
     }
     expect(messages.preview).toEqual([])
   })

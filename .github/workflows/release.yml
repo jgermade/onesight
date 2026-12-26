@@ -34,7 +34,72 @@ env:
   HELM_SHA256_LINUX_AMD64: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
 
 jobs:
+  # The editor, with the core in WebAssembly: the same for every system. The tests run here, before there is
+  # a version: one that fails leaves no tag behind.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Install wasm-bindgen
+        run: |
+          VERSION="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' rust/Cargo.lock)"
+          cargo install --locked wasm-bindgen-cli --version "${VERSION}"
+      - run: npm ci
+      - run: npm run core
+      - run: npm run check
+      - run: npm run build
+      - name: Check the Rust code
+        working-directory: rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --examples
+      # The runner has a helm. The one that publishes is a known one.
+      - name: Check the chart
+        run: |
+          for values in minimal full; do
+            helm lint --strict deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml"
+            helm template onesight deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml" > /dev/null
+          done
+      - name: Collect the licenses of what the program has inside
+        run: node rust/notices.mjs THIRD-PARTY.txt
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: parity-differences
+          path: .tmp/parity-differences
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: |
+            packages/editor/dist
+            packages/render/dist
+            THIRD-PARTY.txt
+          if-no-files-found: error
+          retention-days: 1
+
   prepare:
+    needs: web
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -140,62 +205,6 @@ jobs:
           echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
           echo "ref=${NEW_SHA}" >> "${GITHUB_OUTPUT}"
           echo "should_publish=true" >> "${GITHUB_OUTPUT}"
-
-  # The editor, with the core in WebAssembly: the same for every system. The tests run here.
-  web:
-    needs: prepare
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.ref }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
-          rustup default stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-      - name: Install wasm-bindgen
-        run: |
-          VERSION="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' rust/Cargo.lock)"
-          cargo install --locked wasm-bindgen-cli --version "${VERSION}"
-      - run: npm ci
-      - run: npm run core
-      - run: npm run check
-      - run: npm run build
-      - name: Check the Rust code
-        working-directory: rust
-        run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-          cargo build --locked --examples
-      # The runner has a helm. The one that publishes is a known one.
-      - name: Check the chart
-        run: |
-          for values in minimal full; do
-            helm lint --strict deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml"
-            helm template onesight deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml" > /dev/null
-          done
-      - name: Collect the licenses of what the program has inside
-        run: node rust/notices.mjs THIRD-PARTY.txt
-      - run: npx playwright install --with-deps chromium
-      - run: npm test
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web
-          path: |
-            packages/editor/dist
-            packages/render/dist
-            THIRD-PARTY.txt
-          if-no-files-found: error
-          retention-days: 1
 
   build:
     needs: [prepare, web]
