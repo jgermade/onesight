@@ -78,6 +78,9 @@ The views of the app with their miniatures, and an arrow for each link and each 
 
 ## The user's code
 
+It is **optional**, and is turned on in an export, so the framework and how it is served are chosen before. Without it, everything until the map and "Try" works with the
+examples, and an app can be designed whole before choosing. It is TypeScript, in the project of the site and not among the files of the design: with two exports, each one has its own.
+
 Next to each exported view that needs it, a file that is created once and never written again. The types next to it are written each time:
 
 ```ts
@@ -88,7 +91,10 @@ export const on: Handlers = { save: async (user, { go }) => { await saveUser(use
 ```
 
 `load` runs in the browser in an application, when building in a static web, and in the server with SSR. `on` always runs in the browser. Sessions, validation, payments and
-anything else are here or behind it. Who wants another way exports only the components, as today.
+anything else are here or behind it.
+
+These two are plain TypeScript, the same in every framework, so they can be taken to another one. What only works inside a component of a framework (a composable of Vue, a
+hook of React, a store) goes in a third function, `use`, which is of that framework and is written again if it changes. Who wants another way exports only the components, as today.
 
 ## Exporting
 
