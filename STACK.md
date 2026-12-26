@@ -65,6 +65,8 @@ release, and `tests/npm.test.ts` tries them. They are published if the variable 
 what the program has inside. The chart is in `deploy/helm/onesight`; with Helm, check it with
 `helm lint --strict deploy/helm/onesight -f deploy/helm/onesight/ci/full-values.yaml`, and with `minimal-values.yaml`.
 
+The workflow `Check` runs all of this in each pull request and in `main`, and `Release` runs it first. If the pixels of a framework differ, it keeps the images as `parity-differences`.
+
 Without `npm run build` the program compiles anyway, and says what it lacks when it is needed.
 `rust/export/tests/expected` has the code that the exporters must write. After a change on purpose,
 `UPDATE=1 cargo test -p onesight-export` writes it again: read the difference before the commit.
