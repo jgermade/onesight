@@ -19,7 +19,8 @@ use crate::tree::{
     NodePath, TreeError, element_at, element_at_mut, indexed_children, insert_at, move_node, node_at, print_node_path, remove_at, require_content,
 };
 use crate::types::{Literal, Prop, Type, interface_ranges, parse_props, print_prop};
-use crate::validate::{ProjectDiagnostic, is_component_name, validate_project};
+use crate::validate::{ProjectDiagnostic, RESERVED_VIEWS, is_component_name, is_view_name, validate_project};
+use crate::views::{prune_view, set_start, set_view};
 
 /// Declarations to set by property; `None` removes one.
 pub type Declarations = IndexMap<String, Option<String>>;
@@ -37,9 +38,11 @@ pub enum NewValue {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Operation {
-    /// Creates the component. `html` is its root element.
+    /// Creates the component, or the view. `html` is its root element.
     Create {
         html: String,
+        #[serde(default)]
+        view: bool,
     },
     /// Inserts markup before the child at `index`; at the end when it is omitted.
     Insert {
@@ -100,6 +103,12 @@ pub enum Operation {
         #[serde(deserialize_with = "Option::deserialize")]
         fixture: Option<NewFixture>,
     },
+    /// Changes what the view has in `views.json`: `title`, `path`, `params`, `state` and `on`. `null` takes one away.
+    SetView {
+        settings: Map<String, Value>,
+    },
+    /// Makes the view the first one that is shown.
+    SetStart,
     /// Creates or replaces a shared type. A member name ending in `?` is optional.
     SetType {
         name: String,
@@ -121,6 +130,8 @@ impl Operation {
             Self::AddProp { .. } => "addProp",
             Self::AddVariant { .. } => "addVariant",
             Self::SetFixture { .. } => "setFixture",
+            Self::SetView { .. } => "setView",
+            Self::SetStart => "setStart",
             Self::SetType { .. } => "setType",
         }
     }
@@ -192,6 +203,13 @@ pub fn apply_operations(project: &ProjectSource, component: &str, operations: &[
     for (index, operation) in operations.iter().enumerate() {
         apply_one(&mut current, component, operation).map_err(|Problem(message)| OperationError { index, message })?;
     }
+    // An event or a prop that is gone takes with it what was connected.
+    if !current.views.is_empty()
+        && let Some(view) = validate_project(&current).signatures.get(component).filter(|signature| signature.is_view)
+        && let Ok(views) = prune_view(&current.views, view)
+    {
+        current.views = views;
+    }
     Ok(OperationResult { edits: diff_projects(project, &current), introduced: introduced_problems(project, &current), project: current })
 }
 
@@ -207,14 +225,27 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
         project.types = set_type(&project.types, name, members)?;
         return Ok(());
     }
-    if let Operation::Create { html } = operation {
-        if project.components.contains_key(name) {
-            return fail(format!("The component \"{name}\" already exists."));
+    if matches!(operation, Operation::SetView { .. } | Operation::SetStart) {
+        let is_view = project.components.get(name).is_some_and(|source| is_view(&source.html));
+        if !is_view {
+            return fail(format!("There is no view \"{name}\"."));
         }
-        if !is_component_name(name) {
+        let changed = if let Operation::SetView { settings } = operation { set_view(&project.views, name, settings) } else { set_start(&project.views, name) };
+        project.views = changed.map_err(Problem)?;
+        return Ok(());
+    }
+    if let Operation::Create { html, view } = operation {
+        if project.components.contains_key(name) {
+            return fail(format!("\"{name}\" already exists."));
+        }
+        if !view && !is_component_name(name) {
             return fail(format!("\"{name}\" must be kebab-case with a hyphen."));
         }
-        let mut nodes = parse(&format!("<template component=\"{name}\"></template>"))?;
+        if !is_view_name(name) {
+            return fail(format!("\"{name}\" must be kebab-case, as user-detail. These are not names of views: {}.", RESERVED_VIEWS.join(", ")));
+        }
+        let kind = if *view { "view" } else { "component" };
+        let mut nodes = parse(&format!("<template {kind}=\"{name}\"></template>"))?;
         if let Some(Node::Element(root)) = nodes.first_mut() {
             insert_at(root, &[], 0, parse(html)?, "")?;
         }
@@ -272,7 +303,9 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
                 cases.insert(name.clone(), case);
             })?;
         }
-        Operation::Create { .. } | Operation::SetType { .. } => return fail("This operation is not of a component."),
+        Operation::Create { .. } | Operation::SetView { .. } | Operation::SetStart | Operation::SetType { .. } => {
+            return fail("This operation is not of a component.");
+        }
     }
     Ok(())
 }
@@ -285,8 +318,13 @@ fn update_root(html: &str, update: impl FnOnce(&mut ElementNode) -> Result<(), P
 
 fn find_root(nodes: &mut [Node]) -> Result<&mut ElementNode, TreeError> {
     let roots = nodes.iter_mut().filter_map(|node| if let Node::Element(element) = node { Some(element) } else { None });
-    let mut roots = roots.filter(|element| element.attribute("component").is_some());
-    roots.next().ok_or_else(|| TreeError::new("The file has no <template component=\"…\">."))
+    let mut roots = roots.filter(|element| element.attribute("component").or_else(|| element.attribute("view")).is_some());
+    roots.next().ok_or_else(|| TreeError::new("The file has no <template component=\"…\"> or <template view=\"…\">."))
+}
+
+/// Whether the text of a component is the one of a view.
+pub fn is_view(html: &str) -> bool {
+    parse(html).is_ok_and(|mut nodes| find_root(&mut nodes).is_ok_and(|root| root.attribute("view").is_some()))
 }
 
 fn set_attribute(element: &mut ElementNode, name: &str, value: Option<&NewValue>) -> Result<(), Problem> {

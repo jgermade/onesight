@@ -59,7 +59,7 @@ fn print_component(model: &ComponentModel) -> String {
 
     let name = &model.name;
     let script: String = script.iter().map(|line| format!("{line}\n")).collect();
-    let markup = Printer { component: name }.element(&model.root, 1, &[], false);
+    let markup = Printer { component: name }.node(&model.root, 1, &[], false);
     format!(
         "<!-- Generated from {name}.html. Do not edit. -->\n\n<script setup lang=\"ts\">\n{script}</script>\n\n\
         <template>\n  {markup}\n</template>\n\n<style scoped src=\"./{name}.css\"></style>\n"
@@ -206,7 +206,7 @@ fn field_type(node: &ModelElement) -> &'static str {
 /// format does not allow. There is no switch for it, so report where it may happen.
 fn find_leaks(model: &ComponentModel, project: &CompiledProject) -> Result<Vec<String>, FormatError> {
     let mut children: Vec<&str> = Vec::new();
-    walk_model(&model.root.children, &mut |node| {
+    walk_model(std::slice::from_ref(&model.root), &mut |node| {
         if let ModelNode::Instance(instance) = node
             && !children.contains(&instance.component.as_str())
         {
@@ -215,7 +215,8 @@ fn find_leaks(model: &ComponentModel, project: &CompiledProject) -> Result<Vec<S
     });
     let mut leaks = Vec::new();
     for child in children {
-        let root = &project.components[child].root;
+        // Only a view has another component as its root, and it is in none.
+        let ModelNode::Element(root) = &project.components[child].root else { continue };
         let selectors = selectors_matching(&model.css, &root.name, &static_classes(root))?;
         let warn = |selector| format!("{}: in Vue, \"{selector}\" may also style the root element of {child}.", model.name);
         leaks.extend(selectors.into_iter().map(warn));

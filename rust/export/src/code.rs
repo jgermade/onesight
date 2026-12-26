@@ -53,7 +53,7 @@ pub fn print_attribute_lines(attributes: &[String], indent: usize) -> String {
 /// The components that a component uses, in order.
 pub fn instances(model: &ComponentModel) -> BTreeSet<&str> {
     let mut names = BTreeSet::new();
-    walk_model(&model.root.children, &mut |node| {
+    walk_model(std::slice::from_ref(&model.root), &mut |node| {
         if let ModelNode::Instance(instance) = node {
             names.insert(instance.component.as_str());
         }
@@ -62,9 +62,9 @@ pub fn instances(model: &ComponentModel) -> BTreeSet<&str> {
 }
 
 /// Every element of a component, from its root.
-pub fn elements(root: &ModelElement) -> Vec<&ModelElement> {
-    let mut found = vec![root];
-    walk_model(&root.children, &mut |node| {
+pub fn elements(root: &ModelNode) -> Vec<&ModelElement> {
+    let mut found = Vec::new();
+    walk_model(std::slice::from_ref(root), &mut |node| {
         if let ModelNode::Element(element) = node {
             found.push(element);
         }

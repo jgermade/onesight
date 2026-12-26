@@ -1,22 +1,31 @@
-<!-- `suggestions` are for who starts from nothing. -->
-<script :setup="{ suggestions }: { suggestions?: readonly string[] }" lang="ts">
-  const { componentName } = await import('./names')
+<!-- `suggestions` are for who starts from nothing, and `layouts` are the components that a view can be in. -->
+<script :setup="{ kind, suggestions, layouts }: { kind: 'component' | 'view'; suggestions?: readonly string[]; layouts?: readonly string[] }" lang="ts">
+  const { componentName, viewName } = await import('./names')
+  const nameOf = (text: string): string => (kind === 'view' ? viewName(text) : componentName(text))
   let typed = ''
-  $: name = componentName(typed)
+  let layout = ''
+  $: name = nameOf(typed)
 
-  const submit = (): void => {
-    if (name !== '') $emit('create', name)
+  const create = (wanted: string): void => {
+    if (wanted !== '') $emit('create', { name: wanted, layout: layout || undefined })
   }
 
   await $mounted()
   $self('input')?.focus()
 </script>
 
-<form class="new" aria-label="New component" @submit.prevent="submit">
-  <input :value="typed" aria-label="Name" placeholder="Hero, price card…" autocomplete="off" spellcheck="false" @input="typed = $event.target.value">
+<form class="new" :aria-label="`New ${kind}`" @submit.prevent="create(name)">
+  <input :value="typed" aria-label="Name" :placeholder="kind === 'view' ? 'Users, sign in…' : 'Hero, price card…'" autocomplete="off" spellcheck="false" @input="typed = $event.target.value">
   <button type="submit">Create</button>
   <small :if="name !== '' && name !== typed.trim()">It will be “{{ name }}”.</small>
+  <label :if="layouts && layouts.length > 0" class="layout">
+    Inside
+    <select :value="layout" @change="layout = $event.target.value">
+      <option value="">Nothing</option>
+      <option :each="other in layouts" :key="other">{{ other }}</option>
+    </select>
+  </label>
   <div :if="suggestions" class="suggestions" role="group" aria-label="To start with">
-    <button :each="suggestion in suggestions" :key="suggestion" type="button" @click="$emit('create', componentName(suggestion))">{{ suggestion }}</button>
+    <button :each="suggestion in suggestions" :key="suggestion" type="button" @click="create(nameOf(suggestion))">{{ suggestion }}</button>
   </div>
 </form>

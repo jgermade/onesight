@@ -16,6 +16,7 @@ use crate::text::{self, is_blank, is_markup_space};
 use crate::tree::{NodePath, is_space};
 use crate::types::{Literal, Member, Members, Prop, Type, TypeTable, print_type, resolve_path};
 use crate::validate::{BOOLEAN_ATTRIBUTES, ProjectDiagnostic, Signature, validate_project};
+use crate::views::{Views, parse_views};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ResolvedPath {
@@ -151,19 +152,16 @@ pub enum ModelNode {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ComponentModel {
     pub name: String,
+    #[serde(rename = "isView")]
+    pub is_view: bool,
     pub props: Vec<Prop>,
     pub slots: Vec<String>,
     pub events: IndexMap<String, Option<Member>>,
-    #[serde(serialize_with = "serialize_root")]
-    pub root: ModelElement,
+    /// An element, or also a component in a view.
+    pub root: ModelNode,
     pub css: String,
     /// The kinds of rich text that its elements hold, which the CSS has to reach.
     pub rich: Vec<RichKind>,
-}
-
-/// With its `kind`, as any other element.
-fn serialize_root<S: Serializer>(root: &ModelElement, serializer: S) -> Result<S::Ok, S::Error> {
-    ModelNode::Element(root.clone()).serialize(serializer)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -173,6 +171,8 @@ pub struct CompiledProject {
     pub type_names: Vec<String>,
     pub tokens: String,
     pub components: IndexMap<String, ComponentModel>,
+    /// What the views do.
+    pub views: Views,
 }
 
 const RICH_CODE: [(RichKind, &str); 2] = [
@@ -210,7 +210,8 @@ pub fn compile_project(source: &ProjectSource) -> Result<CompiledProject, Vec<Pr
         (false, true) => code.join("\n\n"),
         (false, false) => format!("{}\n\n{}", own.trim_start_matches(text::is_space), code.join("\n\n")),
     };
-    Ok(CompiledProject { types: types_code, type_names: types.keys().cloned().collect(), tokens: source.tokens.clone(), components })
+    let views = parse_views(&source.views).unwrap_or_default();
+    Ok(CompiledProject { types: types_code, type_names: types.keys().cloned().collect(), tokens: source.tokens.clone(), components, views })
 }
 
 fn rich_of(kind: &Type) -> Option<RichKind> {
@@ -254,9 +255,9 @@ impl Builder<'_> {
         let member = |prop: &Prop| (prop.name.clone(), Member { kind: prop.kind.clone(), optional: prop.optional });
         let scope: Members = signature.props.values().map(member).collect();
         let children = self.nodes(&self.locate(&template.children, &[]), &scope, false)?;
-        let Some(ModelNode::Element(root)) = children.into_iter().next() else { return Err(broken("no root")) };
+        let Some(root) = children.into_iter().next() else { return Err(broken("no root")) };
         let mut rich = IndexSet::new();
-        walk_model(&root.children, &mut |node| {
+        walk_model(std::slice::from_ref(&root), &mut |node| {
             if let ModelNode::Rich { path: ResolvedPath { kind: Type::Rich { holds }, .. }, .. } = node {
                 rich.insert(*holds);
             }
@@ -264,6 +265,7 @@ impl Builder<'_> {
         rich.sort();
         Ok(ComponentModel {
             name: signature.name.clone(),
+            is_view: signature.is_view,
             props: signature.props.values().cloned().collect(),
             slots: signature.slots.iter().cloned().collect(),
             events: signature.events.clone(),

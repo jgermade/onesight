@@ -57,7 +57,7 @@ fn print_component(model: &ComponentModel) -> String {
     }
 
     let mut in_scope: HashSet<&str> = model.props.iter().map(|prop| prop.name.as_str()).chain(model.slots.iter().map(|slot| slot_prop(slot))).collect();
-    walk_model(&model.root.children, &mut |node| {
+    walk_model(std::slice::from_ref(&model.root), &mut |node| {
         if let ModelNode::Each { variable, .. } = node {
             in_scope.insert(variable);
         }
@@ -67,7 +67,7 @@ fn print_component(model: &ComponentModel) -> String {
     let script = script.join("\n");
     let script: Vec<String> = script.split('\n').map(|line| if line.is_empty() { String::new() } else { format!("  {line}") }).collect();
     let name = &model.name;
-    let markup = Printer { component: name, event, hoisted: 0 }.element(&model.root, 0);
+    let markup = Printer { component: name, event, hoisted: 0 }.node(&model.root, 0);
     format!("<!-- Generated from {name}.html. Do not edit. -->\n\n<script lang=\"ts\">\n{}\n</script>\n\n{markup}\n", script.join("\n"))
 }
 

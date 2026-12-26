@@ -7,6 +7,7 @@ use crate::expression::{Condition, Loop, Path, is_camel_case, parse_condition, p
 pub enum Meaning {
     Element,
     Instance,
+    /// The component, or the view, of the file.
     Component,
     If(Condition),
     Each {
@@ -20,7 +21,7 @@ pub enum Meaning {
 
 pub const DEFAULT_SLOT: &str = "default";
 
-const TEMPLATE_FORMS: [&[&str]; 4] = [&["component", "props"], &["if"], &["each", "key"], &["slot"]];
+const TEMPLATE_FORMS: [&[&str]; 5] = [&["component", "props"], &["view", "props"], &["if"], &["each", "key"], &["slot"]];
 
 /// Fails when a `<template>` or `<slot>` is malformed.
 pub fn meaning_of(element: &ElementNode) -> Result<Meaning, FormatError> {
@@ -35,12 +36,12 @@ pub fn meaning_of(element: &ElementNode) -> Result<Meaning, FormatError> {
 
     let mut forms = TEMPLATE_FORMS.iter().filter_map(|form| Some((form, element.attribute(form[0])?)));
     let (Some((form, main)), None) = (forms.next(), forms.next()) else {
-        let message = "A <template> needs exactly one of: component, if, each, slot.";
+        let message = "A <template> needs exactly one of: component, view, if, each, slot.";
         return Err(FormatError::new("invalid-template", message, element.span));
     };
     allow_only(element, form)?;
     match form[0] {
-        "component" => Ok(Meaning::Component),
+        "component" | "view" => Ok(Meaning::Component),
         "slot" => Ok(Meaning::Fill(slot_name(main)?)),
         "if" => {
             let condition = parse_condition(static_value(main)?);

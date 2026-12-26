@@ -192,6 +192,10 @@ the brand is written in the brand, so it changes in all of its apps. Sharing a c
 with it the values and components that it needs. The exported code of each app has everything,
 and an image of the brand is copied to the site when it is used.
 
+The editor has two modes, at the top. "Components" is for the pieces, and "Structure" for the views: whole screens, made of them (see
+`docs/format.md`). A new view can start inside a component that others go inside, which is how views share a header and a menu; the icon of a diamond with a cross
+marks those components. The flag is the first view that the app shows. Going into a component from a view does not change the mode.
+
 A light bar next to the selected element (`W` opens it) has one button for each thing:
 background, color, type, space, border, corners, shadow, opacity and, if it has children, how they are
 placed: rows, columns, a grid and their alignment.

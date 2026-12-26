@@ -17,6 +17,9 @@ The format:
   value of a field) or $checked. Inline handlers and styles are not allowed.
 - A tag with a hyphen is another component: <app-button size="sm" on-press="save()">Save</app-button>.
   <template slot="footer"> inside it fills a named slot.
+- A view is a screen of the app, and nothing contains it: <template view="users" props="…">. It is as a component, but its name needs no hyphen, it
+  has no slots and its root may be a component, such as a layout with a slot. What its events do is in views.json: change it with
+  setView. Do not write navigation or state in the markup.
 - Tags close explicitly, except void elements: <slot></slot>, not <slot />.
 - Write markup as people do: one element per line, indented two spaces, unless it is short.
 - Write literal braces as &#123; and &#125;.

@@ -83,7 +83,8 @@ class Renderer {
     onNode?: RenderOptions['onNode'],
   ): Element {
     const scope = new Map(model.props.map((prop) => [prop.name, props[prop.name] ?? prop.default]))
-    const root = this.element(model.root, { component: model.name, scope, items: new Map(), places, slots, emit, ...(onNode && { onNode }) }, namespace)
+    const frame: Frame = { component: model.name, scope, items: new Map(), places, slots, emit, ...(onNode && { onNode }) }
+    const root = model.root.kind === 'instance' ? this.instance(model.root, frame, namespace) : this.element(model.root, frame, namespace)
     onNode?.(root, model.root.at, new Map())
     return root
   }

@@ -21,7 +21,7 @@ export function contains(outer: NodePath, inner: NodePath): boolean {
   return outer.every((step, depth) => inner[depth] === step)
 }
 
-/** The `<template component>` of a document, unless it cannot be parsed. */
+/** The `<template component>`, or `<template view>`, of a document, unless it cannot be parsed. */
 export function rootOf(html: string): ElementNode | undefined {
   try {
     return parse(html).find((node): node is ElementNode => node.type === 'element')
@@ -29,6 +29,9 @@ export function rootOf(html: string): ElementNode | undefined {
     return undefined
   }
 }
+
+/** Whether a document is the one of a view: a screen, which nothing contains. */
+export const isViewSource = (html: string): boolean => rootOf(html)?.attributes.some(({ name }) => name === 'view') === true
 
 /** One row per node of a component, in document order. Empty if it cannot be parsed. */
 export function rowsOf(html: string): Row[] {

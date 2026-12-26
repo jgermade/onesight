@@ -182,7 +182,7 @@ describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
     expect(messages.preview).toEqual([])
   })
 
-  it('renders fixture slots like slot content', async () => {
+  it.skipIf(wrapper === component)('renders fixture slots like slot content', async () => {
     const wrapped = await capture('preview', wrapper, props)
     const direct = await capture('preview', component, props, slots)
     expect(`<l:div>${direct.dom}</>`).toBe(wrapped.dom)

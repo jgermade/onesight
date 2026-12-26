@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use indexmap::{IndexMap, IndexSet};
 use onesight_core::css::set_design_value;
 use onesight_core::json::quote;
-use onesight_core::operations::introduced_problems;
+use onesight_core::operations::{introduced_problems, is_view};
 use onesight_core::project::ProjectSource;
 use regex::Regex;
 use serde::Serialize;
@@ -76,6 +76,9 @@ impl Session<'_> {
             let Some(source) = own.components.get(&name) else {
                 return refuse(Reason::Missing, &project, format!("\"{name}\" is not a component of this app."));
             };
+            if is_view(&source.html) {
+                return refuse(Reason::Invalid, &project, format!("\"{name}\" is a view, and a brand has none: they are of each app."));
+            }
             names.extend(own.components.keys().filter(|other| has_tag(&source.html, other)).cloned());
             at += 1;
         }

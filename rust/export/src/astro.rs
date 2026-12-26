@@ -65,7 +65,7 @@ fn print_component(model: &ComponentModel) -> String {
         script.push(format!("\ninterface Props {{\n{}\n}}\n", names.print_props(model).join("\n")));
         script.push(format!("const {} = Astro.props", print_pattern(&prop_names(model), WIDTH - 24)));
     }
-    let markup = Printer { component: &model.name, chosen: None }.element(&model.root, 0);
+    let markup = Printer { component: &model.name, chosen: None }.node(&model.root, 0);
     format!("---\n{}\n---\n\n{markup}\n", script.join("\n"))
 }
 

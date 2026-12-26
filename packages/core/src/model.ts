@@ -93,10 +93,13 @@ export type ModelNode =
 
 export interface ComponentModel {
   readonly name: string
+  /** A screen, which nothing contains. */
+  readonly isView: boolean
   readonly props: readonly Prop[]
   readonly slots: readonly string[]
   readonly events: ReadonlyMap<string, Member | undefined>
-  readonly root: ModelElement
+  /** In a view it can be another component. */
+  readonly root: ModelElement | ModelInstance
   readonly css: string
   /** The kinds of rich text that its elements hold. */
   readonly rich: readonly RichKind[]
@@ -107,6 +110,27 @@ export interface CompiledProject {
   readonly typeNames: readonly string[]
   readonly tokens: string
   readonly components: ReadonlyMap<string, ComponentModel>
+  readonly views: Views
+}
+
+/** `$value` is the argument of the event. */
+export type ViewAction =
+  | { readonly go: string; readonly with?: Readonly<Record<string, unknown>> }
+  | { readonly toggle: string }
+  | { readonly set: string; readonly to: unknown }
+
+/** What a view does, from `views.json`. */
+export interface ViewSettings {
+  readonly title?: string
+  readonly path?: string
+  readonly params?: readonly string[]
+  readonly state?: Readonly<Record<string, unknown>>
+  readonly on?: Readonly<Record<string, ViewAction>>
+}
+
+export interface Views {
+  readonly start?: string
+  readonly views: Readonly<Record<string, ViewSettings>>
 }
 
 export type CompileResult =

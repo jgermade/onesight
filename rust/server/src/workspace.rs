@@ -14,7 +14,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::content::load_content;
-use crate::files::{Layers, Texts, load_layers, load_project, split_layers, write_files};
+use crate::files::{Layers, Texts, load_layers, load_project, read_brand_name, split_layers, write_files};
 use crate::paths::{read_optional, relative, resolve};
 use crate::yaml::{replace_item, replace_value, with_value};
 
@@ -169,6 +169,9 @@ impl Session<'_> {
                 return refuse(Reason::Missing, project, format!("There is no component \"{component}\"."));
             }
             _ => {}
+        }
+        if read_brand_name(self.directory).is_some() && operations.iter().any(|operation| matches!(operation, Operation::Create { view: true, .. })) {
+            return refuse(Reason::Invalid, project, "A brand has no views: they are of each app.");
         }
         let result = match apply_operations(project, component, operations) {
             Ok(result) => result,

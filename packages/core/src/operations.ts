@@ -1,3 +1,4 @@
+import type { ViewSettings } from './model.js'
 import type { NodePath } from './tree.js'
 import type { Literal } from './types.js'
 
@@ -6,8 +7,8 @@ import type { Literal } from './types.js'
  * previous operations left it.
  */
 export type Operation =
-  /** Creates the component. `html` is its root element. */
-  | { readonly op: 'create'; readonly html: string }
+  /** Creates the component, or the view. `html` is its root element. */
+  | { readonly op: 'create'; readonly html: string; readonly view?: boolean | undefined }
   /** Inserts markup before the child at `index`; at the end when it is omitted. */
   | { readonly op: 'insert'; readonly parent: NodePath; readonly index?: number | undefined; readonly html: string }
   /** `parent` and `index` refer to the document before the move. */
@@ -54,6 +55,9 @@ export type Operation =
         readonly slots?: Readonly<Record<string, string>> | undefined
       } | null
     }
+  /** Changes what the view has in `views.json`. `null` takes one away. */
+  | { readonly op: 'setView'; readonly settings: { readonly [Key in keyof ViewSettings]?: ViewSettings[Key] | null } }
+  | { readonly op: 'setStart' }
   /** Creates or replaces a shared type. A member name ending in `?` is optional. */
   | { readonly op: 'setType'; readonly name: string; readonly members: Readonly<Record<string, string>> }
 

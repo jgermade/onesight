@@ -24,6 +24,11 @@ export function withCases(project: ProjectSource): { project: ProjectSource; cas
     const fixtures = JSON.parse(project.components[component]!.fixtures) as Record<
       string, { props: Record<string, unknown>; slots?: Record<string, string> }
     >
+    // Nothing contains a view: it is shown as it is. With one example, because its name is the one of the case.
+    if (signature.isView) {
+      cases.push({ title: `${component}: default`, component, wrapper: component, props: fixtures.default!.props, slots: {} })
+      continue
+    }
     Object.entries(fixtures).forEach(([name, { props, slots = {} }], index) => {
       const wrapper = `case-${component}-${index}`
       const declared = Object.keys(props).map((key) => `${key}: ${printType(signature.props.get(key)!.type)}`)

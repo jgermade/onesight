@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use onesight_core::json::quote;
+use onesight_core::views::VIEWS;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -173,7 +174,7 @@ fn name_at(found: &Found, kind: EntryKind, path: &str) -> Result<String, HomeErr
 
 const TRASH: &str = ".onesight/trash";
 /// What an app or a brand can have at its root, with its components.
-const KNOWN_FILES: [&str; 8] = [SETTINGS, BRAND, "tokens.css", "types.ts", "public", "images", ".gitkeep", ".DS_Store"];
+const KNOWN_FILES: [&str; 9] = [SETTINGS, VIEWS, BRAND, "tokens.css", "types.ts", "public", "images", ".gitkeep", ".DS_Store"];
 
 /// Moves a project, a brand or an app to the trash of the folder, and gives what brings it back.
 pub fn remove_entry(folder: &Path, kind: EntryKind, path: &str) -> Result<String, HomeError> {

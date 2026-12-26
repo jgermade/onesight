@@ -37,6 +37,7 @@ export interface OperationResult {
 /** What other components can see. */
 export interface Signature {
   readonly name: string
+  readonly isView: boolean
   readonly props: ReadonlyMap<string, Prop>
   readonly slots: ReadonlySet<string>
   /** Type of the argument of each event, or `undefined` when it has none. */
@@ -72,12 +73,12 @@ export const parseTypes = (source: string): TypeTable => mapOf(call<Record<strin
 export const printType = (type: Type): string => call('printType', type)
 
 export function validateProject(project: ProjectSource): ProjectAnalysis {
-  interface Written { name: string; props: Record<string, Prop>; slots: string[]; events: Record<string, Member | null> }
+  interface Written { name: string; isView: boolean; props: Record<string, Prop>; slots: string[]; events: Record<string, Member | null> }
   const { diagnostics, types, signatures } = call<{ diagnostics: ProjectDiagnostic[]; types: Record<string, Record<string, Member>>; signatures: Record<string, Written> }>('validateProject', project)
   return {
     diagnostics,
     types: mapOf(types, (members) => mapOf(members)),
-    signatures: mapOf(signatures, ({ name, props, slots, events }): Signature => ({ name, props: mapOf(props), slots: new Set(slots), events: mapOf(events, (member) => member ?? undefined) })),
+    signatures: mapOf(signatures, ({ name, isView, props, slots, events }): Signature => ({ name, isView, props: mapOf(props), slots: new Set(slots), events: mapOf(events, (member) => member ?? undefined) })),
   }
 }
 

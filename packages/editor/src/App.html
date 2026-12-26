@@ -39,7 +39,7 @@
   const { useProject } = await import('./project')
   const { freeClass, keyOf, queryFor } = await import('./rules')
   const { derived } = await import('./derive')
-  const { classesOf, contains, follow: followPath, idOf, nodeOf, rowsOf, textSource } = await import('./tree')
+  const { classesOf, contains, follow: followPath, idOf, isViewSource, nodeOf, rowsOf, textSource } = await import('./tree')
   const { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } = await import('./values')
 
   const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, load, addImage, hasImages, connect, undo, redo } = useProject()
@@ -62,17 +62,42 @@
   let hovered: string | undefined
   let rendered: Rendered | undefined
 
-  const names = derived(() => Object.keys(source.value?.components ?? {}).sort())
+  const all = derived(() => Object.entries(source.value?.components ?? {}).map(([name, { html }]) => ({ name, isView: isViewSource(html) })).sort((a, b) => (a.name < b.name ? -1 : 1)))
+  const names = derived(() => all.value.filter(({ isView }) => !isView).map(({ name }) => name))
+  /** The first one that the app shows. */
+  const start = derived(() => compiled.value?.project.views.start)
+  const viewNames = derived(() => {
+    const found = all.value.filter(({ isView }) => isView).map(({ name }) => name)
+    return [...found.filter((name) => name === start.value), ...found.filter((name) => name !== start.value)]
+  })
+  const has = (name: string): boolean => all.value.some((other) => other.name === name)
+
+  /** The address of the mode, when none of its views is open. No name has a slash. */
+  const STRUCTURE = '/structure'
+  type Mode = 'components' | 'structure'
+  /** The one that stays while the user goes into the components of a view. */
+  let keptMode: Mode | undefined
+  const modeOf = (() => {
+    let last: Mode = 'components'
+    // What is open may have just been deleted.
+    return (kept: Mode | undefined, open: string, views: readonly string[], components: readonly string[]): Mode =>
+      (last = kept ?? (open === STRUCTURE || views.includes(open) ? 'structure' : components.includes(open) ? 'components' : last))
+  })()
+  const mode = derived(() => modeOf(keptMode, wanted, viewNames.value, names.value))
+  const listed = derived(() => (mode.value === 'structure' ? viewNames.value : names.value))
+  /** The components that others go inside. */
+  const nestable = derived((): ReadonlySet<string> => new Set([...compiled.value?.project.components.values() ?? []].filter(({ slots }) => slots.length > 0).map(({ name }) => name)))
   let search = ''
   /** The components that no other uses are where one starts: pages. */
   const groups = derived(() => {
     const isUsed = (name: string): boolean => Object.values(source.value!.components).some(({ html }) => new RegExp(`<${name}[\\s/>]`).test(html))
-    const found = names.value.filter((name) => name.includes(search.trim().toLowerCase()))
+    const found = listed.value.filter((name) => name.includes(search.trim().toLowerCase()))
+    if (mode.value === 'structure') return found.length > 0 ? [{ title: 'Views', names: found }] : []
     const tops = found.filter((name) => !isUsed(name))
     const parts = found.filter((name) => !tops.includes(name))
     return [{ title: 'Components', names: tops }, { title: 'Used in others', names: parts }].filter((group) => group.names.length > 0)
   })
-  const component = derived(() => (names.value.includes(wanted) ? wanted : names.value[0]))
+  const component = derived(() => (has(wanted) ? wanted : listed.value[0]))
   const files = derived(() => (component.value ? source.value!.components[component.value] : undefined))
   const html = derived(() => files.value?.html ?? '')
   /** Paths move when the document changes: follow the node. */
@@ -139,11 +164,26 @@
 
   const open = (name: string): void => {
     trail = []
+    keptMode = undefined
     show(name)
+  }
+  /** What was open in each mode. */
+  const lastOpen: Partial<Record<Mode, string | undefined>> = {}
+  const setMode = (next: Mode): void => {
+    if (next === mode.value) return
+    lastOpen[mode.value] = trail[0]?.component ?? component.value
+    const last = lastOpen[next]
+    search = ''
+    isNaming = false
+    naming = undefined
+    open(last !== undefined && has(last) ? last : next === 'structure' ? viewNames.value[0] ?? STRUCTURE : names.value[0] ?? '')
+    // Without any component, nothing says which mode it is.
+    if (mode.value !== next) keptMode = next
   }
   /** Goes into a component from another one that uses it. */
   const enter = (name: string): void => {
-    if (!component.value || !names.value.includes(name)) return
+    if (!component.value || !has(name)) return
+    keptMode = mode.value
     trail = [...trail, { component: component.value, selected, top: canvasElement()?.scrollTop ?? 0 }]
     show(name)
     canvasElement()?.scrollTo({ top: 0 })
@@ -311,6 +351,9 @@
   const change = (ops: Operation[]): void => {
     if (component.value) void apply(component.value, ops)
   }
+  const setStart = (name: string): void => {
+    void apply(name, [{ op: 'setStart' }])
+  }
 
   /** The component that is getting another name, or going away. */
   let naming: { name: string; what: 'rename' | 'remove' } | undefined
@@ -330,6 +373,18 @@
     }
   }
   let isNaming = false
+  /** A view starts inside a component that others go inside, if there is one that needs no data. */
+  const layouts = derived(() => (source.value && compiled.value ? componentItems(source.value, compiled.value.project, '').filter((item) => item.isNestable && !item.problem) : []))
+  const createView = async ({ name, layout }: { name: string; layout: string | undefined }): Promise<void> => {
+    const around = layouts.value.find(({ tag }) => tag === layout)
+    const word = name.split('-').at(-1)!
+    const content = around ? `<div class="${word}"></div>` : `<main class="${word}"></main>`
+    const isFirst = viewNames.value.length === 0
+    if (!(await apply(name, [{ op: 'create', view: true, html: around ? around.html.replace(/>[^]*$/, `>${content}</${around.tag}>`) : content }, ...(isFirst ? [{ op: 'setStart' } as const] : [])]))) return
+    isNaming = false
+    open(name)
+    select(around ? '0.0' : '0')
+  }
   const create = async (name: string): Promise<void> => {
     // With the font and the color of the design, if it has them, and not the ones of the browser.
     const known = designValues.value.map((value) => value.name)
@@ -484,7 +539,7 @@
   const step = async (direction: 'undo' | 'redo'): Promise<void> => {
     const changed = await (direction === 'undo' ? undo() : redo())
     // Show what changed, which may be in another component.
-    if (changed && changed !== component.value && names.value.includes(changed)) open(changed)
+    if (changed && changed !== component.value && has(changed)) open(changed)
   }
 
   /** Who asked for an image, while one is being chosen. */
@@ -685,29 +740,31 @@
     <section class="components">
       <div class="fixed">
         <div class="heading">
-          <h2 id="components">Components</h2>
+          <h2 id="components">{{ mode.value === 'structure' ? 'Views' : 'Components' }}</h2>
           <button type="button" :aria-expanded="isNaming" @click="isNaming = !isNaming">New</button>
         </div>
-        <NameForm :if="isNaming" @create="create($event.detail)" />
-        <input :if="names.value.length > 12" type="search" class="search" aria-label="Find a component" placeholder="Find" :value="search" @input="search = $event.target.value">
+        <NameForm :if="isNaming && mode.value === 'structure'" kind="view" :layouts="layouts.value.map(({ tag }) => tag)" @create="createView($event.detail)" />
+        <NameForm :if="isNaming && mode.value === 'components'" kind="component" @create="create($event.detail.name)" />
+        <input :if="listed.value.length > 12" type="search" class="search" :aria-label="mode.value === 'structure' ? 'Find a view' : 'Find a component'" placeholder="Find" :value="search" @input="search = $event.target.value">
       </div>
       <div :each="group in groups.value" :key="group.title" style="display: contents">
-        <h3 :if="group.title !== 'Components'" class="subheading">{{ group.title }}</h3>
+        <h3 :if="group.title === 'Used in others'" class="subheading">{{ group.title }}</h3>
         <ul class="cards" :aria-label="group.title">
           <li :each="name in group.names" :key="name" class="card" :class="{ changing: naming?.name === name }">
             <ComponentThumb :name="name" :thumbs="thumbs.value" />
-            <button type="button" class="component" :aria-current="name === component.value" @click="open(name)">
-              <span class="name"><AppIcon :if="brand.value?.components.includes(name)" name="brand" />{{ name }}</span><span :if="failing.value.has(name)" class="failing">has errors</span>
+            <button type="button" class="component" :aria-current="name === component.value" :title="name === start.value ? 'The first one that the app shows' : nestable.value.has(name) ? 'Others go inside it' : undefined" @click="open(name)">
+              <span class="name"><AppIcon :if="name === start.value" name="flag" /><AppIcon :if="nestable.value.has(name)" name="nestable" /><AppIcon :if="brand.value?.components.includes(name)" name="brand" />{{ name }}</span><span :if="failing.value.has(name)" class="failing">has errors</span>
             </button>
             <span class="tools">
+              <button :if="mode.value === 'structure' && name !== start.value" type="button" :aria-label="`Make ${name} the first`" title="Make it the first one that the app shows" @click="setStart(name)"><AppIcon name="flag" /></button>
               <button type="button" :aria-label="`Rename ${name}`" title="Rename" :aria-expanded="naming?.name === name && naming.what === 'rename'" @click="startNaming(name, 'rename')"><AppIcon name="pencil" /></button>
               <button type="button" :aria-label="`Delete ${name}`" title="Delete" :aria-expanded="naming?.name === name && naming.what === 'remove'" @click="startNaming(name, 'remove')"><AppIcon name="trash" /></button>
             </span>
-            <NameChanger :each="what in naming?.name === name ? [naming.what] : []" :key="what" kind="component" :name="name" :what="what" @change="changeName($event.detail)" @cancel="naming = undefined" />
+            <NameChanger :each="what in naming?.name === name ? [naming.what] : []" :key="what" kind="component" :isView="mode.value === 'structure'" :name="name" :what="what" @change="changeName($event.detail)" @cancel="naming = undefined" />
           </li>
         </ul>
       </div>
-      <p :if="source.value && names.value.length === 0" class="note">This directory has no components yet.</p>
+      <p :if="source.value && listed.value.length === 0" class="note">{{ mode.value === 'structure' ? 'A view is a whole screen, made of components.' : 'This directory has no components yet.' }}</p>
     </section>
     <section :if="view.value" class="insert">
       <h2>Insert</h2>
@@ -716,7 +773,7 @@
     <section class="nodes">
       <h2>Nodes</h2>
       <NodeTree
-        :rows="rows.value" :chosen="selectedId.value" :hovered="hovered" :place="place.value" :holds="holdsRow"
+        :rows="rows.value" :chosen="selectedId.value" :hovered="hovered" :place="place.value" :holds="holdsRow" :nestable="nestable.value"
         @select="select($event.detail)" @hover="hovered = $event.detail ?? undefined" @place="setPlace($event.detail)" @drop="drop()"
       />
       <p :if="component.value && rows.value.length === 0" class="note">The HTML of this component cannot be read.</p>
@@ -731,6 +788,10 @@
       <span :else class="home-link">
         <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
       </span>
+      <div :if="!self.value?.isBrand" class="joined modes" role="group" aria-label="Mode">
+        <button type="button" :aria-pressed="mode.value === 'components'" title="The pieces of the design" @click="setMode('components')"><AppIcon name="component" />Components</button>
+        <button type="button" :aria-pressed="mode.value === 'structure'" title="The screens, made of components" @click="setMode('structure')"><AppIcon name="structure" />Structure</button>
+      </div>
       <nav class="trail" aria-label="Trail">
         <span :each="visited, index in trail" :key="index" style="display: contents">
           <button type="button" @click="leaveTo(index)">{{ visited.component }}</button><span aria-hidden="true">›</span>
@@ -838,10 +899,15 @@
       </QuickMenu>
     </CanvasView>
     <div :else class="canvas">
-      <div :if="source.value && names.value.length === 0" class="welcome">
+      <div :if="source.value && mode.value === 'structure' && viewNames.value.length === 0" class="welcome">
+        <h2>Which is the first screen?</h2>
+        <p>A view is a whole screen: a page of a web, or a screen of an application. What several of them share, such as a header and a menu, is a component that others go inside.</p>
+        <NameForm kind="view" :suggestions="['Home', 'Sign in', 'Users']" :layouts="layouts.value.map(({ tag }) => tag)" @create="createView($event.detail)" />
+      </div>
+      <div :if="source.value && mode.value === 'components' && names.value.length === 0" class="welcome">
         <h2>What do you want to design first?</h2>
         <p>A component can be a small thing, such as a button, or a whole section or page made of others.</p>
-        <NameForm :suggestions="['Hero', 'Header', 'Card', 'Page']" @create="create($event.detail)" />
+        <NameForm kind="component" :suggestions="['Hero', 'Header', 'Card', 'Page']" @create="create($event.detail.name)" />
       </div>
     </div>
 
@@ -858,7 +924,7 @@
 
   <aside class="inspector" aria-label="Inspector">
     <header :each="it in inspected.value" :key="0">
-      <AppIcon :name="iconOfRow(it.row)" />
+      <AppIcon :name="iconOfRow(it.row, nestable.value.has(it.row.name))" />
       <h2>{{ it.row.name }}</h2>
       <div :if="canRemove.value" class="joined" role="group" aria-label="Node">
         <button type="button" aria-label="Move up" :disabled="!neighbor(-1)" title="Move up (Alt+Up)" @click="moveBy(-1)"><AppIcon name="up" /></button>
@@ -897,7 +963,7 @@
         <div class="title"><h3><AppIcon name="brand" />{{ self.value.name }}</h3></div>
         <p class="hint">This is the brand: what changes here changes in all of its apps.</p>
       </section>
-      <BrandPanel :else :brand="brand.value" :component="component.value" :isBusy="isAdding" @act="setBrand($event.detail)" @logo="addLogo($event.detail)" />
+      <BrandPanel :else :brand="brand.value" :component="component.value && viewNames.value.includes(component.value) ? undefined : component.value" :isBusy="isAdding" @act="setBrand($event.detail)" @logo="addLogo($event.detail)" />
     </DesignPanel>
   </aside>
   <ImagePicker :if="picking" :current="picking.current" :isBusy="isAdding" @choose="useImage($event.detail)" @file="replaceImage($event.detail)" @close="picking = undefined" />

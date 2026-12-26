@@ -35,7 +35,10 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> String {
     let name = pascal_case(&model.name);
     let instances = code::instances(model);
     let names = Names::new(&[&name, &format!("{name}Props"), "Fragment", "ReactNode"], &instances);
-    let body = printer.element(&model.root, 2, &[], false);
+    let body = match &model.root {
+        ModelNode::Element(root) => printer.element(root, 2, &[], false),
+        root => printer.child(root, 2, false),
+    };
 
     let mut members = names.print_props(model);
     let mut parameters = prop_names(model);

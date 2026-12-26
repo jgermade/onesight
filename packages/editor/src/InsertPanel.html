@@ -19,7 +19,7 @@
   ><AppIcon :name="iconOfTag(item.tag)" /><span>{{ item.label }}</span></button>
   <div :each="item in usable" :key="item.label" class="card">
     <ComponentThumb :name="item.tag" :thumbs="thumbs" />
-    <button type="button" draggable="true" @click="$emit('insert', item)" @dragstart="startDrag($event, item)" @dragend="endDrag()"><span>{{ item.label }}</span></button>
+    <button type="button" draggable="true" :title="item.isNestable ? 'Others go inside it' : undefined" @click="$emit('insert', item)" @dragstart="startDrag($event, item)" @dragend="endDrag()"><span><AppIcon :if="item.isNestable" name="nestable" />{{ item.label }}</span></button>
   </div>
   <details :if="others.length > 0">
     <summary>{{ others.length }} need other data</summary>

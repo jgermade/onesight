@@ -7,9 +7,11 @@ use std::path::{Path, PathBuf};
 use indexmap::{IndexMap, IndexSet};
 use onesight_core::css::{count_uses, set_design_value};
 use onesight_core::model::pascal_case;
+use onesight_core::operations::is_view;
 use onesight_core::project::{ComponentSource, ProjectSource};
 use onesight_core::rename::{drop_value, rename_component_in, rename_value, rename_value_in, uses_component};
-use onesight_core::validate::{is_component_name, validate_project};
+use onesight_core::validate::{is_component_name, is_view_name, validate_project};
+use onesight_core::views::{VIEWS, remove_view, rename_view, views_going_to};
 use serde::{Deserialize, Serialize};
 
 use crate::brands::SKIPPED;
@@ -82,8 +84,10 @@ impl Member {
     }
 
     /// Its components that use another one.
-    fn users_of(&self, name: &str) -> impl Iterator<Item = &String> {
-        self.layers.own.components.iter().filter(move |(other, source)| *other != name && uses_component(source, name)).map(|(other, _)| other)
+    fn users_of(&self, name: &str) -> impl Iterator<Item = String> {
+        let components = self.layers.own.components.iter().filter(move |(other, source)| *other != name && uses_component(source, name));
+        // Only a view can be gone to.
+        components.map(|(other, _)| other.clone()).chain(views_going_to(&self.layers.own.views, name))
     }
 }
 
@@ -129,6 +133,9 @@ fn texts_of(members: &[Member]) -> IndexMap<PathBuf, String> {
         if !own.tokens.is_empty() {
             texts.insert(directory.join("tokens.css"), own.tokens.clone());
         }
+        if !own.views.is_empty() {
+            texts.insert(directory.join(VIEWS), own.views.clone());
+        }
         texts.extend(sources.clone());
         for (name, source) in &own.components {
             texts.extend(parts_of(name, source).map(|(file, text)| (directory.join(file), text.to_owned())));
@@ -160,10 +167,10 @@ pub fn uses_of(directory: &Path, kind: NamedKind, name: &str) -> io::Result<Uses
     let members = members_for(directory, kind, name)?;
     let texts = texts_of(&members);
     let is_component = kind == NamedKind::Component;
-    let users: Vec<&String> = members.iter().filter(|_| is_component).flat_map(|member| member.users_of(name)).collect();
+    let users: IndexSet<String> = members.iter().filter(|_| is_component).flat_map(|member| member.users_of(name)).collect();
     Ok(Uses {
         count: if is_component { users.len() } else { uses_in(&texts, name) },
-        components: users.into_iter().cloned().collect(),
+        components: users,
         is_copy: is_component && members[0].is_copy(name),
         projects: members.iter().map(|member| member.name.clone()).collect(),
         outside: uses_outside(directory, &members, &texts, kind, name)?,
@@ -285,9 +292,19 @@ impl Session<'_> {
             let holder = of_brand.and_then(|brand| members.iter().find(|member| member.directory == brand.directory)).unwrap_or(here);
             let source = holder.layers.own.components.get(name).unwrap_or(&project.components[name]);
             after.extend(parts_of(name, source).map(|(file, _)| (holder.directory.join(file), None)));
+            if is_view(&source.html) && !here.layers.own.views.is_empty() {
+                match remove_view(&here.layers.own.views, name) {
+                    Ok(views) => drop(after.insert(here.directory.join(VIEWS), Some(views).filter(|views| !views.is_empty()))),
+                    Err(problem) => return refuse(Reason::Invalid, project, problem),
+                }
+            }
             return self.save_texts(project.clone(), name, &before, after, None);
         };
-        if !is_component_name(to) {
+        let is_screen = is_view(&project.components[name].html);
+        if is_screen && !is_view_name(to) {
+            return refuse(Reason::Invalid, project, format!("\"{to}\" is not a name for a view: it is written as user-detail."));
+        }
+        if !is_screen && !is_component_name(to) {
             return refuse(Reason::Invalid, project, format!("\"{to}\" is not a name for a component: it has two words or more, as price-card."));
         }
         if let Some(taken) = members.iter().find(|member| member.layers.project.components.contains_key(to)) {
@@ -298,7 +315,14 @@ impl Session<'_> {
         };
         for member in members {
             let whole = &member.layers.project;
-            let problems = validate_project(&ProjectSource { components: renamed(&whole.components), ..whole.clone() }).diagnostics;
+            let views = match rename_view(&whole.views, name, to) {
+                Ok(views) if is_screen => views,
+                _ => whole.views.clone(),
+            };
+            if views != whole.views {
+                after.insert(member.directory.join(VIEWS), Some(views.clone()));
+            }
+            let problems = validate_project(&ProjectSource { components: renamed(&whole.components), views, ..whole.clone() }).diagnostics;
             if let Some(problem) = problems.first().filter(|_| problems.len() > validate_project(whole).diagnostics.len()) {
                 return refuse(Reason::Invalid, project, format!("The new name leaves errors{}: {}", is_in(member), problem.diagnostic.message));
             }

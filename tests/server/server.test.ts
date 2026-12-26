@@ -50,6 +50,23 @@ describe('MCP server', () => {
     expect(client.getInstructions()).toContain('<template each=')
   })
 
+  it('makes views, and connects them', async () => {
+    const none: string = (await call('list_components')).text
+    expect(none).not.toContain('--- views ---')
+    const { text, failed } = await call('apply_ops', { component: 'team', ops: [
+      { op: 'create', view: true, html: '<main><button type="button" on-click="open()">Open</button></main>' },
+      { op: 'setView', settings: { title: 'Team', on: { open: { go: 'team' } } } },
+      { op: 'setStart' },
+    ] })
+    expect(failed, text).toBe(false)
+    expect(text).toContain('Saved: views.json, team/team.html, team/team.css, team/team.fixtures.json')
+    const listed = (await call('list_components')).text
+    expect(listed).toContain('--- views ---\nteam\n  props: none')
+    expect(listed).toContain('"start": "team"')
+    const wrong = await call('apply_ops', { component: 'team', revision: revision(text), ops: [{ op: 'setView', settings: { on: { open: { go: 'none' } } } }] })
+    expect(wrong.text).toContain('there is no view "none"')
+  })
+
   it('lists components with types and tokens', async () => {
     const { text } = await call('list_components')
     expect(text).toContain("app-button\n  props: variant: 'primary' | 'secondary' = 'primary'; size:")

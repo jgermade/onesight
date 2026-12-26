@@ -86,13 +86,17 @@
                   "html": {
                     "type": "string",
                     "description": "The root element of the new component, with its content."
+                  },
+                  "view": {
+                    "type": "boolean",
+                    "description": "Whether it is a view: a screen, which nothing contains. Its name needs no hyphen, and its root may be a component."
                   }
                 },
                 "required": [
                   "op",
                   "html"
                 ],
-                "description": "Create the component. It must be the first operation."
+                "description": "Create the component, or the view. It must be the first operation."
               },
               {
                 "type": "object",
@@ -420,6 +424,78 @@
                   "fixture"
                 ],
                 "description": "Create or replace a case of example data; null removes it. \"default\" is required."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setView"
+                  },
+                  "settings": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "title": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "path": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "Its address, as \"/team/{id}\", with its params in braces. Leave it out if the app has no addresses."
+                      },
+                      "params": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Props that who goes to the view gives."
+                      },
+                      "state": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {},
+                        "description": "Props that events change, with their first value: { \"isOpen\": false }."
+                      },
+                      "on": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {},
+                        "description": "What each event of the view does: { \"go\": \"user-detail\", \"with\": { \"id\": \"$value\" } }, { \"toggle\": \"isOpen\" } or { \"set\": \"text\", \"to\": \"$value\" }. $value is the argument of the event. An event that is not here goes to the code of the app."
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "settings"
+                ],
+                "description": "Change what a view has in views.json. Each key replaces the whole of what was there, and null removes it."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setStart"
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "description": "Make this view the first one that the app shows."
               },
               {
                 "type": "object",

@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use onesight_core::model::{CompiledProject, compile_project};
-use onesight_core::validate::is_component_name;
+use onesight_core::validate::is_view_name;
 use onesight_export::export;
 
 use crate::files::{load_layers, save_files};
@@ -74,7 +74,7 @@ fn problem_with(output: &Path, directory: &Path, root: &Path) -> io::Result<Opti
 fn remove_gone(output: &Path, project: &CompiledProject) -> io::Result<Vec<PathBuf>> {
     let mut removed = Vec::new();
     for entry in children(output)? {
-        if !entry.is_directory || !is_component_name(&entry.name) || project.components.contains_key(&entry.name) {
+        if !entry.is_directory || !is_view_name(&entry.name) || project.components.contains_key(&entry.name) {
             continue;
         }
         for file in children(&entry.path)? {

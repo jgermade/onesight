@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { applyName, loadProject, takeStep, usesOf } from './rust.js'
+import { applyChange, applyName, loadProject, shareWithBrand, takeStep, usesOf } from './rust.js'
 
 let root: string
 let web: string
@@ -125,5 +125,50 @@ describe('a component', () => {
     expect(await read('web/design/app-card/app-card.html')).toBeUndefined()
     expect(await takeStep(web, 'undo')).toEqual({ ok: true, component: 'app-card' })
     expect(await read('web/design/app-card/app-card.html')).toContain('app-badge-list')
+  })
+})
+
+describe('a view', () => {
+  const views = (path = 'web/design/views.json'): Promise<unknown> => read(path).then((text) => text && JSON.parse(text))
+  beforeEach(async () => {
+    await put('web/design/users/users.html', '<template view="users"><app-badge><button type="button" on-click="open()">a</button></app-badge></template>\n')
+    await put('web/design/users/users.fixtures.json', fixtures)
+    await put('web/design/about/about.html', '<template view="about"><p>a</p></template>\n')
+    await put('web/design/about/about.fixtures.json', fixtures)
+    // A directory of other things, without a hyphen.
+    await put('web/design/drafts/drafts.html', '<p>a</p>')
+    await put('web/design/views.json', '{ "start": "users", "views": { "users": { "on": { "open": { "go": "about" } } }, "about": { "title": "A" } } }')
+    await put('brands/acme/app-badge/app-badge.html', component('app-badge', '<slot></slot>'))
+  })
+
+  it('is read with what it does', async () => {
+    const project = await loadProject(web)
+    expect(Object.keys(project.components).sort()).toEqual(['about', 'app-badge', 'app-badge-list', 'app-card', 'users'])
+    expect(JSON.parse(project.views!).start).toBe('users')
+  })
+
+  it('has another name where others go to it, and back', async () => {
+    expect(await usesOf(web, 'component', 'about')).toMatchObject({ components: ['users'] })
+    expect(await applyName(web, { action: 'rename', kind: 'component', name: 'about', to: 'app-card' })).toMatchObject({ ok: false })
+    expect(await applyName(web, { action: 'rename', kind: 'component', name: 'about', to: 'about-us' })).toMatchObject({ ok: true })
+    expect(await applyName(web, { action: 'rename', kind: 'component', name: 'users', to: 'team' })).toMatchObject({ ok: true })
+    expect(await views()).toEqual({ start: 'team', views: { team: { on: { open: { go: 'about-us' } } }, 'about-us': { title: 'A' } } })
+    expect(await read('web/design/team/team.html')).toContain('<template view="team">')
+    await takeStep(web, 'undo')
+    await takeStep(web, 'undo')
+    expect(await views()).toMatchObject({ start: 'users' })
+  })
+
+  it('is deleted when no other goes to it', async () => {
+    expect(await applyName(web, { action: 'remove', kind: 'component', name: 'about' })).toMatchObject({ ok: false, message: expect.stringContaining('"users"') })
+    expect(await applyName(web, { action: 'remove', kind: 'component', name: 'users' })).toMatchObject({ ok: true })
+    expect(await views()).toEqual({ views: { about: { title: 'A' } } })
+    expect(await read('web/design/users/users.html')).toBeUndefined()
+  })
+
+  it('is of an app, and not of a brand', async () => {
+    const operations = [{ op: 'create', view: true, html: '<p>a</p>' }] as const
+    expect(await applyChange(join(root, 'brands/acme'), 'home', undefined, operations)).toMatchObject({ ok: false, message: expect.stringContaining('A brand has no views') })
+    expect(await shareWithBrand(web, new Map(), { component: 'about' })).toMatchObject({ ok: false, message: expect.stringContaining('is a view') })
   })
 })

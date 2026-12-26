@@ -4,6 +4,8 @@ import type { Dragged } from './place'
 
 export interface PaletteItem extends Dragged {
   readonly html: string
+  /** Whether others go inside it. */
+  readonly isNestable?: boolean
   /** Why it cannot be inserted. */
   readonly problem?: string
 }
@@ -29,7 +31,7 @@ const sentence = (name: string): string => {
 /** The other components, with a value for each prop that they require. */
 export function componentItems(source: ProjectSource, project: CompiledProject, current: string): PaletteItem[] {
   const scope = project.components.get(current)?.props ?? []
-  return Object.keys(source.components).sort().filter((name) => name !== current).map((name) => {
+  return Object.keys(source.components).sort().filter((name) => name !== current && !project.components.get(name)?.isView).map((name) => {
     const model = project.components.get(name)
     if (!model) return { label: name, tag: name, html: '', problem: 'It has errors.' }
     const attributes: string[] = []
@@ -48,6 +50,6 @@ export function componentItems(source: ProjectSource, project: CompiledProject, 
       attributes.push(` ${prop.name}="${value}"`)
     }
     const content = model.slots.includes(DEFAULT_SLOT) ? sentence(name) : ''
-    return { label: name, tag: name, html: `<${name}${attributes.join('')}>${content}</${name}>` }
+    return { label: name, tag: name, html: `<${name}${attributes.join('')}>${content}</${name}>`, isNestable: model.slots.length > 0 }
   })
 }

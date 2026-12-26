@@ -16,6 +16,7 @@ use crate::semantics::{DEFAULT_SLOT, Meaning, meaning_of, static_value};
 use crate::types::{
     Member, Members, Prop, Type, TypeTable, is_assignable, matches_type, number_length, parse_props, parse_types, print_type, resolve_path, unknown_type,
 };
+use crate::views::{VIEWS, views_problems};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProjectDiagnostic {
@@ -28,6 +29,9 @@ pub struct ProjectDiagnostic {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Signature {
     pub name: String,
+    /// Whether it is a screen, which nothing contains.
+    #[serde(rename = "isView")]
+    pub is_view: bool,
     pub props: IndexMap<String, Prop>,
     pub slots: IndexSet<String>,
     /// Type of the argument of each event, or `None` when it has none.
@@ -49,8 +53,16 @@ fn serialize_signatures<S: serde::Serializer>(signatures: &IndexMap<String, Rc<S
 
 /// Whether a name is kebab-case with a hyphen, as `user-card`.
 pub fn is_component_name(name: &str) -> bool {
+    name.contains('-') && is_view_name(name)
+}
+
+/// They are directories of an app, or what a framework calls something else.
+pub const RESERVED_VIEWS: [&str; 3] = ["fragment", "images", "public"];
+
+/// Whether a name is kebab-case, as `checkout`.
+pub fn is_view_name(name: &str) -> bool {
     let is_part = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-    name.contains('-') && name.starts_with(|c: char| c.is_ascii_lowercase()) && name.split('-').all(is_part)
+    !RESERVED_VIEWS.contains(&name) && name.starts_with(|c: char| c.is_ascii_lowercase()) && name.split('-').all(is_part)
 }
 
 pub const BOOLEAN_ATTRIBUTES: [&str; 25] = [
@@ -81,7 +93,7 @@ pub const BOOLEAN_ATTRIBUTES: [&str; 25] = [
     "selected",
 ];
 
-const TEMPLATE_ATTRIBUTES: [&str; 6] = ["component", "props", "if", "each", "key", "slot"];
+const TEMPLATE_ATTRIBUTES: [&str; 7] = ["component", "view", "props", "if", "each", "key", "slot"];
 
 /// Names that a framework or JavaScript keeps for itself.
 const RESERVED_NAMES: [&str; 53] = [
@@ -159,6 +171,11 @@ pub fn validate_project(project: &ProjectSource) -> ProjectAnalysis {
     for name in project.components.keys() {
         checker.lookup(name);
     }
+    if !project.views.is_empty() {
+        let ProjectAnalysis { signatures, types, .. } = &checker.result;
+        let problems = views_problems(&project.views, signatures, types);
+        checker.report_all(VIEWS, problems.into_iter().map(|message| Diagnostic { code: "invalid-views", message, span: None }));
+    }
     checker.result
 }
 
@@ -200,7 +217,7 @@ impl<'a> ProjectChecker<'a> {
             project: self,
             types: &types,
             diagnostics: Vec::new(),
-            signature: Signature { name: name.into(), props: IndexMap::new(), slots: IndexSet::new(), events: IndexMap::new() },
+            signature: Signature { name: name.into(), is_view: false, props: IndexMap::new(), slots: IndexSet::new(), events: IndexMap::new() },
         };
         let is_readable = checker.check(&source.html);
         let ComponentChecker { diagnostics, signature, .. } = checker;
@@ -270,10 +287,10 @@ impl ComponentChecker<'_, '_> {
         let Some(nodes) = self.attempt(parse(html)) else { return false };
         let content: Vec<&Node> = nodes.iter().filter(|node| !node.is_blank()).collect();
         let root = match content[..] {
-            [node @ Node::Element(root)] if is_template_with(node, "component") => root,
+            [node @ Node::Element(root)] if is_template_with(node, "component") || is_template_with(node, "view") => root,
             _ => {
                 let span = content.get(1).and_then(|node| node.span()).or_else(|| content.first().and_then(|node| node.span()));
-                self.report("invalid-document", "A file holds exactly one <template component=\"…\">.", span);
+                self.report("invalid-document", "A file holds exactly one <template component=\"…\"> or <template view=\"…\">.", span);
                 return false;
             }
         };
@@ -291,11 +308,17 @@ impl ComponentChecker<'_, '_> {
         }
 
         let root_content: Vec<&Node> = root.children.iter().filter(|node| !node.is_blank()).collect();
-        let is_valid =
-            matches!(root_content[..], [Node::Element(element)] if !matches!(element.name.as_str(), "template" | "slot") && !element.name.contains('-'));
+        let is_view = self.signature.is_view;
+        let is_root = |element: &ElementNode| !matches!(element.name.as_str(), "template" | "slot") && (is_view || !element.name.contains('-'));
+        let is_valid = matches!(root_content[..], [Node::Element(element)] if is_root(element));
         if !is_valid {
             let span = root_content.get(1).and_then(|node| node.span()).or_else(|| root_content.first().and_then(|node| node.span())).or(root.span);
-            self.report("invalid-root", "A component has exactly one root, and it is an HTML element.", span);
+            let message = if is_view {
+                "A view has exactly one root: an element or a component."
+            } else {
+                "A component has exactly one root, and it is an HTML element."
+            };
+            self.report("invalid-root", message, span);
         }
 
         // A prop with a default is never missing inside the component.
@@ -303,6 +326,9 @@ impl ComponentChecker<'_, '_> {
         self.signature.props = props.into_iter().map(|prop| (prop.name.clone(), prop)).collect();
         self.visit_all(&root.children, &Context { scope: Rc::new(scope), inside_each: false, inside_drawing: false });
 
+        if is_view && !self.signature.slots.is_empty() {
+            self.report("slot-in-view", "A view has no slots: nothing contains it.", root.span);
+        }
         let Signature { props, slots, events, .. } = &self.signature;
         let mut collisions: Vec<String> =
             slots.iter().filter(|slot| props.contains_key(*slot)).map(|slot| format!("\"{slot}\" is both a prop and a slot.")).collect();
@@ -326,6 +352,16 @@ impl ComponentChecker<'_, '_> {
             } else if declared != name {
                 let message = format!("The component is \"{declared}\" but its file is \"{name}\".");
                 self.report("component-name-mismatch", message, attribute.span);
+            }
+        }
+        if let Some(attribute) = root.attribute("view") {
+            self.signature.is_view = true;
+            let declared = static_value(attribute)?;
+            let name = &self.signature.name;
+            if !is_view_name(declared) {
+                self.report("invalid-component-name", format!("\"{declared}\" must be kebab-case, as user-detail."), attribute.span);
+            } else if declared != name {
+                self.report("component-name-mismatch", format!("The view is \"{declared}\" but its file is \"{name}\"."), attribute.span);
             }
         }
         let Some(attribute) = root.attribute("props") else { return Ok(Vec::new()) };
@@ -519,6 +555,10 @@ impl ComponentChecker<'_, '_> {
     fn visit_instance(&mut self, element: &ElementNode, context: &Context) {
         let name = &element.name;
         let target = match self.project.lookup(name) {
+            Lookup::Found(signature) if signature.is_view => {
+                self.report("view-inside", format!("\"{name}\" is a view, and nothing contains a view."), element.span);
+                None
+            }
             Lookup::Found(signature) => Some(signature),
             Lookup::Unknown => {
                 self.report("unknown-component", format!("There is no component \"{name}\"."), element.span);

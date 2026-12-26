@@ -10,13 +10,14 @@ use onesight_core::ast::Node;
 use onesight_core::content::{read_fixtures, resolve_fixture};
 use onesight_core::diagnostics::position_at;
 use onesight_core::model::compile_project;
-use onesight_core::operations::{NewValue, Operation, outline};
+use onesight_core::operations::{NewValue, Operation, is_view as is_screen, outline};
 use onesight_core::parser::parse;
 use onesight_core::project::{ComponentSource, ProjectSource, project_files};
 use onesight_core::serializer::serialize;
 use onesight_core::tree::{node_at, print_node_path};
 use onesight_core::types::{print_prop, print_type};
 use onesight_core::validate::{ProjectDiagnostic, validate_project};
+use onesight_core::views::VIEWS;
 use onesight_export::{Target, export};
 use regex::Regex;
 use serde::Deserialize;
@@ -197,23 +198,31 @@ impl Tools {
         let project = &layers.project;
         let analysis = validate_project(project);
         let or_none = |list: Vec<String>, separator: &str| if list.is_empty() { "none".to_owned() } else { list.join(separator) };
-        let components: Vec<String> = project
-            .components
-            .keys()
-            .map(|name| {
-                let Some(signature) = analysis.signatures.get(name) else { return format!("{name}\n  has errors; see read_component") };
-                let event = |(event, value): (&String, &Option<_>)| {
-                    format!("{event}({})", value.as_ref().map(|value: &onesight_core::types::Member| print_type(&value.kind)).unwrap_or_default())
-                };
-                format!(
-                    "{name}\n  props: {}\n  slots: {}\n  events: {}",
-                    or_none(signature.props.values().map(print_prop).collect(), "; "),
-                    or_none(signature.slots.iter().cloned().collect(), ", "),
-                    or_none(signature.events.iter().map(event).collect(), ", "),
-                )
-            })
-            .collect();
+        let describe_all = |is_view: bool| -> Vec<String> {
+            let names = project.components.iter().filter(|(_, source)| is_screen(&source.html) == is_view).map(|(name, _)| name);
+            names
+                .map(|name| {
+                    let Some(signature) = analysis.signatures.get(name) else { return format!("{name}\n  has errors; see read_component") };
+                    let event = |(event, value): (&String, &Option<_>)| {
+                        format!("{event}({})", value.as_ref().map(|value: &onesight_core::types::Member| print_type(&value.kind)).unwrap_or_default())
+                    };
+                    format!(
+                        "{name}\n  props: {}\n  slots: {}\n  events: {}",
+                        or_none(signature.props.values().map(print_prop).collect(), "; "),
+                        or_none(signature.slots.iter().cloned().collect(), ", "),
+                        or_none(signature.events.iter().map(event).collect(), ", "),
+                    )
+                })
+                .collect()
+        };
+        let (components, views) = (describe_all(false), describe_all(true));
         let mut parts = vec![section("components", &if components.is_empty() { "none yet".into() } else { components.join("\n") })];
+        if !views.is_empty() {
+            parts.push(section("views", &views.join("\n")));
+        }
+        if !project.views.is_empty() {
+            parts.push(section(VIEWS, &project.views));
+        }
         if let Some(brand) = &layers.brand {
             let shared: Vec<&str> = brand.files.components.keys().filter(|name| !layers.own.components.contains_key(*name)).map(String::as_str).collect();
             let shared = if shared.is_empty() { "no components yet".into() } else { shared.join(", ") };

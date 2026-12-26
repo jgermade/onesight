@@ -23,3 +23,4 @@ pub mod text;
 pub mod tree;
 pub mod types;
 pub mod validate;
+pub mod views;

@@ -57,12 +57,12 @@ pub fn rename_component_in(source: &ComponentSource, from: &str, to: &str) -> Co
     ComponentSource { html, css: source.css.clone(), fixtures: tags(&source.fixtures) }
 }
 
-/// Whether a name is the value of `component` in a `<template>`.
+/// Whether a name is the value of `component` or `view` in a `<template>`.
 fn is_declaration(before: &str, after: &str) -> bool {
     let quote = before.chars().next_back().filter(|c| matches!(c, '"' | '\''));
     let after = quote.map_or(Some(after), |quote| after.strip_prefix(quote));
     let before = quote.map_or(before, |_| &before[..before.len() - 1]);
-    let (Some(after), Some(before)) = (after, before.strip_suffix("component=")) else { return false };
+    let (Some(after), Some(before)) = (after, ["component=", "view="].iter().find_map(|name| before.strip_suffix(name))) else { return false };
     let Some(tag) = before.rfind("<template").map(|at| &before[at + "<template".len()..]) else { return false };
     after.starts_with(|c: char| is_space(c) || c == '>') && !tag.contains('>') && tag.ends_with(|c: char| !is_name(c)) && run(tag, is_name) == 0
 }

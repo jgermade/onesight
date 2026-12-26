@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::content::ProjectContent;
 use crate::text::{byte_at, utf16_len};
+use crate::views::VIEWS;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ComponentSource {
@@ -18,6 +19,9 @@ pub struct ProjectSource {
     pub types: String,
     /// Text of `tokens.css`.
     pub tokens: String,
+    /// Text of `views.json`, empty when there is none.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub views: String,
     pub components: IndexMap<String, ComponentSource>,
     /// What `$content` in the fixtures refers to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -37,6 +41,9 @@ pub struct Edit {
 /// Every file of a project by its path from the components directory.
 pub fn project_files(project: &ProjectSource) -> IndexMap<String, String> {
     let mut files = IndexMap::from([("types.ts".to_owned(), project.types.clone()), ("tokens.css".to_owned(), project.tokens.clone())]);
+    if !project.views.is_empty() {
+        files.insert(VIEWS.into(), project.views.clone());
+    }
     for (name, source) in &project.components {
         for (extension, text) in [("html", &source.html), ("css", &source.css), ("fixtures.json", &source.fixtures)] {
             files.insert(format!("{name}/{name}.{extension}"), text.clone());
@@ -49,6 +56,7 @@ fn project_from(mut files: IndexMap<String, String>, content: Option<ProjectCont
     let mut project = ProjectSource {
         types: files.shift_remove("types.ts").unwrap_or_default(),
         tokens: files.shift_remove("tokens.css").unwrap_or_default(),
+        views: files.shift_remove(VIEWS).unwrap_or_default(),
         components: IndexMap::new(),
         content,
     };

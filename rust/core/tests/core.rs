@@ -23,7 +23,7 @@ fn examples() -> ProjectSource {
         (name, source)
     });
     let components: IndexMap<_, _> = sources.filter(|(_, source)| !source.html.is_empty()).collect();
-    ProjectSource { types: read("types.ts".into()), tokens: read("tokens.css".into()), components, content: None }
+    ProjectSource { types: read("types.ts".into()), tokens: read("tokens.css".into()), views: String::new(), components, content: None }
 }
 
 #[test]

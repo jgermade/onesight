@@ -204,4 +204,22 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
     css: `@keyframes blink { from { opacity: 1 } to { opacity: 1 } } p { animation: blink 1s; color: teal } p:first-child::before { content: '>' }`,
     fixtures: JSON.stringify({ default: { props: { box: { id: '9' } } } }),
   },
+  // A view, with a component as its root and the name of a shared type.
+  person: {
+    html: `<template view="person" props="person: Person; isOpen: boolean">
+      <x-box open="{isOpen}" tone="b" on-toggle="close($value)" on-step="step($value)">
+        <template slot="icon"><i>{person.name}</i></template>
+        <h2 class="name">{person.boss.name}</h2>
+        <template if="isOpen"><x-footer label="{person.id}"><template slot="footer"><b class="name">own</b></template></x-footer></template>
+        <input type="text" value="{person.name}" on-input="rename($value)">
+      </x-box>
+    </template>`,
+    css: `.name { color: green; letter-spacing: 2px }`,
+    fixtures: JSON.stringify({ default: { props: { person, isOpen: true } } }),
+  },
+  screen: {
+    html: `<template view="screen" props="label: string"><main class="page"><x-footer label="{label}"></x-footer><button type="button" on-click="go(label)">go</button></main></template>`,
+    css: `.page { padding: 8px; background: #eef }`,
+    fixtures: JSON.stringify({ default: { props: { label: 'l' } } }),
+  },
 }

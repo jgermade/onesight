@@ -21,13 +21,13 @@ What several views share, such as a header and a menu, is a component with a slo
 
 ## How it is written
 
-To confirm in 11a, before any code: it adds syntax to the format.
+Confirmed by the user. `docs/format.md` has the rules.
 
 A view is a file as those of the components, with `view` instead of `component`. Its name needs no hyphen, and it cannot be the name of a component:
 
 ```html
 <template view="users" props="users: User[]; isMenuOpen: boolean">
-  <app-layout is-open="{isMenuOpen}" on-menu="toggleMenu()">
+  <app-layout isOpen="{isMenuOpen}" on-menu="toggleMenu()">
     <user-list title="Team" users="{users}" on-select="open($value)"></user-list>
   </app-layout>
 </template>

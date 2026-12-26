@@ -57,7 +57,7 @@ pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
 }
 
 fn print_component(model: &ComponentModel, printer: &mut Printer) -> Result<String, FormatError> {
-    let markup = printer.element(&model.root, 0, &[]);
+    let markup = printer.node(&model.root, 0, Around::default(), &[]);
     let print_prop = |prop: &onesight_core::types::Prop| match &prop.default {
         Some(value) => format!("{} = {}", prop.name, print_literal(value)),
         None => prop.name.clone(),
@@ -289,7 +289,8 @@ fn has_table_parts(nodes: &[ModelNode]) -> bool {
 
 /// Selectors that depend on what is around the root element, which in jq79 is always alone in a box.
 fn position_warnings(model: &ComponentModel) -> Result<Vec<String>, FormatError> {
-    let selectors = selectors_matching(&model.css, &model.root.name, &static_classes(&model.root))?;
+    let ModelNode::Element(root) = &model.root else { return Ok(Vec::new()) };
+    let selectors = selectors_matching(&model.css, &root.name, &static_classes(root))?;
     let warn = |selector| format!("{}: \"{selector}\" depends on what is next to the component, which in jq79 has a box of its own.", model.name);
     Ok(selectors.into_iter().filter(|selector| depends_on_position(selector)).map(warn).collect())
 }
