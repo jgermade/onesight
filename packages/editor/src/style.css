@@ -28,7 +28,7 @@
   --alert: light-dark(#fff1cf, #3d3014);
   --lift: 0 1px 2px light-dark(rgb(24 24 24 / 0.08), rgb(0 0 0 / 0.4)), 0 8px 24px light-dark(rgb(24 24 24 / 0.09), rgb(0 0 0 / 0.35));
   /* The only color: the element that is selected in the design, its handles, and where a drag will leave something. */
-  --mark: #d2703a;
+  --mark: #5b5bd6;
   font: 13px/1.45 Onest, system-ui, sans-serif;
   color: var(--text);
   accent-color: var(--accent);
@@ -377,7 +377,7 @@ ul { list-style: none; }
 .mark.drop-inside { outline: 2px dashed var(--mark); outline-offset: -2px; }
 /* Seen over any design: a dark line in a light one. */
 .mark.hover { outline: 1px solid rgb(40 40 40 / 0.75); box-shadow: 0 0 0 2px rgb(255 255 255 / 0.65); }
-.mark.selection { outline: 2px solid var(--mark); outline-offset: 1px; }
+.mark.selection { outline: 2px solid var(--mark); outline-offset: 1px; box-shadow: 0 0 0 4px rgb(255 255 255 / 0.65); }
 
 .mark.distance { border: 0 solid #333333; border-left-width: 1px; }
 .mark.distance.across { border-width: 1px 0 0; }
