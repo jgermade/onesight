@@ -125,7 +125,7 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 - An address with params needs `pages`, in the user's code, to say which pages there are.
 - Without an address, the one of a view in a web is its name: `checkout` → `/checkout`, and `start` is `/`.
 - It writes in a project that exists. It does not create one, or its settings.
-- In Astro without JavaScript there are links, and no `state` or `on`: the export says which ones are lost.
+- In a web of Astro, `state` and `on` work with a small script of the export, only in the pages that need it. As components, the export says which events are lost.
 - SSR needs a check that does not exist: that the code renders in a server and starts in the browser without changing anything. Today only Astro is rendered out of a browser.
 
 ## Phases

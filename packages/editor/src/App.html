@@ -1,5 +1,5 @@
 <script :setup lang="ts">
-  import type { DataPath, Fixture, ListChange, NodePath, Operation, ViewAction } from '@onesight/core'
+  import type { CompiledProject, DataPath, Fixture, ListChange, NodePath, Operation, ViewAction } from '@onesight/core'
   import type { Items } from '@onesight/render'
   import type { Choice } from './images'
   import type { PaletteItem } from './palette'
@@ -216,7 +216,7 @@
       wantedAction = { view, event, action }
       return
     }
-    await apply(view, [connectEvent(project, view, event, action)])
+    await apply(view, () => [connectEvent(compiled.value!.project, view, event, action)])
   }
   const createFrom = async ({ name, from }: { name: string; from: { view: string; event: string } }): Promise<void> => {
     if (!compiled.value) return
@@ -224,8 +224,10 @@
     const { source, project } = compiled.value
     if (await apply(name, newView(source, project, name, layoutOf(source, project, from.view)))) await connectViews({ ...from, to: name })
   }
-  const changeView = async (name: string, ops: Operation[]): Promise<void> => {
-    if (await apply(name, ops)) wantedAction = undefined
+  type FromProject = (project: CompiledProject) => Operation[]
+  /** With what the changes before this one left. */
+  const changeView = async (name: string, ops: Operation[] | FromProject): Promise<void> => {
+    if (await apply(name, typeof ops === 'function' ? () => ops(compiled.value!.project) : ops)) wantedAction = undefined
   }
   /** The view that the app was started from, while it is being tried. */
   let trying: string | undefined

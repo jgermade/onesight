@@ -86,7 +86,7 @@ it('changes where the code goes, says why it cannot, and goes back', async () =>
   await astro.getByLabel('A slash at the end of the addresses').click()
   await expect.poll(settings).toEqual({ margin: 0, export: { astro: { to: '../src/web', as: 'web', endSlash: false } } })
   await astro.getByText(/things? to know/).click()
-  await astro.getByText('Astro has no state').waitFor()
+  await astro.getByText('nothing in the design says what "leave" does').waitFor()
   await astro.getByRole('button', { name: 'Stop exporting' }).click()
   await page.getByRole('heading', { name: 'Where does the design go?' }).waitFor()
   expect(await read('design/onesight.json')).toBe('{\n    "margin": 0\n}\n')

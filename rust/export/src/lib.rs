@@ -5,6 +5,7 @@ pub mod application;
 mod astro;
 mod code;
 mod jq79;
+mod live;
 pub mod pages;
 mod react;
 mod svelte;

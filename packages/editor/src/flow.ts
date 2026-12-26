@@ -49,8 +49,12 @@ export const firstValue = (type: Type): string | number | boolean | undefined =>
 
 /** The operation that says what an event does. `undefined` leaves it for the code of the user. */
 export function connect(project: CompiledProject, view: string, event: string, action: ViewAction | undefined): Operation {
-  const { [event]: _, ...others } = settingsOf(project, view).on ?? {}
-  return { op: 'setView', settings: { on: { ...others, ...(action && { [event]: action }) } } }
+  const { on, state = {} } = settingsOf(project, view)
+  const { [event]: _, ...others } = on ?? {}
+  // What an event changes is state: it was data until now.
+  const changed = !action || 'go' in action ? undefined : 'toggle' in action ? action.toggle : action.set
+  const isNew = changed !== undefined && !Object.hasOwn(state, changed)
+  return { op: 'setView', settings: { on: { ...others, ...(action && { [event]: action }) }, ...(isNew && { state: { ...state, [changed]: false } }) } }
 }
 
 export function describeAction(action: ViewAction | undefined): string {

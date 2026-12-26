@@ -267,3 +267,38 @@ it('puts a view in a layout, inside of another, and takes it out', async () => {
   await page.getByRole('button', { name: 'Undo' }).click()
   await preview('.other ~ .all').waitFor()
 })
+
+it('does in a new view what the others do with their layout', async () => {
+  await writeFile(join(directory, 'app-layout/app-layout.html'), '<template component="app-layout" props="title: string; isOpen: boolean">\n  <div class="app"><button type="button" class="top" aria-expanded="{isOpen}" on-click="menu()">{title}</button><main><slot></slot></main></div>\n</template>\n')
+  await writeFile(join(directory, 'app-layout/app-layout.fixtures.json'), '{ "default": { "props": { "title": "Acme", "isOpen": true } } }\n')
+  await mkdir(join(directory, 'users'))
+  await writeFile(join(directory, 'users/users.html'), '<template view="users" props="name: string; isMenuOpen: boolean">\n  <app-layout title="{name}" isOpen="{isMenuOpen}" on-menu="toggleMenu()"><p>Hello</p></app-layout>\n</template>\n')
+  await writeFile(join(directory, 'users/users.fixtures.json'), '{ "default": { "props": { "name": "Acme", "isMenuOpen": true } } }\n')
+  await writeFile(join(directory, 'views.json'), '{ "start": "users", "views": { "users": { "state": { "isMenuOpen": false }, "on": { "toggleMenu": { "toggle": "isMenuOpen" } } } } }\n')
+  await open('users')
+  await page.getByRole('button', { name: 'New', exact: true }).click()
+  const form = page.getByRole('form', { name: 'New view' })
+  await form.getByLabel('Inside').selectOption('app-layout')
+  await form.getByLabel('Name').fill('About')
+  await form.getByLabel('Name').press('Enter')
+  await preview('.about').waitFor()
+  expect(JSON.parse(await file('views.json')).views.about).toEqual({ state: { isOpen: false }, on: { menu: { toggle: 'isOpen' } } })
+})
+
+it('saves two changes of a view that are made at once', async () => {
+  await mkdir(join(directory, 'users'))
+  await writeFile(join(directory, 'users/users.html'), '<template view="users" props="isOpen: boolean; isMore: boolean">\n  <main hidden="{isOpen}"><p hidden="{isMore}">Hello</p><button type="button" on-click="open()">A</button><button type="button" on-click="more()">B</button></main>\n</template>\n')
+  await writeFile(join(directory, 'users/users.fixtures.json'), '{ "default": { "props": { "isOpen": false, "isMore": false } } }\n')
+  await open('users')
+  // The first one is still on its way when the second one is made.
+  await page.route('**/api/ops', async (route) => {
+    await new Promise((done) => setTimeout(done, 300))
+    await route.continue()
+  })
+  const inspector = page.getByLabel('Inspector', { exact: true })
+  await inspector.getByLabel('What open does').selectOption('toggle isOpen')
+  await inspector.getByLabel('What more does').selectOption('toggle isMore')
+  await expect.poll(async () => JSON.parse(await file('views.json').catch(() => '{}')).views?.users).toEqual({
+    state: { isOpen: false, isMore: false }, on: { open: { toggle: 'isOpen' }, more: { toggle: 'isMore' } },
+  })
+})

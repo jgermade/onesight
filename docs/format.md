@@ -335,8 +335,9 @@ Known differences that remain. The first three are reported as warnings on expor
 
 - **jq79:** links in a `RichText` or a `RichBlocks` lose `target`, and their `rel` is `noopener noreferrer`.
 - **jq79:** it leaves out the `<dl>` of a `RichBlocks`, with its content. Reported on export.
-- **Astro:** the output is HTML without JavaScript, so nothing listens to the events of a
-  component. Reported on export. A script of the page can listen to the elements.
+- **Astro:** exported as components, the output is HTML without JavaScript, so nothing listens to
+  their events. Reported on export. A script of the page can listen to the elements. In a whole web, the
+  events and the state of the views work, with a small script: see `STACK.md`.
 - **Astro:** the value of a `<select>` only chooses an `<option>` with a value that is written
   in the same component. Reported on export.
 

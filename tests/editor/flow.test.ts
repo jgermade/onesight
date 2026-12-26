@@ -66,6 +66,7 @@ it('connects an event, with its argument for the param that it can be', () => {
   expect(missingIn(project, goTo(project, 'detail', string))).toEqual([])
   expect(missingIn(project, goTo(project, 'detail', undefined)).map(({ name }) => name)).toEqual(['id'])
   expect(connect(project, 'detail', 'back', undefined)).toEqual({ op: 'setView', settings: { on: {} } })
+  expect(connect(project, 'detail', 'back', { toggle: 'isOpen' })).toEqual({ op: 'setView', settings: { on: { back: { toggle: 'isOpen' } }, state: { isOpen: false } } })
   expect(valueOf({ kind: 'number' }, 'x')).toBeUndefined()
   expect(valueOf({ kind: 'number' }, '2')).toBe(2)
 })

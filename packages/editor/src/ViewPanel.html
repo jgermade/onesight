@@ -40,6 +40,8 @@
   }
 
   const change = (...ops: Operation[]): void => { $emit('change', ops) }
+  /** For what starts from the settings that there are, which may be about to change. */
+  const changeFrom = (ops: (project: CompiledProject) => Operation[]): void => { $emit('change', ops) }
   /** An empty address in every language takes it away. */
   const setAddress = (path: string | Record<string, string> | null): void => change({ op: 'setView', settings: { path } })
   const pathIn = (language: string): string => (typeof settings.path === 'object' ? settings.path[language] ?? '' : '')
@@ -50,18 +52,20 @@
     const now = typeof settings.path === 'string' ? settings.path : flow?.address ?? '/'
     setAddress(Object.fromEntries(languages.map((name) => [name, now])))
   }
+  const connectTo = (event: string, action: ViewAction | undefined): void => changeFrom((now) => [connect(now, view, event, action)])
   const setWords = (what: 'title' | 'description', words: Words | null): void => change({ op: 'setView', settings: { [what]: words } })
   const originOf = ({ name }: Prop): Origin => (settings.params?.includes(name) ? 'param' : Object.hasOwn(settings.state ?? {}, name) ? 'state' : 'data')
   /** The settings with a prop that comes from another place. */
-  const withOrigin = (name: string, origin: Origin, first: unknown): Operation => {
+  const withOrigin = (project: CompiledProject, name: string, origin: Origin, first: unknown): Operation => {
+    const settings = settingsOf(project, view)
     const { [name]: _, ...state } = settings.state ?? {}
     const params = (settings.params ?? []).filter((other) => other !== name)
     return { op: 'setView', settings: { params: origin === 'param' ? [...params, name] : params, state: origin === 'state' ? { ...state, [name]: first } : state } }
   }
-  const setOrigin = (prop: Prop, origin: string): void => change(withOrigin(prop.name, origin as Origin, firstValue(prop.type)))
+  const setOrigin = (prop: Prop, origin: string): void => changeFrom((now) => [withOrigin(now, prop.name, origin as Origin, firstValue(prop.type))])
   const setFirst = (prop: Prop, typed: string): void => {
     const value = valueOf(prop.type, typed)
-    if (value !== undefined) change(withOrigin(prop.name, 'state', value))
+    if (value !== undefined) changeFrom((now) => [withOrigin(now, prop.name, 'state', value)])
   }
   /** Only what can start with a plain value changes with an event alone. */
   const canChange = (prop: Prop): boolean => firstValue(prop.type) !== undefined
@@ -73,7 +77,7 @@
   const isOfLayout = (prop: Prop): boolean => {
     const html = source.components[view]?.html ?? ''
     const own = html.replace(/<template\b[^>]*>/, '').replace(/<([\w-]+)\b[^>]*>/g, (tag, name: string) => (around.some((one) => one.name === name) ? '' : tag))
-    return around.length > 0 && originOf(prop) === 'data' && isUsed(prop) && !usesProp(own, prop.name)
+    return around.length > 0 && originOf(prop) === 'data' && prop.type.kind !== 'boolean' && isUsed(prop) && !usesProp(own, prop.name)
   }
   $: needed = $raw((model?.props ?? []).filter((prop) => !isOfLayout(prop)))
   $: given = $raw((model?.props ?? []).filter(isOfLayout))
@@ -87,9 +91,9 @@
     const name = freeName(typed, model?.props.map((prop) => prop.name) ?? [])
     const fixture = added.type === 'number' ? 1 : added.type === 'boolean' ? false : added.name.trim()
     const origin = added.type === 'boolean' && added.origin === 'param' ? 'state' : added.origin as Origin
-    const ops: Operation[] = [{ op: 'addProp', name, type: added.type, fixture }]
-    if (origin !== 'data') ops.push(withOrigin(name, origin, added.type === 'string' ? '' : added.type === 'number' ? 0 : false))
-    change(...ops)
+    const { type } = added
+    const first = type === 'string' ? '' : type === 'number' ? 0 : false
+    changeFrom((now) => [{ op: 'addProp', name, type, fixture }, ...(origin === 'data' ? [] : [withOrigin(now, name, origin, first)])])
     isAdding = false
     added = { name: '', type: 'string', origin: 'param' }
   }
@@ -125,7 +129,7 @@
     <h3>What happens</h3>
     <ActionField
       :each="event in events" :key="event" :project="project" :view="view" :event="event" :wanted="wanted?.event === event ? wanted.action : undefined"
-      @change="change(connect(project, view, event, $event.detail ?? undefined))"
+      @change="connectTo(event, $event.detail ?? undefined)"
     />
     <p :if="events.length === 0" class="hint">Nothing in it emits an event yet. Open it, select a button and choose where it goes.</p>
   </section>

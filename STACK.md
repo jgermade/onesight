@@ -174,7 +174,11 @@ export const load: Load = async ({ params, language, address }) => ({ person: aw
   as a prop, and the code of the view goes after it. `alternates` is the same page in every language, for the links that change it.
 - A link to the page where it is has `aria-current="page"`, unless the design gives it an `aria-current` of its own.
 - `await page('not-found', 'en')`, of `web.ts`, gives a view with its data to a page of the user, such as `404.astro`.
-- The export says which pages show an example, which ones have no addresses yet, and what Astro loses: events and state.
+- `state` and `on` of the views work in the page: a menu that opens, what is written in a field, or going to another page with it. The HTML says what depends on the state, and a small script,
+  `live.client.ts`, does it. Only the pages with events have it, and there is no framework in them. What it cannot do: a list, a link to another view or the text of a `RichText` stay as they began.
+- An event without an action goes to the document as `onesight:<event>`, with `{ value, set }` in its `detail`, for a script of the site. The export says which ones there are.
+  A form is sent by the browser unless that script calls `preventDefault()`.
+- The export says which pages show an example, and which ones have no addresses yet.
 
 The export of Vue can be a whole application, without a router and without addresses:
 

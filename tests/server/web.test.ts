@@ -71,7 +71,6 @@ describe('a web of the views', () => {
       expect.stringContaining('person: it shows the example of "person"'),
       expect.stringContaining('team: it shows the example of "people", "languages"'),
       expect.stringContaining('person: its address needs {id}'),
-      expect.stringContaining('team: Astro has no state'),
     ])
     expect(changed).toContain(join(root, 'src/pages/[...path].astro'))
     await change('src/pages/[...path].astro', `${await read('src/pages/[...path].astro')}<!-- mine -->\n`)

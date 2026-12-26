@@ -47,12 +47,15 @@ pub fn export(project: &CompiledProject, source: &ProjectSource, options: WebOpt
                 .warnings
                 .push(format!("{name}: its address needs {{{param}}}, so it has no page until \"pages\" in {name}/{name}.code.ts says which ones there are."));
         }
-        if !page.settings.on.is_empty() {
-            let events: Vec<String> = page.settings.on.keys().map(|event| format!("\"{event}\"")).collect();
-            result.warnings.push(format!("{name}: Astro has no events, so {} does nothing in the page.", events.join(", ")));
-        }
-        if !page.settings.state.is_empty() {
-            result.warnings.push(format!("{name}: Astro has no state, so it stays as it starts."));
+    }
+    for page in &pages {
+        let lost: Vec<String> = page.model.events.keys().filter(|event| !page.settings.on.contains_key(*event)).map(|event| format!("\"{event}\"")).collect();
+        if !lost.is_empty() {
+            result.warnings.push(format!(
+                "{}: nothing in the design says what {} does. A script of the site can hear it, as \"onesight:<event>\".",
+                page.model.name,
+                lost.join(", ")
+            ));
         }
     }
     Ok(result)

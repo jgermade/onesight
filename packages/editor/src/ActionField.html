@@ -22,7 +22,9 @@
   $: views = $raw([...project.components.values()].filter((model) => model.isView).map(({ name }) => name).sort())
   const stateOf = (from: CompiledProject): Prop[] => {
     const names = Object.keys(settingsOf(from, view).state ?? {})
-    return from.components.get(view)?.props.filter(({ name }) => names.includes(name)) ?? []
+    // A yes or no that is still data begins to be state when an event changes it.
+    const isGiven = (name: string): boolean => settingsOf(from, view).params?.includes(name) ?? false
+    return from.components.get(view)?.props.filter(({ name, type }) => names.includes(name) || (type.kind === 'boolean' && !isGiven(name))) ?? []
   }
   $: state = $raw(stateOf(project))
   $: chosen = !action ? '' : 'go' in action ? `go ${action.go}` : 'toggle' in action ? `toggle ${action.toggle}` : `set ${action.set}`
