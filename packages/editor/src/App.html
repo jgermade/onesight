@@ -44,6 +44,7 @@
   const { withNewProps } = await import('./data')
   const { startOf } = await import('./names')
   const { componentItem, componentItems, layoutItems, pastedItem } = await import('./palette')
+  const { fillersOf } = await import('./fillers')
   const { canHold, countChildren, dragged, endDrag, insertedIn, inText, movedPath, place, targetOf } = await import('./place')
   const { useProject } = await import('./project')
   const { freeClass, keyOf, queryFor } = await import('./rules')
@@ -488,6 +489,9 @@
 
   const paletteComponents = derived(() => (source.value && compiled.value && component.value
     ? componentItems(source.value, compiled.value.project, component.value) : []))
+
+  /** What is still as it was inserted, here and in what is inside. */
+  const fillers = derived(() => (source.value && compiled.value && component.value ? fillersOf(source.value, compiled.value.project, component.value) : []))
 
   const holds = (path: NodePath): boolean => canHold(html.value, path, compiled.value?.project)
   const holdsRow = (row: Row): boolean => holds(row.path)
@@ -939,7 +943,7 @@
         <h1>{{ mode.value === 'integration' ? 'Integration' : isMap.value ? 'Map' : component.value ?? self.value?.name ?? 'onesight' }}</h1>
       </nav>
       <button :if="viewNames.value.length > 0 && mode.value === 'structure'" type="button" class="opener" :aria-pressed="trying !== undefined" title="Go through the app, with the examples as its data" @click="trying ? trying = undefined : tryApp()"><AppIcon name="play" /><span>Try</span></button>
-      <button :if="component.value" type="button" class="opener" :aria-pressed="isChecking" title="Check the accessibility" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span></button>
+      <button :if="component.value" type="button" class="opener" :aria-pressed="isChecking" :title="fillers.value.length > 0 ? `${fillers.value.length} to fill in. Check it and the accessibility` : 'Check the accessibility'" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span><i :if="fillers.value.length > 0" class="tally" aria-hidden="true">{{ fillers.value.length }}</i></button>
       <button :if="mode.value !== 'integration'" type="button" class="opener" :aria-pressed="!selectedRow.value && !narrow.right" title="Colors, spaces and fonts of the design (Escape)" @click="showDesign()"><AppIcon name="palette" /><span>Design</span></button>
       <div class="joined" role="group" aria-label="History">
         <button type="button" aria-label="Undo" :disabled="!undoable.value" :title="undoable.value && `Undo the last change, in ${undoable.value}`" @click="step('undo')"><AppIcon name="undo" /></button>
@@ -1062,7 +1066,7 @@
     </div>
 
     <CheckPanel
-      :if="isChecking && component.value" :component="component.value" :revision="revisions.value[component.value]" :width="width ?? 1280" :language="language.value" :chosen="selectedRow.value?.path" :labelOf="checkedName"
+      :if="isChecking && component.value" :component="component.value" :revision="revisions.value[component.value]" :width="width ?? 1280" :language="language.value" :chosen="selectedRow.value?.path" :fillers="fillers.value" :labelOf="checkedName"
       @select="select(idOf($event.detail))" @enter="enter($event.detail)" @close="isChecking = false"
     />
     <nav class="crumbs" aria-label="Selection">

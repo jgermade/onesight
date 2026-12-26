@@ -1,8 +1,9 @@
-<!-- What an automatic check of accessibility finds, with every example. It checks again after each change. -->
-<script :setup="{ component, revision, width, language, chosen, labelOf }: Props" lang="ts">
+<!-- What is still as it was inserted, and what an automatic check of accessibility finds with every example. It checks again after each change. -->
+<script :setup="{ component, revision, width, language, chosen, fillers, labelOf }: Props" lang="ts">
   import type { NodePath } from '@onesight/core'
+  import type { Filler } from './fillers'
 
-  interface Props { component: string; revision: string | undefined; width: number; language: string | undefined; chosen: NodePath | undefined; labelOf: (path: NodePath) => string }
+  interface Props { component: string; revision: string | undefined; width: number; language: string | undefined; chosen: NodePath | undefined; fillers: readonly Filler[]; labelOf: (path: NodePath) => string }
   interface Finding {
     readonly rule: string
     readonly outcome: 'violation' | 'incomplete'
@@ -60,24 +61,31 @@
   $: schedule(component, revision, width, language)
   $destroyed(stop)
 
-  const go = ({ node, writer }: Finding): void => {
+  const go = ({ node, writer }: Pick<Finding, 'node' | 'writer'>): void => {
     if (writer !== undefined && writer !== component) $emit('enter', writer)
     else $emit('select', node)
   }
   const count = (outcome: Finding['outcome']): number => findings?.filter((finding) => finding.outcome === outcome).length ?? 0
-  const isCurrent = ({ node, writer }: Finding): boolean => chosen?.join('.') === node.join('.') && (writer ?? component) === component
+  const isCurrent = ({ node, writer }: Pick<Finding, 'node' | 'writer'>): boolean => chosen?.join('.') === node.join('.') && (writer ?? component) === component
 </script>
 
-<section class="check-panel" aria-label="Accessibility">
+<section class="check-panel" aria-label="Check">
   <header>
-    <h2>Accessibility</h2>
+    <h2>Check</h2>
+    <span :if="fillers.length > 0" class="fillers">{{ fillers.length }} to fill in</span>
     <span role="status">{{ isBusy ? 'Checking…' : findings ? `${count('violation')} to fix, ${count('incomplete')} to review` : '' }}</span>
-    <button type="button" aria-label="Close the accessibility check" @click="$emit('close')">×</button>
+    <button type="button" aria-label="Close the check" @click="$emit('close')">×</button>
   </header>
   <p :if="problem" class="problem" role="alert">{{ problem }}</p>
-  <p :elseif="findings?.length === 0" class="note"><AppIcon name="check" />Nothing found. A person still has to try it: a check finds only part of the problems.</p>
-  <ul :elseif="findings">
-    <li :each="finding in findings">
+  <p :elseif="findings?.length === 0 && fillers.length === 0" class="note"><AppIcon name="check" />Nothing found. A person still has to try it: a check finds only part of the problems.</p>
+  <ul :if="fillers.length + (findings?.length ?? 0) > 0">
+    <li :each="filler in fillers">
+      <button type="button" class="filler" :aria-current="isCurrent(filler)" @click="go(filler)">
+        <b>fill in</b>
+        <span>{{ filler.help }}<small :if="filler.writer !== component"> In {{ filler.writer }}.</small><small :else> {{ labelOf(filler.node) }}</small></span>
+      </button>
+    </li>
+    <li :each="finding in findings ?? []">
       <button type="button" :class="finding.outcome" :aria-current="isCurrent(finding)" :title="finding.message" @click="go(finding)">
         <b>{{ finding.outcome === 'violation' ? finding.impact ?? 'problem' : 'review' }}</b>
         <span>{{ finding.help }}<small :if="finding.writer && finding.writer !== component"> In {{ finding.writer }}.</small><small :else> {{ labelOf(finding.node) }}</small></span>

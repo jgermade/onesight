@@ -313,7 +313,9 @@ The border can be changed in one side, and the corners one by one.
 
 "Check" runs the accessibility check of the `check_accessibility` tool with every example, again
 after each change, and a click on a problem goes to its element. It needs Chromium,
-like the tool.
+like the tool. Before, it lists what is still as it was inserted, here and in the components inside: the text
+of a new element ("Heading"), a link to `#`, an image that is missing, and a prop whose text is only its name
+(`crumb="crumb"`). The button counts them. A text that is right can be the same as a name, so it is something to look at.
 
 The background can also have an image of the site, with how it fills the element and from where,
 or a gradient. In the bar of the gradient, a click adds a color, pulling moves it, and Delete

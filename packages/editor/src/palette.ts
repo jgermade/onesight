@@ -16,7 +16,7 @@ export interface PaletteItem extends Dragged {
   readonly problem?: string
 }
 
-const IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='90'%3E%3Crect width='160' height='90' fill='%23d5d9de'/%3E%3C/svg%3E"
+export const IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='90'%3E%3Crect width='160' height='90' fill='%23d5d9de'/%3E%3C/svg%3E"
 
 export const ELEMENTS: readonly PaletteItem[] = [
   { label: 'Box', tag: 'div', html: '<div></div>' },
@@ -34,7 +34,7 @@ export const ELEMENTS: readonly PaletteItem[] = [
   { label: 'Slot', tag: 'slot', html: '<slot></slot>' },
 ]
 
-const sentence = (name: string): string => {
+export const sentence = (name: string): string => {
   const words = name.replace(/([A-Z])/g, ' $1').replaceAll('-', ' ').toLowerCase()
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
