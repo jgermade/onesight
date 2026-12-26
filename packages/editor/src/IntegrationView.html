@@ -1,0 +1,106 @@
+<!-- The third mode: what the design is exported to, and what each view asks of the user's code. `turn` changes when the project does. -->
+<script :setup="{ turn }: { turn: unknown }" lang="ts">
+  import type { CodeFile, CodeState, Exporting, Integration, Target } from './exports'
+
+  const AppIcon = await import('./AppIcon.html')
+  const ValueField = await import('./ValueField.html')
+  const { beginCode, readIntegration, shapesOf, stateOf, STATES, TARGETS, written } = await import('./exports')
+
+  let found: Integration | undefined
+  let problem = ''
+  const read = (() => {
+    let latest = 0
+    return async (..._: readonly unknown[]): Promise<void> => {
+      const turn = ++latest
+      const next = await readIntegration()
+      // A slower, older answer must not replace a newer one.
+      if (next && turn === latest) found = $raw(next)
+    }
+  })()
+  $: read(turn)
+  // The code is written outside of here.
+  const onFocus = (): void => void read()
+  window.addEventListener('focus', onFocus)
+  $destroyed(() => window.removeEventListener('focus', onFocus))
+
+  $: targets = $raw(found?.targets ?? [])
+  $: others = $raw((Object.keys(TARGETS) as Target[]).filter((name) => !targets.some(({ target }) => target === name)))
+
+  const set = (target: Target, settings: unknown): void => { $emit('set', { target, settings }) }
+  const change = ({ target, settings }: Exporting, next: Partial<Exporting['settings']>): void => set(target, written({ ...settings, ...next }))
+  let isAdding = false
+  let added: { target: Target | ''; to: string } = { target: '', to: '' }
+  const add = (): void => {
+    const target = added.target || others[0]
+    if (!target || added.to.trim() === '') return
+    set(target, added.to.trim())
+    isAdding = false
+    added = { target: '', to: '' }
+  }
+  const begin = async (target: Target, view: string | undefined): Promise<void> => {
+    problem = await beginCode(target, view) ?? ''
+    await read()
+  }
+  const sharedState = ({ exists, is_unfinished }: CodeFile): CodeState => (exists ? is_unfinished ? 'started' : 'ready' : 'none')
+</script>
+
+<div class="canvas integration">
+  <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+  <div :if="found && targets.length === 0 && !isAdding" class="welcome">
+    <h2>Where does the design go?</h2>
+    <p>onesight writes its code in your site after each change. You choose the framework, and how much of the site it makes.</p>
+    <button :if="found.offered" type="button" class="action primary" @click="set(found.offered.target, found.offered.to)">Export to {{ TARGETS[found.offered.target] }}, in {{ found.offered.to }}</button>
+    <button type="button" class="action" @click="isAdding = true">{{ found.offered ? 'Another place' : 'Choose' }}</button>
+  </div>
+  <section :each="it in targets" :key="it.target" class="export" :aria-label="TARGETS[it.target]">
+    <header>
+      <h2>{{ TARGETS[it.target] }}</h2>
+      <button type="button" class="action" title="The code that is there stays" @click="set(it.target, null)">Stop exporting</button>
+    </header>
+    <div :if="shapesOf(it.target).length > 1" class="shapes" role="group" aria-label="What it makes">
+      <button :each="one in shapesOf(it.target)" :key="one.shape" type="button" :aria-pressed="it.settings.as === one.shape" @click="change(it, { as: one.shape })"><b>{{ one.name }}</b><span>{{ one.what }}</span></button>
+    </div>
+    <div class="places">
+      <ValueField label="Its code goes to" :now="it.settings.to" @commit="$event.detail.trim() && change(it, { to: $event.detail.trim() })" />
+      <ValueField :if="it.settings.as === 'web'" label="Pages of the site" :now="it.settings.pages ?? ''" placeholder="../src/pages" @commit="change(it, { pages: $event.detail.trim() || null })" />
+    </div>
+    <div :if="it.settings.as === 'web'" class="options">
+      <label><input type="checkbox" :checked="it.settings.prefixFirst" @change="change(it, { prefixFirst: $event.target.checked })"> The first language in the address too</label>
+      <label><input type="checkbox" :checked="it.settings.endSlash" @change="change(it, { endSlash: $event.target.checked })"> A slash at the end of the addresses</label>
+    </div>
+    <ul :if="it.views.length > 0" class="codes" aria-label="Code of the views">
+      <li :each="shared in it.shared ? [it.shared] : []" :key="'shared'" class="of-all">
+        <b>All the views</b>
+        <span class="state" :class="sharedState(shared)">{{ shared.exists ? STATES[sharedState(shared)] : 'Optional' }}</span>
+        <span class="hint">Data that several need, such as the ones of a header.</span>
+        <code :if="shared.exists">{{ shared.file }}</code>
+        <button :else type="button" class="action" aria-label="Start the code of all the views" @click="begin(it.target, undefined)">Start its code</button>
+      </li>
+      <li :each="one in it.views" :key="one.view">
+        <button type="button" class="view-name" title="Open it" @click="$emit('open', one.view)"><AppIcon name="page" />{{ one.view }}</button>
+        <span class="state" :class="stateOf(one)">{{ STATES[stateOf(one)] }}</span>
+        <span class="asked">
+          <span :if="one.needs_pages" class="need" title="Its address has something that changes">which pages there are</span>
+          <span :each="name in one.data" :key="name" class="need" :class="{ missing: one.missing.includes(name) }" title="Data that only has an example">{{ name }}</span>
+          <span :each="name in one.events" :key="name" class="need event" :class="{ missing: one.missing.includes(name) }" title="An event that nothing in the design hears">{{ name }}()</span>
+        </span>
+        <code :if="one.exists">{{ one.file }}</code>
+        <button :else type="button" class="action" :aria-label="`Start the code of ${one.view}`" @click="begin(it.target, one.view)">Start its code</button>
+      </li>
+    </ul>
+    <p :if="it.settings.as !== 'components' && it.views.length === 0" class="hint">There are no views yet: they are made in Structure.</p>
+    <details :if="it.notes.length > 0" class="notes">
+      <summary>{{ it.notes.length === 1 ? 'One thing' : `${it.notes.length} things` }} to know</summary>
+      <ul><li :each="note, index in it.notes" :key="index">{{ note }}</li></ul>
+    </details>
+  </section>
+  <form :if="isAdding" class="export" aria-label="New export" @submit.prevent="add()">
+    <h2>Another place for the code</h2>
+    <label>Framework
+      <select :value="added.target || others[0]" @change="added.target = $event.target.value"><option :each="name in others" :key="name" :value="name">{{ TARGETS[name] }}</option></select>
+    </label>
+    <label>Directory <input :value="added.to" placeholder="../src/design" autocomplete="off" spellcheck="false" @input="added.to = $event.target.value"></label>
+    <span><button type="submit" class="action primary" :disabled="added.to.trim() === ''">Export</button> <button type="button" class="action" @click="isAdding = false">Cancel</button></span>
+  </form>
+  <button :if="targets.length > 0 && !isAdding && others.length > 0" type="button" class="action adds" @click="isAdding = true">Export to another framework</button>
+</div>

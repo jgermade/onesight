@@ -18,6 +18,8 @@
   const ValueField = await import('./ValueField.html')
   const WordsField = await import('./WordsField.html')
   const { textsOf } = await import('./data')
+  const { layoutsOf, putInside, takeOut } = await import('./layout')
+  const { layoutItems } = await import('./palette')
   const { connect, firstValue, freeName, printType, settingsOf, usesProp, valueOf } = await import('./flow')
 
   $: model = $raw(project.components.get(view))
@@ -26,6 +28,16 @@
   $: languages = $raw(source.content?.languages ?? [])
   $: flow = $raw(project.flow.find((item) => item.view === view))
   $: events = $raw([...model?.events.keys() ?? []])
+
+  $: around = $raw(layoutsOf(source, project, view))
+  $: layouts = $raw(layoutItems(source, project, view).map(({ tag }) => tag).filter((tag) => !around.some(({ name }) => name === tag)))
+  let chosenLayout = ''
+  const enterLayout = (name: string): void => {
+    chosenLayout = name
+    change(...putInside(source, project, view, name))
+    // It is shown above when it is there.
+    void $tick().then(() => { chosenLayout = '' })
+  }
 
   const change = (...ops: Operation[]): void => { $emit('change', ops) }
   /** An empty address in every language takes it away. */
@@ -57,6 +69,14 @@
 
   /** The same check as a name in braces, or in what follows them. */
   const isUsed = ({ name }: Prop): boolean => usesProp(source.components[view]?.html ?? '', name)
+  /** What only goes to a layout: it is the same in every view, so it is out of the way. */
+  const isOfLayout = (prop: Prop): boolean => {
+    const html = source.components[view]?.html ?? ''
+    const own = html.replace(/<template\b[^>]*>/, '').replace(/<([\w-]+)\b[^>]*>/g, (tag, name: string) => (around.some((one) => one.name === name) ? '' : tag))
+    return around.length > 0 && originOf(prop) === 'data' && isUsed(prop) && !usesProp(own, prop.name)
+  }
+  $: needed = $raw((model?.props ?? []).filter((prop) => !isOfLayout(prop)))
+  $: given = $raw((model?.props ?? []).filter(isOfLayout))
   const KINDS = [{ name: 'Text', type: 'string' }, { name: 'Number', type: 'number' }, { name: 'Yes or no', type: 'boolean' }] as const
   let isAdding = false
   let added = { name: '', type: 'string', origin: 'param' }
@@ -87,6 +107,17 @@
     >One address for each language</button>
     <ValueField :each="name in typeof settings.path === 'object' ? languages : []" :key="name" :label="`Address, ${name}`" :now="pathIn(name)" @commit="setPathIn(name, $event.detail.trim())" />
     <button :if="typeof settings.path === 'object'" type="button" class="more" @click="setAddress(pathIn(languages[0] ?? ''))">The same address in all</button>
+    <div :if="layouts.length > 0 || around.length > 0" class="value insides"><span>Inside</span>
+      <ul :if="around.length > 0" aria-label="What it is inside">
+        <li :each="one, index in around" :key="`${index} ${one.name}`"><AppIcon name="nestable" /><span>{{ one.name }}</span>
+          <button :if="one.canLeave" type="button" class="remove" :aria-label="`Take it out of ${one.name}`" title="What is inside stays" @click="change(...takeOut(index))">×</button>
+        </li>
+      </ul>
+      <select :if="layouts.length > 0" aria-label="Put it inside" :value="chosenLayout" @change="enterLayout($event.target.value)">
+        <option value="">{{ around.length > 0 ? 'Put all inside…' : 'Nothing' }}</option>
+        <option :each="name in layouts" :key="name">{{ name }}</option>
+      </select>
+    </div>
     <p :if="project.views.start === view" class="hint">It is the first one that the app shows.</p>
     <p :if="flow && !flow.isReached" class="hint">Nothing takes here from the first view.</p>
   </section>
@@ -112,7 +143,7 @@
       </label>
       <button type="submit" class="action">Add</button>
     </form>
-    <div :each="prop in model?.props ?? []" :key="prop.name" class="origin">
+    <div :each="prop in needed" :key="prop.name" class="origin">
       <label class="value" :title="printType(prop.type)"><span>{{ prop.name }}</span>
         <select :value="originOf(prop)" :aria-label="`Where ${prop.name} comes from`" @change="setOrigin(prop, $event.target.value)">
           <option value="data">Your data</option>
@@ -128,6 +159,10 @@
         <input :else :value="String(settings.state?.[prop.name] ?? '')" :aria-label="`${prop.name} starts as`" autocomplete="off" @change="setFirst(prop, $event.target.value)">
       </label>
     </div>
+    <details :if="given.length > 0" class="of-layout">
+      <summary>{{ given.length }} more for {{ around.map(({ name }) => name).join(' and ') }}</summary>
+      <p class="hint">{{ given.map(({ name }) => name).join(', ') }}. The code of all the views can give them once: see Integration.</p>
+    </details>
     <p :if="model?.props.length === 0 && !isAdding" class="hint">Nothing. A component that needs data brings it when it is inserted.</p>
   </section>
 </div>

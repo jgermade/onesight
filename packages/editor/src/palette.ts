@@ -45,8 +45,17 @@ const nameIn = (component: string, prop: string): string =>
  * lacks, with its example, and a view also hears its events.
  */
 export function componentItems(source: ProjectSource, project: CompiledProject, current: string): PaletteItem[] {
+  return itemsFor(source, project, current, false)
+}
+
+/** The components that a view can be in, or a new one. All that they show is data of the view: it is not of the layout. */
+export function layoutItems(source: ProjectSource, project: CompiledProject, view = ''): PaletteItem[] {
+  return itemsFor(source, project, view, true).filter((item) => item.isNestable && !item.problem)
+}
+
+function itemsFor(source: ProjectSource, project: CompiledProject, current: string, isLayout: boolean): PaletteItem[] {
   const holder = project.components.get(current)
-  const isView = holder?.isView === true
+  const isView = holder?.isView === true || isLayout
   const scope = holder?.props ?? []
   return Object.keys(source.components).sort().filter((name) => name !== current && !project.components.get(name)?.isView).map((name) => {
     const model = project.components.get(name)
@@ -54,12 +63,12 @@ export function componentItems(source: ProjectSource, project: CompiledProject, 
     const attributes: string[] = []
     const before: Operation[] = []
     const taken = scope.map((prop) => prop.name)
-    const example = holder ? readFixtures(source, name).default : undefined
+    const example = holder || isLayout ? readFixtures(source, name).default : undefined
     for (const prop of model.props) {
       if (prop.optional || prop.default !== undefined) continue
-      const bound = scope.find((own) => !own.optional && own.type.kind !== 'union' && isAssignable(own.type, prop.type))
+      const bound = scope.find((own) => !own.optional && (!isLayout || own.name === prop.name) && own.type.kind !== 'union' && isAssignable(own.type, prop.type))
       const { type } = prop
-      const value = type.kind === 'string' ? sentence(prop.name)
+      const value = isLayout ? bound && `{${bound.name}}` : type.kind === 'string' ? sentence(prop.name)
         : type.kind === 'number' ? '0'
           : type.kind === 'boolean' ? 'false'
             : type.kind === 'union' ? type.values[0]
@@ -77,7 +86,7 @@ export function componentItems(source: ProjectSource, project: CompiledProject, 
       attributes.push(` ${prop.name}="${value}"`)
     }
     if (isView) {
-      const heard = [...holder.events.keys()]
+      const heard = [...holder?.events.keys() ?? []]
       for (const [event, argument] of model.events) {
         const own = freeName(event, heard)
         heard.push(own)

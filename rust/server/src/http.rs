@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Response};
 use onesight_core::validate::is_view_name;
+use onesight_export::Target;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
@@ -21,6 +22,7 @@ use crate::exports::export_to_site;
 use crate::files::{load_layers, load_project, read_brand_name};
 use crate::findings::problems_in;
 use crate::images::{ImageError, list_brand_images, list_images, save_brand_image, save_image};
+use crate::integration::{EXPORTS, exports_of};
 use crate::local::{
     Access, Answer, Events, MAX_BODY, Request, Running, Service, beat, body_of, json_of, not_found, read_json, refused, send, send_asset, send_error,
     send_json, send_text, serve,
@@ -125,6 +127,20 @@ enum BrandBody {
     Copy {
         component: String,
     },
+}
+
+#[derive(Deserialize)]
+struct ExportBody {
+    target: Target,
+    /// Without them, it is not exported any more.
+    settings: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct CodeBody {
+    target: Target,
+    /// Without one, the code is for all the views.
+    view: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +265,7 @@ impl Editor {
                 let site = self.site()?;
                 send_json(200, &[list_brand_images(&site)?, list_images(site.public_directory.as_deref())?].concat())
             }
+            "/api/exports" => send_json(200, &exports_of(self.workspace.enter().directory)?),
             "/api/brands" => send_json(200, &find_brands(&self.directory)?),
             "/api/uses" => {
                 let kind = match request.query("kind").as_deref() {
@@ -334,6 +351,17 @@ impl Editor {
                 })
             }
             "/api/brand" => self.change_brand(&read_json(request)?),
+            "/api/export" => {
+                let ExportBody { target, settings } = read_json(request)?;
+                self.save(EXPORTS, |session| session.set_export(target, settings.as_ref()))
+            }
+            "/api/code" => {
+                let CodeBody { target, view } = read_json(request)?;
+                match self.workspace.enter().begin_code(target, view.as_deref())? {
+                    Ok(file) => send_json(200, &json!({ "file": file })),
+                    Err(problem) => send_error(422, &problem),
+                }
+            }
             "/api/name" => {
                 let change: NameChange = read_json(request)?;
                 if !is_name(change.kind(), change.name()) {

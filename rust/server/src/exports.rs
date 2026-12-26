@@ -3,11 +3,13 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use indexmap::IndexSet;
+use indexmap::{IndexMap, IndexSet};
 use onesight_core::model::{CompiledProject, compile_project};
 use onesight_core::validate::is_view_name;
-use onesight_export::export;
+use onesight_export::application;
+use onesight_export::pages::{SHARED_CODE, UNFINISHED};
 use onesight_export::web::{self, WebOptions};
+use onesight_export::{Target, export};
 
 use crate::files::{load_layers, save_files};
 use crate::paths::{children, relative, resolve, within};
@@ -22,6 +24,8 @@ pub struct Exported {
     pub problems: Vec<String>,
     /// Errors of the project or of its settings, which stop the export.
     pub errors: Vec<String>,
+    /// The warnings and the problems of each target.
+    pub targets: IndexMap<Target, Vec<String>>,
 }
 
 /// Writes the code of every component where `onesight.json` says. With errors in the project
@@ -48,11 +52,14 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
             problem = problem_with(&output, &brand.directory, &loaded.root)?;
         }
         if let Some(problem) = problem {
-            result.problems.push(format!("{SETTINGS}: \"{path}\" {problem}."));
+            let problem = format!("{SETTINGS}: \"{path}\" {problem}.");
+            result.targets.insert(*target, vec![problem.clone()]);
+            result.problems.push(problem);
             continue;
         }
         let code = match settings.shape {
             Shape::Components => export(*target, &project),
+            Shape::Application => application::export(&project, &layers.project, &views_with_code(&output, &project)),
             Shape::Web => {
                 let with_code = views_with_code(&output, &project);
                 let options = WebOptions { prefix_first: settings.prefix_first, end_slash: settings.end_slash, with_code: &with_code };
@@ -64,6 +71,7 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
             Ok(code) => {
                 result.changed.extend(save_files(&output, &code.files)?.into_iter().map(|file| output.join(file)));
                 result.changed.extend(remove_gone(&output, &project)?);
+                result.targets.insert(*target, code.warnings.clone());
                 result.warnings.extend(code.warnings);
                 if let Some(pages) = &settings.pages {
                     match write_page(&resolve(directory, pages), &output, directory, &loaded.root)? {
@@ -80,8 +88,10 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
 const PAGE: &str = "[...path].astro";
 
 fn views_with_code(output: &Path, project: &CompiledProject) -> IndexSet<String> {
-    let has_code = |name: &String| output.join(name).join(format!("{name}.code.ts")).exists();
-    project.components.values().filter(|model| model.is_view).map(|model| model.name.clone()).filter(has_code).collect()
+    let is_done = |file: PathBuf| std::fs::read_to_string(file).is_ok_and(|text| !text.contains(UNFINISHED));
+    let has_code = |name: &String| is_done(output.join(name).join(format!("{name}.code.ts")));
+    let shared = is_done(output.join(SHARED_CODE)).then(|| SHARED_CODE.to_owned());
+    project.components.values().filter(|model| model.is_view).map(|model| model.name.clone()).filter(has_code).chain(shared).collect()
 }
 
 /// Writes the page that shows all the views, only if there is none.
@@ -100,7 +110,7 @@ fn write_page(pages: &Path, output: &Path, directory: &Path, root: &Path) -> io:
     Ok(Ok(Some(page)))
 }
 
-fn problem_with(output: &Path, directory: &Path, root: &Path) -> io::Result<Option<String>> {
+pub fn problem_with(output: &Path, directory: &Path, root: &Path) -> io::Result<Option<String>> {
     let existing = output.ancestors().find(|path| path.exists()).unwrap_or(output);
     let Some(real) = within(root, existing) else { return Ok(Some(format!("is outside {}", root.display()))) };
     // Exported files among the components would be read as components.

@@ -170,7 +170,34 @@ export const load: Load = async ({ params, language, address }) => ({ person: aw
 ```
 
 - `head`, in the same file, gives a title and a description that depend on the data.
+- `shared.code.ts`, in the exported directory, is for what several views need, such as the data of a header and a footer. Its `load` also takes the `view`, each view takes only what it has
+  as a prop, and the code of the view goes after it. `alternates` is the same page in every language, for the links that change it.
+- A link to the page where it is has `aria-current="page"`, unless the design gives it an `aria-current` of its own.
+- `await page('not-found', 'en')`, of `web.ts`, gives a view with its data to a page of the user, such as `404.astro`.
 - The export says which pages show an example, which ones have no addresses yet, and what Astro loses: events and state.
+
+The export of Vue can be a whole application, without a router and without addresses:
+
+```json
+{ "export": { "vue": { "to": "../src/design", "as": "application" } } }
+```
+
+- `createApp(App).mount('#app')`, with the `App.vue` that goes next to the components, is all that the site needs. It needs Vite, for `import.meta.glob`.
+- `navigation.ts` has `go('person', { id })`, `back()`, `restart('team')`, which leaves nothing to go back to, `speak('en')` and `now`, for the code of the user. Going back finds a view as it was.
+- What `views.json` says of an event is done there. The rest is the code of the user, in `<view>/<view>.code.ts`, with its types next to it. Each part is optional:
+
+```ts
+import type { Handlers, Load, Use } from './team.types'
+/** Before the view is shown. It may be a promise. */
+export const load: Load = async ({ params, language }) => ({ people: await allPeople() })
+/** The events that the design does not say. `actions` has go, back, reload and set, which changes what is shown. */
+export const on: Handlers = { find: async (text, { actions }) => actions.set({ people: await peopleWith(text) }) }
+/** What only works inside a component of Vue: composables and stores. It can return refs. */
+export const use: Use = () => ({ isOnline: useOnline() })
+```
+
+- While `load` works, a view shows its example `loading`, if it has one, or else the view before stays; and if it fails, its example `error`. The code also has `head`, and `shared.code.ts` works as in a web.
+- The export says which events nothing hears and which data is only an example.
 
 To write that code once, for example before the build of the site in CI:
 
@@ -218,14 +245,18 @@ the brand is written in the brand, so it changes in all of its apps. Sharing a c
 with it the values and components that it needs. A new one can be made for the brand from the start, if it needs nothing of the app. The exported code of each app has everything,
 and an image of the brand is copied to the site when it is used.
 
-The editor has two modes, at the top. "Components" is for the pieces, and "Structure" for the views: whole screens, made of them (see
+The editor has three modes, at the top. "Components" is for the pieces, and "Structure" for the views: whole screens, made of them (see
 `docs/format.md`). A new view can start inside a component that others go inside, which is how views share a header and a menu; the icon of a diamond with a cross
-marks those components. The flag is the first view that the app shows. Going into a component from a view does not change the mode.
+marks those components. "Inside", in the panel of a view, puts one that is already made in a component like that, around any other, and takes it out. The flag is the first view that the app shows. Going into a component from a view does not change the mode.
 
 "Structure" opens the map of the views. Pulling from the point of an event to a view connects them, and to an empty place makes a new view. From the point of a view,
 it asks which event. What nothing takes to from the first view is marked, and counted at the top. The panel of a view has its title, its description and its address, which can be one for each language, what its events do and
 where its props come from. "Go to", in the panel of an element, connects it: a link gets `view`, and a button an event of the view. A component inserted in a view brings the
 props that it needs, with its example, and its events. "Try" goes through the app with the examples as data: the user's code does not run, and nothing is saved.
+
+"Integration" says where the design goes: the frameworks of `export`, in `onesight.json`, and whether each one gets the components, a web or an application. It shows what each view asks of the
+user's code, which is the data that only has an example and the events that nothing hears, and what is lost in that framework. "Start its code" writes the first
+version of a file of code, once. While it keeps the comment of its first line, the export still counts the view as one without code.
 
 "Data" in the inspector says where what an element shows comes from: a text, an attribute, a list to repeat or a condition
 is connected to a property, to a text of the site or to something new, which is created with its type and its example.

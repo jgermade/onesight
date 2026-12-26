@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use onesight_export::Target;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::paths::{read_optional, resolve, within};
@@ -29,10 +29,11 @@ pub struct Settings {
 }
 
 /// Where the code goes and what it is: only the components, or also the web that the views make.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(from = "WrittenExport")]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(from = "WrittenExport", rename_all = "camelCase")]
 pub struct ExportSettings {
     pub to: String,
+    #[serde(rename = "as")]
     pub shape: Shape,
     /// The pages of the site, to write there the one that shows all the views.
     pub pages: Option<String>,
@@ -40,12 +41,13 @@ pub struct ExportSettings {
     pub end_slash: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Shape {
     #[default]
     Components,
     Web,
+    Application,
 }
 
 /// A text alone is where the components go.
@@ -193,7 +195,7 @@ fn check_texts(place: &str, value: &Value, add: &mut impl FnMut(&str, &str)) {
     }
 }
 
-fn check_export(target: &str, value: &Value, add: &mut impl FnMut(&str, &str)) {
+pub fn check_export(target: &str, value: &Value, add: &mut impl FnMut(&str, &str)) {
     if value.is_string() {
         return;
     }
@@ -206,7 +208,8 @@ fn check_export(target: &str, value: &Value, add: &mut impl FnMut(&str, &str)) {
         match key.as_str() {
             "to" => {}
             "as" if is_web && target != "astro" => add(key, "Only astro makes a web of the views for now."),
-            "as" if !is_web && value != "components" => add(key, "It is \"components\" or \"web\"."),
+            "as" if value == "application" && target != "vue" => add(key, "Only vue makes an application of the views for now."),
+            "as" if !["components", "web", "application"].iter().any(|shape| value == shape) => add(key, "It is \"components\", \"web\" or \"application\"."),
             "as" => {}
             "pages" | "prefixFirst" | "endSlash" if !is_web => add(key, "It is only for a web: { \"as\": \"web\" }."),
             "pages" if !value.is_string() => add(key, &expected("string", value)),

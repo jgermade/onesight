@@ -91,6 +91,7 @@ What its events do is not in the template. It is in `views.json`:
 - A link to a view is `<a view="user-detail" with-id="{user.id}">`, without `href`. Each `with-<param>` is a text or an expression alone. It can be in any component of an app,
   and in none of a brand. It is exported as a normal address: the `path` of the view with its params, `/` for the first one, or its name. What is not in the path goes in the query.
 - Views, events, params, state and their types are checked. All of it is optional: the exported components do not have it.
+- Two examples have a meaning in an exported application: `loading`, which is shown while the data is not there, and `error`.
 
 ## Props
 

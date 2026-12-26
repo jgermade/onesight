@@ -16,10 +16,11 @@ use crate::code::{
     static_classes,
 };
 
-pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
+/// In an application, a link goes to its view without leaving the page.
+pub fn export(project: &CompiledProject, is_application: bool) -> Result<ExportResult, FormatError> {
     let mut result = shared_files(project);
     for (name, model) in &project.components {
-        result.files.insert(format!("{name}/{name}.vue"), print_component(model));
+        result.files.insert(format!("{name}/{name}.vue"), print_component(model, is_application));
         let css = if model.rich.is_empty() {
             model.css.clone()
         } else {
@@ -31,11 +32,14 @@ pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
     Ok(result)
 }
 
-fn print_component(model: &ComponentModel) -> String {
+fn print_component(model: &ComponentModel, is_application: bool) -> String {
     let instances = code::instances(model);
     let names = Names::new(&[], &instances);
     let mut script: Vec<String> = names.import_types(all_types(model)).into_iter().collect();
     script.extend(instances.iter().map(|name| format!("import {} from '../{name}/{name}.vue'", pascal_case(name))));
+    if is_application && code::elements(&model.root).iter().any(|element| element.link.is_some()) {
+        script.push("import { linkTo } from '../navigation'".into());
+    }
 
     if !model.props.is_empty() {
         let mut defaults = String::new();
@@ -59,7 +63,7 @@ fn print_component(model: &ComponentModel) -> String {
 
     let name = &model.name;
     let script: String = script.iter().map(|line| format!("{line}\n")).collect();
-    let markup = Printer { component: name }.node(&model.root, 1, &[], false);
+    let markup = Printer { component: name, is_application }.node(&model.root, 1, &[], false);
     format!(
         "<!-- Generated from {name}.html. Do not edit. -->\n\n<script setup lang=\"ts\">\n{script}</script>\n\n\
         <template>\n  {markup}\n</template>\n\n<style scoped src=\"./{name}.css\"></style>\n"
@@ -74,6 +78,7 @@ fn separate(script: &mut Vec<String>) {
 
 struct Printer<'a> {
     component: &'a str,
+    is_application: bool,
 }
 
 impl Printer<'_> {
@@ -107,8 +112,11 @@ impl Printer<'_> {
     fn element(&self, node: &ModelElement, indent: usize, extra: &[String], inline: bool) -> String {
         let name = &node.name;
         let mut attributes = extra.to_vec();
-        attributes.extend(node.attributes.iter().map(print_attribute));
-        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
+        let link = node.link.as_ref().filter(|_| self.is_application);
+        // Before the others, so that the ones of the user go over it.
+        attributes.extend(link.map(|link| format!("v-bind=\"linkTo({})\"", print_target(link))));
+        attributes.extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(print_attribute));
+        attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
         attributes.extend(node.handlers.iter().map(|handler| {
             let on = if handler.on == "submit" { "submit.prevent" } else { &handler.on };
             print_handler(handler, on, Some(field_type(node)))
@@ -172,6 +180,16 @@ impl Printer<'_> {
     fn inline(&self, children: &[ModelNode], indent: usize) -> String {
         children.iter().map(|child| self.node(child, indent, &[], true)).collect()
     }
+}
+
+/// `'team', { id: user.id }`, inside an attribute.
+fn print_target(link: &ModelLink) -> String {
+    let value = |value: &ModelValue<Literal>| match value {
+        ModelValue::Expression { condition } => print_resolved(condition),
+        ModelValue::Static { value } => escape_attribute(&print_literal(value)),
+    };
+    let params: Vec<String> = link.params.iter().map(|param| format!("{}: {}", param.name, value(&param.value))).collect();
+    if params.is_empty() { format!("'{}'", link.view) } else { format!("'{}', {{ {} }}", link.view, params.join(", ")) }
 }
 
 fn print_attribute(ModelAttribute { name, value }: &ModelAttribute) -> String {

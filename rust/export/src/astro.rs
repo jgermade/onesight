@@ -64,7 +64,7 @@ fn print_component(model: &ComponentModel, is_web: bool) -> String {
     script.push(format!("import './{}.css'", model.name));
     let has_links = is_web && elements(&model.root).iter().any(|element| element.link.is_some());
     if has_links {
-        script.push("import { address as $address, languageOf as $languageOf } from '../addresses'".into());
+        script.push("import { address as $address, currentIn as $currentIn, languageOf as $languageOf } from '../addresses'".into());
     }
     if !model.props.is_empty() {
         script.push(format!("\ninterface Props {{\n{}\n}}\n", names.print_props(model).join("\n")));
@@ -120,10 +120,16 @@ impl Printer<'_> {
         let link = node.link.as_ref().filter(|_| self.is_web);
         let is_own = |attribute: &&ModelAttribute| link.is_none() || attribute.name != "href";
         let mut attributes: Vec<String> = node.attributes.iter().filter(is_attribute).filter(is_own).map(print_attribute).collect();
-        attributes.extend(match link {
-            Some(link) => Some(format!("href={{{}}}", print_address(link))),
-            None => node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")),
-        });
+        let own = match link {
+            Some(link) => {
+                let address = print_address(link);
+                let is_marked = node.attributes.iter().any(|attribute| attribute.name == "aria-current");
+                let current = (!is_marked).then(|| format!("aria-current={{$currentIn(Astro.url, {address})}}"));
+                [Some(format!("href={{{address}}}")), current]
+            }
+            None => [node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")), None],
+        };
+        attributes.extend(own.into_iter().flatten());
         attributes.push(scope_mark(self.component, node));
         let value = value_of(node).map(print_value);
         if name == "option"

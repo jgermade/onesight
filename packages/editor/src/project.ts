@@ -240,6 +240,11 @@ export function useProject() {
     return send('api/name', () => change)
   }
 
+  /** Without settings, the target is not exported any more. */
+  function setExport(change: { target: string; settings: unknown }): Promise<string | undefined> {
+    return send('api/export', () => change)
+  }
+
   function setBrand(action: BrandAction): Promise<string | undefined> {
     return send('api/brand', () => action)
   }
@@ -327,7 +332,7 @@ export function useProject() {
     revisions: derived(() => state.value?.revisions ?? {}),
     undoable: derived(() => state.value?.undo ?? undefined),
     redoable: derived(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setName, setBrand, addImage, setView, load, connect,
+    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setName, setBrand, setExport, addImage, setView, load, connect,
     /** Both give the component that changed. */
     undo: () => send('api/undo', () => ({})),
     redo: () => send('api/redo', () => ({})),

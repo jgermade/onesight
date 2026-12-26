@@ -134,7 +134,7 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 |---|---|---|
 | 11a. Views | `view` in the format, `views.json` in the core, and views in the editor, apart from the components; which components have slots. The modes Components and Structure, this one with a list | A view with a layout looks the same in the canvas and in every exporter |
 | 11b. Map | The drawing, connecting views, links, "Try", and the MCP tools | An app of four views is connected and gone through without writing a file |
-| 11c. Application without router | State, params and the user's code, in Vue. The mode Integration, which also chooses the exports of today | That app works in a browser, with its data |
+| 11c. Application without router (**done**) | State, params and the user's code, in Vue. The mode Integration, which also chooses the exports of today | That app works in a browser, with its data |
 | 11d. Static web (**done**) | Addresses, titles and links, in Astro | The web of the test bench is built with its views made in onesight |
 | 11e. Routers and frameworks | Vue Router, and then React and Svelte | The app of 11c works in the three, with and without addresses |
 | 11f. SSR | The check of rendering in a server, and one framework | A view with data comes complete from the server and starts without changing |
@@ -151,14 +151,14 @@ gantt
     SSR                        :f, after d e, 5d
 ```
 
-11a, 11b and 11d are done. The days are indicative. 11c and 11d do not depend on each other.
+11a to 11d are done. The days are indicative. 11c and 11d do not depend on each other.
 
 ## Open questions
 
 | Question | Before | Proposal |
 |---|---|---|
-| Nothing can be compared, so "the chosen tab" cannot be state: the data has to say `tab.active` | 11c | Begin with booleans and the text of fields. Decide then whether a condition can be `{tab.id == chosen}` |
-| What is shown while `load` works, and if it fails | 11c | An example of the view with that name, `loading` or `error`, if it has one |
+| Nothing can be compared, so "the chosen tab" cannot be state: the data has to say `tab.active` | 11e | 11c began with booleans and the text of fields. Still to decide: whether a condition can be `{tab.id == chosen}` |
+| What is shown while `load` works, and if it fails | 11c | **Done**: an example of the view with that name, `loading` or `error`, if it has one. Without it, the view before stays |
 | Which framework is the first one with SSR | 11f | The one that the user needs then |
 | Vue Router and the others are dependencies of the tests | 11e | Ask then |
 

@@ -22,6 +22,8 @@ The format:
   setView. Do not write state in the markup. Its title, its description and its address, which can be one for each language, are there too.
 - In an app with a brand, a component for all of its apps is created with "brand": true in apply_ops.
 - A prop that is no longer used is taken away with removeProp.
+- What every view shares, such as a header and a footer, is a component with a slot that is the root of the views. Give its data as props of each view, with the
+  same names in all of them: the user's code can give those once, in shared.code.ts.
 - A link to a view has its name and its params, and no href: <a view="user-detail" with-id="{user.id}">. A component of a brand cannot have one.
 - Tags close explicitly, except void elements: <slot></slot>, not <slot />.
 - Write markup as people do: one element per line, indented two spaces, unless it is short.

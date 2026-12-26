@@ -22,6 +22,7 @@
   const DataPanel = await import('./DataPanel.html')
   const LinkPanel = await import('./LinkPanel.html')
   const MapView = await import('./MapView.html')
+  const IntegrationView = await import('./IntegrationView.html')
   const TryView = await import('./TryView.html')
   const ViewPanel = await import('./ViewPanel.html')
   const ImagePicker = await import('./ImagePicker.html')
@@ -37,11 +38,12 @@
   const { readFixtures, resolveFixture, serialize, widthLimit } = await import('@onesight/core')
   const { placeIn, renderStyles } = await import('@onesight/render')
   const { iconOfRow } = await import('./icons')
+  const { layoutOf, newView } = await import('./layout')
   const { changesFor, choiceOf, filesFor, markupOf, sizeOf } = await import('./images')
   const { connect: connectEvent, freeName, goTo, missingIn } = await import('./flow')
   const { withNewProps } = await import('./data')
   const { startOf } = await import('./names')
-  const { componentItems, pastedItem } = await import('./palette')
+  const { componentItems, layoutItems, pastedItem } = await import('./palette')
   const { canHold, countChildren, dragged, endDrag, insertedIn, inText, movedPath, place, targetOf } = await import('./place')
   const { useProject } = await import('./project')
   const { freeClass, keyOf, queryFor } = await import('./rules')
@@ -49,7 +51,7 @@
   const { classesOf, contains, follow: followPath, idOf, isViewSource, nodeOf, rowsOf, textSource } = await import('./tree')
   const { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } = await import('./values')
 
-  const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, load, addImage, hasImages, connect, undo, redo } = useProject()
+  const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, setExport, load, addImage, hasImages, connect, undo, redo } = useProject()
 
   const WIDTHS = $raw([
     { label: 'Phone', icon: 'phone', value: 375 },
@@ -81,14 +83,15 @@
 
   /** The address of the mode, when none of its views is open. No name has a slash. */
   const STRUCTURE = '/structure'
-  type Mode = 'components' | 'structure'
+  const INTEGRATION = '/integration'
+  type Mode = 'components' | 'structure' | 'integration'
   /** The one that stays while the user goes into the components of a view. */
   let keptMode: Mode | undefined
   const modeOf = (() => {
     let last: Mode = 'components'
     // What is open may have just been deleted.
     return (kept: Mode | undefined, open: string, views: readonly string[], components: readonly string[]): Mode =>
-      (last = kept ?? (open === STRUCTURE || views.includes(open) ? 'structure' : components.includes(open) ? 'components' : last))
+      (last = kept ?? (open === INTEGRATION ? 'integration' : open === STRUCTURE || views.includes(open) ? 'structure' : components.includes(open) ? 'components' : last))
   })()
   const mode = derived(() => modeOf(keptMode, wanted, viewNames.value, names.value))
   const listed = derived(() => (mode.value === 'structure' ? viewNames.value : names.value))
@@ -104,7 +107,7 @@
     const parts = found.filter((name) => !tops.includes(name))
     return [{ title: 'Components', names: tops }, { title: 'Used in others', names: parts }].filter((group) => group.names.length > 0)
   })
-  const component = derived(() => (has(wanted) ? wanted : mode.value === 'structure' ? undefined : listed.value[0]))
+  const component = derived(() => (has(wanted) ? wanted : mode.value === 'components' ? listed.value[0] : undefined))
   const files = derived(() => (component.value ? source.value!.components[component.value] : undefined))
   const html = derived(() => files.value?.html ?? '')
   /** Paths move when the document changes: follow the node. */
@@ -184,7 +187,7 @@
     search = ''
     isNaming = false
     naming = undefined
-    open(next === 'structure' ? STRUCTURE : last !== undefined && has(last) ? last : names.value[0] ?? '')
+    open(next === 'integration' ? INTEGRATION : next === 'structure' ? STRUCTURE : last !== undefined && has(last) ? last : names.value[0] ?? '')
     // Without any component, nothing says which mode it is.
     if (mode.value !== next) keptMode = next
   }
@@ -216,7 +219,10 @@
     await apply(view, [connectEvent(project, view, event, action)])
   }
   const createFrom = async ({ name, from }: { name: string; from: { view: string; event: string } }): Promise<void> => {
-    if (await apply(name, [{ op: 'create', view: true, html: `<main class="${name.split('-').at(-1)}"></main>` }])) await connectViews({ ...from, to: name })
+    if (!compiled.value) return
+    // It is likely to be in the same one as where the user comes from.
+    const { source, project } = compiled.value
+    if (await apply(name, newView(source, project, name, layoutOf(source, project, from.view)))) await connectViews({ ...from, to: name })
   }
   const changeView = async (name: string, ops: Operation[]): Promise<void> => {
     if (await apply(name, ops)) wantedAction = undefined
@@ -456,17 +462,14 @@
     }
   }
   let isNaming = false
-  /** A view starts inside a component that others go inside, if there is one that needs no data. */
-  const layouts = derived(() => (source.value && compiled.value ? componentItems(source.value, compiled.value.project, '').filter((item) => item.isNestable && !item.problem) : []))
+  const layouts = derived(() => (source.value && compiled.value ? layoutItems(source.value, compiled.value.project) : []))
   const createView = async ({ name, layout }: { name: string; layout: string | undefined }): Promise<void> => {
-    const around = layouts.value.find(({ tag }) => tag === layout)
-    const word = name.split('-').at(-1)!
-    const content = around ? `<div class="${word}"></div>` : `<main class="${word}"></main>`
+    if (!compiled.value) return
     const isFirst = viewNames.value.length === 0
-    if (!(await apply(name, [{ op: 'create', view: true, html: around ? around.html.replace(/>[^]*$/, `>${content}</${around.tag}>`) : content }, ...(isFirst ? [{ op: 'setStart' } as const] : [])]))) return
+    if (!(await apply(name, [...newView(compiled.value.source, compiled.value.project, name, layout), ...(isFirst ? [{ op: 'setStart' } as const] : [])]))) return
     isNaming = false
     open(name)
-    select(around ? '0.0' : '0')
+    select(layout ? '0.0' : '0')
   }
   const create = async ({ name, isForBrand }: { name: string; isForBrand: boolean }): Promise<void> => {
     // With the font and the color of the design, if it has them, and not the ones of the browser.
@@ -860,7 +863,7 @@
   })
 </script>
 
-<div class="app" :class="{ 'narrow-left': narrow.left, 'narrow-right': narrow.right }" :inert="isSeparating" @keydown="$event.key === 'Escape' && onEscape()">
+<div class="app" :class="{ 'narrow-left': narrow.left, 'narrow-right': narrow.right, alone: mode.value === 'integration' }" :inert="isSeparating" @keydown="$event.key === 'Escape' && onEscape()">
   <aside :if="narrow.left" class="rail" aria-label="Tools">
     <button type="button" class="fold left" aria-label="Show the panel" title="Show the panel" @click="setNarrow('left', false)"><AppIcon name="expand" /></button>
     <InsertPanel :if="view.value" :components="paletteComponents.value" :thumbs="undefined" :isNarrow="true" @insert="insert($event.detail)" />
@@ -923,17 +926,18 @@
       <div :if="!self.value?.isBrand" class="joined modes" role="group" aria-label="Mode">
         <button type="button" :aria-pressed="mode.value === 'components'" title="The pieces of the design" @click="setMode('components')"><AppIcon name="component" />Components</button>
         <button type="button" :aria-pressed="mode.value === 'structure'" title="The screens, made of components" @click="setMode('structure')"><AppIcon name="structure" />Structure<span :if="lost.value > 0" class="count" :title="`${lost.value} that nothing takes to`">{{ lost.value }}</span></button>
+        <button type="button" :aria-pressed="mode.value === 'integration'" title="What it is exported to, and the code that it needs" @click="setMode('integration')"><AppIcon name="integration" />Integration</button>
       </div>
       <nav class="trail" aria-label="Trail">
         <span :each="visited, index in trail" :key="index" style="display: contents">
           <button type="button" @click="leaveTo(index)">{{ visited.component }}</button><span aria-hidden="true">›</span>
         </span>
         <span :if="mode.value === 'structure' && component.value" style="display: contents"><button type="button" @click="setMode('structure')">Map</button><span aria-hidden="true">›</span></span>
-        <h1>{{ isMap.value ? 'Map' : component.value ?? self.value?.name ?? 'onesight' }}</h1>
+        <h1>{{ mode.value === 'integration' ? 'Integration' : isMap.value ? 'Map' : component.value ?? self.value?.name ?? 'onesight' }}</h1>
       </nav>
       <button :if="viewNames.value.length > 0 && mode.value === 'structure'" type="button" class="opener" :aria-pressed="trying !== undefined" title="Go through the app, with the examples as its data" @click="trying ? trying = undefined : tryApp()"><AppIcon name="play" /><span>Try</span></button>
-      <button :if="!isMap.value" type="button" class="opener" :aria-pressed="isChecking" title="Check the accessibility" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span></button>
-      <button type="button" class="opener" :aria-pressed="!selectedRow.value && !narrow.right" title="Colors, spaces and fonts of the design (Escape)" @click="showDesign()"><AppIcon name="palette" /><span>Design</span></button>
+      <button :if="component.value" type="button" class="opener" :aria-pressed="isChecking" title="Check the accessibility" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span></button>
+      <button :if="mode.value !== 'integration'" type="button" class="opener" :aria-pressed="!selectedRow.value && !narrow.right" title="Colors, spaces and fonts of the design (Escape)" @click="showDesign()"><AppIcon name="palette" /><span>Design</span></button>
       <div class="joined" role="group" aria-label="History">
         <button type="button" aria-label="Undo" :disabled="!undoable.value" :title="undoable.value && `Undo the last change, in ${undoable.value}`" @click="step('undo')"><AppIcon name="undo" /></button>
         <button type="button" aria-label="Redo" :disabled="!redoable.value" :title="redoable.value && `Redo the next change, in ${redoable.value}`" @click="step('redo')"><AppIcon name="redo" /></button>
@@ -950,10 +954,10 @@
           <option :each="name in languages.value" :key="name">{{ name }}</option>
         </select>
       </label>
-      <div :if="!isMap.value || trying" class="joined" role="group" aria-label="Canvas width">
+      <div :if="mode.value !== 'integration' && (!isMap.value || trying)" class="joined" role="group" aria-label="Canvas width">
         <button :each="known in WIDTHS" :key="known.label" type="button" :aria-label="known.label" :title="known.value ? `${known.label}, ${known.value}px` : 'The whole width'" :aria-pressed="width === known.value" @click="setWidth(known.value)"><AppIcon :name="known.icon" /></button>
       </div>
-      <div :if="!isMap.value && !trying" class="joined" role="group" aria-label="Zoom">
+      <div :if="mode.value !== 'integration' && !isMap.value && !trying" class="joined" role="group" aria-label="Zoom">
         <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+wheel)" @click="setZoom(zoom / 1.25)"><AppIcon name="minus" /></button>
         <button type="button" class="zoom" title="Real size, or the whole width" @click="toggleZoom()">{{ Math.round(zoom * 100) }}%</button>
         <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+wheel)" @click="setZoom(zoom * 1.25)"><AppIcon name="plus" /></button>
@@ -983,8 +987,9 @@
       </ul>
     </div>
 
+    <IntegrationView :if="mode.value === 'integration'" :turn="source.value" @set="setExport($event.detail)" @open="open($event.detail)" />
     <TryView
-      :if="trying && compiled.value" :project="compiled.value.project" :start="trying" :siteStyles="siteStyles.value" :margin="siteMargin.value" :width="width" :examplesOf="examplesOf"
+      :elseif="trying && compiled.value" :project="compiled.value.project" :start="trying" :siteStyles="siteStyles.value" :margin="siteMargin.value" :width="width" :examplesOf="examplesOf"
       @close="trying = undefined"
     />
     <MapView
@@ -1059,7 +1064,7 @@
     />
     <nav class="crumbs" aria-label="Selection">
       <button :each="row in ancestors.value" :key="row.id" type="button" :aria-current="row.id === selectedId.value" @click="select(row.id, selectedItems)">{{ row.name }}</button>
-      <span :if="ancestors.value.length === 0" class="note">{{ trying ? 'Use it as who visits it. No code runs, and nothing is saved.' : isMap.value ? 'Pull from the point of an event to the view that it takes to, or to an empty place for a new one.' : 'Click an element to select it.' }}</span>
+      <span :if="ancestors.value.length === 0" class="note">{{ trying ? 'Use it as who visits it. No code runs, and nothing is saved.' : isMap.value ? 'Pull from the point of an event to the view that it takes to, or to an empty place for a new one.' : mode.value === 'integration' ? 'What is written here goes to onesight.json. The code of the views is yours: onesight begins it, and never changes it.' : 'Click an element to select it.' }}</span>
       <span :if="hint" class="keys">{{ hint }}</span>
     </nav>
   </main>

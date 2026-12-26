@@ -13,15 +13,15 @@ const files = {
     content: { path: '../texts/{language}', languages: ['es', 'en'] },
     export: { astro: { to: '../src/design', as: 'web', pages: '../src/pages' } },
   }),
-  'design/types.ts': 'export interface Person {\n  id: string\n  name: string\n}\n',
+  'design/types.ts': 'export interface Person {\n  id: string\n  name: string\n}\n\nexport interface Language {\n  code: string\n  url: string\n  current?: string\n}\n',
   'design/tokens.css': ':root {\n  --ink: #123;\n}\n',
   'design/main-menu/main-menu.html': '<template component="main-menu" props="home: string; team: string"><nav><a view="home">{home}</a><a view="team" class="team">{team}</a></nav></template>',
   'design/main-menu/main-menu.fixtures.json': '{ "default": { "props": { "home": "Home", "team": "Team" } } }',
-  'design/home/home.html': '<template view="home" props="title: RichText; home: string; team: string"><main><main-menu home="{home}" team="{team}"></main-menu><h1>{title}</h1></main></template>',
+  'design/home/home.html': '<template view="home" props="title: RichText; home: string; team: string; languages: Language[]"><main><template each="one of languages" key="one.code"><a href="{one.url}" hreflang="{one.code}" aria-current="{one.current}">{one.code}</a></template><main-menu home="{home}" team="{team}"></main-menu><h1>{title}</h1></main></template>',
   'design/home/home.css': 'h1 { color: var(--ink); }\n',
-  'design/home/home.fixtures.json': '{ "default": { "props": { "title": { "$content": "home.yml#title" }, "home": { "$content": "menu.yml#home" }, "team": { "$content": "menu.yml#team" } } } }',
-  'design/team/team.html': '<template view="team" props="people: Person[]; isOpen: boolean"><ul data-open="{isOpen}"><template each="person of people" key="person.id"><li><a view="person" with-id="{person.id}" with-from="a list">{person.name}</a></li></template></ul></template>',
-  'design/team/team.fixtures.json': '{ "default": { "props": { "people": [{ "id": "x", "name": "Example" }], "isOpen": true } } }',
+  'design/home/home.fixtures.json': '{ "default": { "props": { "title": { "$content": "home.yml#title" }, "home": { "$content": "menu.yml#home" }, "team": { "$content": "menu.yml#team" }, "languages": [] } } }',
+  'design/team/team.html': '<template view="team" props="people: Person[]; isOpen: boolean; languages: Language[]"><ul data-open="{isOpen}"><template each="person of people" key="person.id"><li><a view="person" with-id="{person.id}" with-from="a list">{person.name}</a></li></template></ul></template>',
+  'design/team/team.fixtures.json': '{ "default": { "props": { "people": [{ "id": "x", "name": "Example" }], "isOpen": true, "languages": [] } } }',
   'design/person/person.html': '<template view="person" props="id: string; from?: string; person: Person"><p>{person.name}</p></template>',
   'design/person/person.fixtures.json': '{ "default": { "props": { "id": "x", "person": { "id": "x", "name": "Example" } } } }',
   'design/views.json': JSON.stringify({
@@ -67,9 +67,10 @@ describe('a web of the views', () => {
     const { errors, problems, warnings, changed } = await exportToSite(join(root, 'design'))
     expect([errors, problems]).toEqual([[], []])
     expect(warnings).toEqual([
+      expect.stringContaining('home: it shows the example of "languages"'),
+      expect.stringContaining('person: it shows the example of "person"'),
+      expect.stringContaining('team: it shows the example of "people", "languages"'),
       expect.stringContaining('person: its address needs {id}'),
-      expect.stringContaining('person: the page shows the example of "person"'),
-      expect.stringContaining('team: the page shows the example of "people"'),
       expect.stringContaining('team: Astro has no state'),
     ])
     expect(changed).toContain(join(root, 'src/pages/[...path].astro'))
@@ -78,6 +79,12 @@ describe('a web of the views', () => {
   })
 
   it('has a page for each view and language, with their links and texts', async () => {
+    // What several views need, once.
+    await change('src/design/shared.code.ts', `import type { Load } from './shared.types'
+export const load: Load = ({ alternates }) => ({
+  languages: alternates.map(({ language, address, isCurrent }) => ({ code: language, url: address, ...(isCurrent && { current: 'true' }) })),
+})
+`)
     await change('src/design/team/team.code.ts', `import type { Load } from './team.types'
 export const load: Load = async ({ language }) => ({ people: [{ id: 'ada l', name: language === 'es' ? 'Ada (es)' : 'Ada' }] })
 `)
@@ -93,10 +100,11 @@ export const head: Head = ({ data }) => ({ title: data.person.name })
     expect(home).toContain('<title>Inicio</title>')
     expect(home).toContain('<meta name="description" content="Una web">')
     expect(home).toContain('<h1>Hola <em>a todos</em></h1>')
-    expect(home).toContain('<a href="/">Inicio</a><a class="team" href="/equipo/">Equipo</a>')
+    expect(home).toContain('<a href="/" aria-current="page">Inicio</a><a class="team" href="/equipo/">Equipo</a>')
+    expect(home).toContain('<a href="/" hreflang="es" aria-current="true">es</a><a href="/en/" hreflang="en">en</a>')
     expect(home).toContain('<link rel="alternate" hreflang="en" href="https://example.com/en/">')
     expect(english).toContain('<html lang="en">')
-    expect(english).toContain('<a href="/en/">Home</a><a class="team" href="/en/team/">Team</a>')
+    expect(english).toContain('<a href="/en/" aria-current="page">Home</a><a class="team" href="/en/team/">Team</a>')
     expect(team).toContain('<ul data-open="false"><li><a href="/en/team/ada%20l/?from=a%20list">Ada</a></li></ul>')
     expect(person).toContain('<title>ALAN</title>')
     expect(person).toContain('<p>ALAN</p>')
@@ -108,7 +116,7 @@ export const head: Head = ({ data }) => ({ title: data.person.name })
     expect((await exportToSite(join(root, 'design'))).problems).toEqual([])
     await rm(join(root, 'dist'), { recursive: true })
     await build('/docs')
-    expect(await page('es/')).toContain('<a href="/docs/es">Inicio</a><a class="team" href="/docs/es/equipo">')
+    expect(await page('es/')).toContain('<a href="/docs/es" aria-current="page">Inicio</a><a class="team" href="/docs/es/equipo">')
     expect(await page('en/')).toContain('<html lang="en">')
   }, 60_000)
 
