@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { chromium, type Browser, type Page } from 'playwright'
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
+import { SAME_PIXELS } from '../parity/bundle.js'
 import { exportToSite } from './rust.js'
 
 /* A web of Astro whose pages a server makes when somebody asks for them. The adapter is the smallest one: a site has its own. */
@@ -128,7 +129,7 @@ beforeAll(async () => {
   await new Promise((done) => server.once('listening', done))
   address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`
   close = () => { server.close(); server.closeAllConnections() }
-  browser = await chromium.launch()
+  browser = await chromium.launch(SAME_PIXELS)
 }, 60_000)
 afterAll(async () => {
   await browser?.close()

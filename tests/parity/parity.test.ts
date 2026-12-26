@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadExamples } from '../../packages/core/test/examples.js'
 import { compileProject, exportTo } from '../../packages/core/test/rust.js'
 import type { Target } from './bundle.js'
-import { buildAstro, bundle, jq79Entry, previewEntry, reactEntry, root, svelteEntry, vueEntry, writeFiles } from './bundle.js'
+import { SAME_PIXELS, buildAstro, bundle, jq79Entry, previewEntry, reactEntry, root, svelteEntry, vueEntry, writeFiles } from './bundle.js'
 import { withCases } from './cases.js'
 import { STRESS, STRESS_TYPES } from './stress.js'
 
@@ -46,7 +46,7 @@ beforeAll(async () => {
     jq79: await bundle('jq79', writeFiles('jq79', jq79.files), jq79Entry(cases, events)),
     astro: await buildAstro(astro.files, cases),
   }
-  browser = await chromium.launch()
+  browser = await chromium.launch(SAME_PIXELS)
   for (const target of TARGETS) {
     const page = await browser.newPage({ viewport: { width: 700, height: 700 } })
     page.on('console', (message) => {
