@@ -158,7 +158,7 @@ The export of Astro can be a whole web, with a page for each view and language:
   With `"endSlash": false` there is no slash at the end.
 - `pages` writes `[...path].astro` there if there is none: the head, with the title, the description and the same page in other languages, and the view. From then on it is of the user.
 - A page shows the default example of its view, with its texts in each language. What is not of the site is data of the user's code, in
-  `team/team.code.ts` in the exported directory. onesight neither writes nor deletes that file, and its types are next to it, in `team.types.ts`:
+  `team/team.code.ts` in the exported directory. onesight never changes nor deletes that file, and writes at most its beginning when it is asked. Its types are next to it, in `team.types.ts`:
 
 ```ts
 import type { Load, Pages } from './person.types'
