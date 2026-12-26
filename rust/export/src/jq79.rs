@@ -22,6 +22,8 @@ use crate::code::{
 
 /// Repeats several nodes, which jq79 can only do with one element or component.
 const GROUP: &str = "Group";
+/// The same in a drawing, where the content of a component would be HTML and not be drawn.
+const DRAWN_GROUP: &str = "g";
 
 /// Attributes that are boolean in the format but not in jq79, which would write "true".
 const PLAIN_IN_JQ79: &str = "hidden";
@@ -42,12 +44,23 @@ pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
     let all_elements = project.components.values().flat_map(|model| elements(&model.root));
     let dom_events: HashSet<&str> = all_elements.flat_map(|element| element.handlers.iter().map(|handler| handler.on.as_str())).collect();
     for (name, model) in &project.components {
-        let mut printer = Printer { component: name, project, dom_events: &dom_events, uses_group: false, uses_template: false };
+        let mut printer = Printer {
+            component: name,
+            project,
+            dom_events: &dom_events,
+            uses_group: false,
+            uses_drawn_group: false,
+            uses_template: false,
+            is_in_drawing: false,
+        };
         result.files.insert(format!("{name}/{name}.html"), print_component(model, &mut printer)?);
         if printer.uses_template {
             result
                 .warnings
                 .push(format!("{name}: a slot, a component or a list of several elements in a table or a <select> needs a version of jq79 later than 0.9.2."));
+        }
+        if printer.uses_drawn_group {
+            result.warnings.push(format!("{name}: in jq79, a list of several elements in an <svg> has a <g> around each repetition."));
         }
         if model.rich.contains(&RichKind::Blocks) {
             result.warnings.push(format!("{name}: jq79 leaves out the definition lists (<dl>) of a RichBlocks."));
@@ -90,8 +103,10 @@ struct Printer<'a> {
     /// The events that some element of the project listens to.
     dom_events: &'a HashSet<&'a str>,
     uses_group: bool,
+    uses_drawn_group: bool,
     /// Whether it has a `<template>` that jq79 0.9.2 does not render.
     uses_template: bool,
+    is_in_drawing: bool,
 }
 
 /// What is around a node.
@@ -167,6 +182,10 @@ impl Printer<'_> {
             self.uses_template = true;
             return self.block(&format!("<template{attributes}>"), children, "</template>", indent, "slot");
         }
+        if self.is_in_drawing {
+            self.uses_drawn_group = true;
+            return self.block(&format!("<{DRAWN_GROUP}{attributes}>"), children, &format!("</{DRAWN_GROUP}>"), indent, DRAWN_GROUP);
+        }
         self.uses_group = true;
         self.block(&format!("<{GROUP}{attributes}>"), children, &format!("</{GROUP}>"), indent, GROUP)
     }
@@ -197,7 +216,11 @@ impl Printer<'_> {
         }
         let starts_with_break = matches!(node.children.first(), Some(ModelNode::Text { value, .. }) if value.starts_with('\n'));
         let lead = if name == "pre" && starts_with_break { "\n" } else { "" };
-        self.block(&format!("{open}{lead}"), &node.children, &format!("</{name}>"), indent, name)
+        let was_in_drawing = self.is_in_drawing;
+        self.is_in_drawing = name == "svg" || (was_in_drawing && name != "foreignObject");
+        let printed = self.block(&format!("{open}{lead}"), &node.children, &format!("</{name}>"), indent, name);
+        self.is_in_drawing = was_in_drawing;
+        printed
     }
 
     fn instance(&mut self, node: &ModelInstance, indent: usize, directives: Vec<String>, parent: Option<&str>) -> String {

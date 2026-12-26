@@ -75,7 +75,7 @@ fn print_component(model: &ComponentModel, is_application: bool) -> String {
     let script = script.join("\n");
     let script: Vec<String> = script.split('\n').map(|line| if line.is_empty() { String::new() } else { format!("  {line}") }).collect();
     let name = &model.name;
-    let markup = Printer { component: name, is_application, event, hoisted: 0 }.node(&model.root, 0);
+    let markup = Printer { component: name, is_application, event, hoisted: 0, is_in_pre: false }.node(&model.root, 0);
     format!("<!-- Generated from {name}.html. Do not edit. -->\n\n<script lang=\"ts\">\n{}\n</script>\n\n{markup}\n", script.join("\n"))
 }
 
@@ -85,6 +85,8 @@ struct Printer<'a> {
     /// Name of the parameter of the handlers.
     event: &'static str,
     hoisted: usize,
+    /// Where every space is seen, so nothing goes in a line of its own.
+    is_in_pre: bool,
 }
 
 impl Printer<'_> {
@@ -125,7 +127,11 @@ impl Printer<'_> {
         if VOID_ELEMENTS.contains(&name) {
             return format!("{open} />");
         }
-        self.block(&format!("{open}>"), &node.children, &format!("</{name}>"), indent)
+        let was_in_pre = self.is_in_pre;
+        self.is_in_pre |= name == "pre";
+        let printed = self.block(&format!("{open}>"), &node.children, &format!("</{name}>"), indent);
+        self.is_in_pre = was_in_pre;
+        printed
     }
 
     fn instance(&mut self, node: &ModelInstance, indent: usize) -> String {
@@ -177,7 +183,7 @@ impl Printer<'_> {
             return format!("{open}{close}");
         }
         let last = children.len() - 1;
-        if code::is_inline(children) || matches!(children, [ModelNode::Rich { .. }]) {
+        if self.is_in_pre || code::is_inline(children) || matches!(children, [ModelNode::Rich { .. }]) {
             let content = children.iter().enumerate().map(|(index, child)| match child {
                 ModelNode::Text { value, .. } => print_text(value, index == 0, index == last),
                 _ => self.node(child, indent),

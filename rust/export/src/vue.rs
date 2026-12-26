@@ -5,7 +5,7 @@ use onesight_core::css::{extend_to_rich_text, selectors_matching};
 use onesight_core::diagnostics::FormatError;
 use onesight_core::model::{
     AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
-    may_be_empty, pascal_case, print_access, print_resolved, walk_model,
+    may_be_empty, pascal_case, print_access, print_resolved,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
 use onesight_core::types::{Literal, Type};
@@ -13,26 +13,28 @@ use onesight_core::types::{Literal, Type};
 use crate::ExportResult;
 use crate::code::{
     self, Names, RICH_IS_OF_ITS_ELEMENT, all_types, escape_attribute, only_tag, pad, print_attributes, print_literal, print_plain, print_target, scope_mark,
-    shared_files, static_classes,
+    scoped_css, shared_files, static_classes,
 };
 
 /// In an application, a link goes to its view without leaving the page.
 pub fn export(project: &CompiledProject, is_application: bool) -> Result<ExportResult, FormatError> {
     let mut result = shared_files(project);
     for (name, model) in &project.components {
-        result.files.insert(format!("{name}/{name}.vue"), print_component(model, is_application));
-        let css = if model.rich.is_empty() {
+        let reaches_children = reaches_children(model, project)?;
+        result.files.insert(format!("{name}/{name}.vue"), print_component(model, is_application, reaches_children));
+        let css = if reaches_children {
+            scoped_css(model)?
+        } else if model.rich.is_empty() {
             model.css.clone()
         } else {
             extend_to_rich_text(&model.css, name, &model.rich, |selector| format!(":global({selector})"))?
         };
         result.files.insert(format!("{name}/{name}.css"), css);
-        result.warnings.extend(find_leaks(model, project)?);
     }
     Ok(result)
 }
 
-fn print_component(model: &ComponentModel, is_application: bool) -> String {
+fn print_component(model: &ComponentModel, is_application: bool, has_marks: bool) -> String {
     let instances = code::instances(model);
     let names = Names::new(&[], &instances);
     let mut script: Vec<String> = names.import_types(all_types(model)).into_iter().collect();
@@ -66,10 +68,11 @@ fn print_component(model: &ComponentModel, is_application: bool) -> String {
 
     let name = &model.name;
     let script: String = script.iter().map(|line| format!("{line}\n")).collect();
-    let markup = Printer { component: name, is_application }.node(&model.root, 1, &[], false);
+    let markup = Printer { component: name, is_application, has_marks }.node(&model.root, 1, &[], false);
+    let scoped = if has_marks { "" } else { " scoped" };
     format!(
         "<!-- Generated from {name}.html. Do not edit. -->\n\n<script setup lang=\"ts\">\n{script}</script>\n\n\
-        <template>\n  {markup}\n</template>\n\n<style scoped src=\"./{name}.css\"></style>\n"
+        <template>\n  {markup}\n</template>\n\n<style{scoped} src=\"./{name}.css\"></style>\n"
     )
 }
 
@@ -82,6 +85,8 @@ fn separate(script: &mut Vec<String>) {
 struct Printer<'a> {
     component: &'a str,
     is_application: bool,
+    /// Whether its elements have the marks of the other frameworks, and not the ones of Vue.
+    has_marks: bool,
 }
 
 impl Printer<'_> {
@@ -128,6 +133,9 @@ impl Printer<'_> {
         if let Some(rich) = node.rich_text() {
             attributes.extend([scope_mark(self.component, node), format!("v-html=\"{}\"", print_access(rich))]);
             return format!("<{name}{}></{name}>", print_attributes(&attributes, indent));
+        }
+        if self.has_marks {
+            attributes.push(scope_mark(self.component, node));
         }
         if name == "pre" {
             let lead = if matches!(node.children.first(), Some(ModelNode::Text { value, .. }) if value.starts_with('\n')) { "\n" } else { "" };
@@ -216,26 +224,17 @@ fn field_type(node: &ModelElement) -> &'static str {
     }
 }
 
-/// Vue's scoped styles also reach the root element of a child component, which the
-/// format does not allow. There is no switch for it, so report where it may happen.
-fn find_leaks(model: &ComponentModel, project: &CompiledProject) -> Result<Vec<String>, FormatError> {
-    let mut children: Vec<&str> = Vec::new();
-    walk_model(std::slice::from_ref(&model.root), &mut |node| {
-        if let ModelNode::Instance(instance) = node
-            && !children.contains(&instance.component.as_str())
-        {
-            children.push(&instance.component);
-        }
-    });
-    let mut leaks = Vec::new();
-    for child in children {
+/// Vue's own scoped styles also reach the root element of a child component, which the
+/// format does not allow. There is no switch for it, so where it may happen they are not used.
+fn reaches_children(model: &ComponentModel, project: &CompiledProject) -> Result<bool, FormatError> {
+    for child in code::instances(model) {
         // Only a view has another component as its root, and it is in none.
         let ModelNode::Element(root) = &project.components[child].root else { continue };
-        let selectors = selectors_matching(&model.css, &root.name, &static_classes(root))?;
-        let warn = |selector| format!("{}: in Vue, \"{selector}\" may also style the root element of {child}.", model.name);
-        leaks.extend(selectors.into_iter().map(warn));
+        if !selectors_matching(&model.css, &root.name, &static_classes(root))?.is_empty() {
+            return Ok(true);
+        }
     }
-    Ok(leaks)
+    Ok(false)
 }
 
 fn escape_text(value: &str) -> String {

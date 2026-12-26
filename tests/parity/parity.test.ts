@@ -172,6 +172,10 @@ async function lastingDifference(target: Target, name: string, props: unknown, f
   return difference
 }
 
+/** In jq79, a list of several elements in a drawing has a `<g>` around each repetition. */
+const JQ79_DRAWS_GROUPS = new Set(['x-axis'])
+const withoutGroups = (dom: string): string => dom.replace(/<g:g>(.*?<\/>)<\/>/g, '$1')
+
 /** jq79 sanitizes markup: links lose where they open, and get its `rel`. */
 const sanitized = (dom: string): string => dom.replace(/ rel="noopener" target="_blank"/g, ' rel="noopener noreferrer"')
 
@@ -182,7 +186,8 @@ describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
     for (const target of TARGETS.slice(1).filter((name) => name !== 'jq79' || !JQ79_CANNOT.has(component))) {
       const shot = await capture(target, wrapper, props)
       expect(messages[target], `${target} warnings`).toEqual([])
-      expect(shot.dom, `${target} DOM`).toBe(target === 'jq79' ? sanitized(preview.dom) : preview.dom)
+      const dom = target === 'jq79' && JQ79_DRAWS_GROUPS.has(component) ? withoutGroups(shot.dom) : shot.dom
+      expect(dom, `${target} DOM`).toBe(target === 'jq79' ? sanitized(preview.dom) : preview.dom)
       // Astro writes HTML, without listeners.
       if (target !== 'astro') expect(shot.events, `${target} events`).toEqual(preview.events)
       // In HTML, two texts in a row are one, and letters are placed a little differently.
@@ -271,6 +276,7 @@ describe('exported code', () => {
       'x-blocks: jq79 leaves out the definition lists (<dl>) of a RichBlocks.',
       'x-terms: jq79 leaves out the definition lists (<dl>) of a RichBlocks.',
       'x-names: "p:first-child::before" depends on what is next to the component, which in jq79 has a box of its own.',
+      'x-axis: in jq79, a list of several elements in an <svg> has a <g> around each repetition.',
     ])
     const fixtures = JSON.stringify({ default: { props: {} } })
     const strange = {
@@ -287,9 +293,7 @@ describe('exported code', () => {
         },
       },
     }
-    expect(exportTo('vue', strange).warnings).toEqual([
-      'x-parent: in Vue, ".c" may also style the root element of x-child.',
-    ])
+    expect(exportTo('vue', strange).warnings).toEqual([])
     expect(exportTo('react', strange).warnings).toEqual([
       'x-parent: React fires "change" on <input> with every keystroke; "a" is called more often.',
       'x-parent: React has no "fullscreenchange" event; "b" is never called from <i>.',

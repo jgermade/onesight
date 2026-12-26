@@ -5,6 +5,8 @@ export const STRESS_TYPES = `
 export interface Person { id: string; name: string; boss?: Person; tags?: string[] }
 export interface Writer { id: string; bio: RichText }
 export interface XBox { id: string }
+export interface XPart { id: string; label: string; on: boolean }
+export interface XGroup { name: string; items: XPart[] }
 `
 
 const person = { id: 'p1', name: 'Ana', boss: { id: 'p2', name: 'Bo', tags: ['x', 'y'] } }
@@ -230,6 +232,24 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
     </template>`,
     css: `@keyframes blink { from { opacity: 1 } to { opacity: 1 } } p { animation: blink 1s; color: teal } p:first-child::before { content: '>' }`,
     fixtures: JSON.stringify({ default: { props: { box: { id: '9' } } } }),
+  },
+  // In a <pre>, every space is seen: also the ones between the lines and the words of a list.
+  'x-code': {
+    html: `<template component="x-code" props="groups: XGroup[]"><pre><template each="group of groups" key="group.name"><code>{group.name}<template each="item of group.items" key="item.id"><i>{item.label}</i><template if="item.on"><b>on</b></template></template></code></template></pre></template>`,
+    css: `code { display: block; min-height: 20px } i { color: teal } b { color: red }`,
+    fixtures: JSON.stringify({ default: { props: { groups: [{ name: '  a', items: [{ id: '1', label: ' = ', on: true }, { id: '2', label: '{ }', on: false }] }, { name: 'b', items: [] }] } } }),
+  },
+  // A list with several elements each time, in a drawing.
+  'x-axis': {
+    html: `<template component="x-axis" props="items: XPart[]; width: number"><svg viewBox="0 0 100 60" width="200"><template each="item of items" key="item.id"><line x1="0" x2="{width}" y1="{item.id}" y2="{item.id}"></line><text x="4" y="{item.id}">{item.label}</text></template></svg></template>`,
+    css: `line { stroke: teal; stroke-width: 2 } text { fill: navy; font: 10px monospace }`,
+    fixtures: JSON.stringify({ default: { props: { width: 80, items: [{ id: '20', label: 'a', on: true }, { id: '40', label: 'b', on: false }] } } }),
+  },
+  // Its styles match the root of what it contains, and must not reach it.
+  'x-around': {
+    html: `<template component="x-around" props="html: RichText"><section class="box"><p>{html}</p><x-box open tone="b">in</x-box><b>own</b></section></template>`,
+    css: `.box { padding: 9px; border: 1px solid navy } section > * { margin-left: 30px; opacity: 0.5 } em { color: red }`,
+    fixtures: JSON.stringify({ default: { props: { html: 'a <em>b</em>' } } }),
   },
   // A view, with a component as its root and the name of a shared type.
   person: {
