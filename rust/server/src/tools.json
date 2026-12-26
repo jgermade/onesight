@@ -852,6 +852,112 @@
     }
   },
   {
+    "name": "read_exports",
+    "title": "See where the code goes",
+    "description": "Get what onesight.json exports to the site, what is lost or missing in each framework, and which code each view asks of the user, with its file. It writes the export first, so that it is up to date.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "set_export",
+    "title": "Change where the code goes",
+    "description": "Export to a framework after every change, change how it is done, or stop. The settings replace the ones that the framework had, so call read_exports first. The code exported before to another place, or after stopping, stays there: say so to the user.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": [
+            "vue",
+            "react",
+            "svelte",
+            "jq79",
+            "astro"
+          ]
+        },
+        "settings": {
+          "description": "null stops exporting to this framework.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "to": {
+              "type": "string",
+              "description": "Directory for the code alone, relative to onesight.json, such as \"../src/design\"."
+            },
+            "as": {
+              "type": "string",
+              "enum": [
+                "components",
+                "web",
+                "application"
+              ],
+              "description": "\"components\" if omitted. \"web\" has a page for each view, only in astro. \"application\" goes from one view to another, only in vue, react and svelte."
+            },
+            "pages": {
+              "type": "string",
+              "description": "For a web: the pages directory of the site, such as \"../src/pages\", to write there the page that shows the views."
+            },
+            "render": {
+              "type": "string",
+              "enum": [
+                "build",
+                "server"
+              ],
+              "description": "For a web: \"server\" makes each page when it is asked for, and the site needs an adapter of Astro. \"build\" if omitted."
+            },
+            "router": {
+              "type": "string",
+              "enum": [
+                "history",
+                "vue-router"
+              ],
+              "description": "For an application: who follows its addresses. \"vue-router\" is only for vue, and the site has to install it. There are no addresses if omitted."
+            },
+            "prefixFirst": {
+              "type": "boolean",
+              "description": "With addresses: the first language has its code in them too."
+            },
+            "endSlash": {
+              "type": "boolean",
+              "description": "With addresses: whether they end with \"/\". If omitted, only the ones of a web do."
+            }
+          },
+          "required": [
+            "to"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target",
+        "settings"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
     "name": "export",
     "title": "Export to a framework",
     "description": "Return the code of a component for Vue, React, Svelte, jq79 or Astro. Never edit exported code by hand.",

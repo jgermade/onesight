@@ -41,6 +41,9 @@ The format:
   { "$content": "components/Hero.yml#buttons.contact" } takes one, a list or an object from its
   files. Read them with read_content and change them with set_content.
 
+Where the code goes is in onesight.json: read_exports says it, with the code that each view asks of the user, and set_export
+changes it. Choose the framework and its shape (components, a web or an application) with the user, not for them.
+
 If there is a get_selection tool, the user works in an editor next to you: call it when they say
 "this" without naming it.
 

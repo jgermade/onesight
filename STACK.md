@@ -278,6 +278,7 @@ props that it needs, with its example, and its events. "Try" goes through the ap
 "Integration" says where the design goes: the frameworks of `export`, in `onesight.json`, and whether each one gets the components, a web or an application. It shows what each view asks of the
 user's code, which is the data that only has an example and the events that nothing hears, and what is lost in that framework. "Start its code" writes the first
 version of a file of code, once. While it keeps the comment of its first line, the export still counts the view as one without code.
+In the MCP server, `read_exports` says the same and `set_export` changes it, with the same checks. A change can be undone in the editor. Starting a file of code is only in the editor.
 
 "Data" in the inspector says where what an element shows comes from: a text, an attribute, a list to repeat or a condition
 is connected to a property, to a text of the site or to something new, which is created with its type and its example.

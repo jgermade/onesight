@@ -9,6 +9,7 @@ use indexmap::{IndexMap, IndexSet};
 use onesight_core::ast::Node;
 use onesight_core::content::{read_fixtures, resolve_fixture};
 use onesight_core::diagnostics::position_at;
+use onesight_core::json::{print_json, quote};
 use onesight_core::model::compile_project;
 use onesight_core::operations::{NewValue, Operation, is_view as is_screen, outline};
 use onesight_core::parser::parse;
@@ -29,6 +30,7 @@ use crate::content::load_content;
 use crate::exports::export_to_site;
 use crate::files::{load_layers, load_project, save_files};
 use crate::findings::describe_findings;
+use crate::integration::{CodeFile, Exporting, exports_of, written_exports};
 use crate::paths::relative;
 use crate::selection::{Selection, Selections};
 use crate::settings::SETTINGS;
@@ -158,6 +160,12 @@ struct ExportArguments {
     component: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct SetExportArguments {
+    target: Target,
+    settings: Option<Value>,
+}
+
 impl Tools {
     /// What each tool does and takes, for the agent.
     pub fn list(&self) -> Vec<Value> {
@@ -183,6 +191,10 @@ impl Tools {
             "set_values" => read(name, arguments).and_then(|arguments| self.set_values(&arguments)),
             "screenshot" => read(name, arguments).and_then(|arguments| self.screenshot(&arguments)),
             "check_accessibility" => read(name, arguments).and_then(|arguments| self.check_accessibility(&arguments)),
+            "read_exports" => self.read_exports(),
+            // Without them, it could be read as if it were to stop exporting.
+            "set_export" if arguments.get("settings").is_none() => Err(invalid(name, "missing field `settings`")),
+            "set_export" => read(name, arguments).and_then(|arguments| self.set_export(&arguments)),
             "export" => read(name, arguments).and_then(|arguments| self.export(&arguments)),
             _ => return None,
         };
@@ -382,6 +394,29 @@ impl Tools {
         Ok((load_project(session.directory).map_err(failed)?, load_site(session.directory).map_err(failed)?))
     }
 
+    /// It writes the export too, as the editor does, so that what it says is of today.
+    fn read_exports(&self) -> Answer {
+        let session = self.workspace.enter();
+        let written = written_exports(session.directory).map_err(failed)?;
+        let found = exports_of(session.directory).map_err(failed)?;
+        let settings = if written.is_empty() { "nothing is exported".into() } else { print_json(&Value::Object(written)) };
+        let mut parts = vec![section(&format!("export in {SETTINGS}"), &settings)];
+        if !found.problems.is_empty() {
+            parts.push(section(&format!("problems in {SETTINGS}"), &found.problems.join("\n")));
+        }
+        parts.extend(found.targets.iter().flat_map(describe_exporting));
+        if let Some(offered) = found.offered {
+            parts.push(format!("The package of the site uses {}. A place for the code is {}.", name_of_target(offered.target)?, quote(&offered.to)));
+        }
+        text(&parts)
+    }
+
+    fn set_export(&self, SetExportArguments { target, settings }: &SetExportArguments) -> Answer {
+        let saved = saved(self.workspace.enter().set_export(*target, settings.as_ref()), "It was already so.")?;
+        let now = self.read_exports()?;
+        Ok(ToolResult { content: saved.content.into_iter().chain(now.content).collect(), is_error: false })
+    }
+
     fn export(&self, ExportArguments { target, component }: &ExportArguments) -> Answer {
         let session = self.workspace.enter();
         let project = load_project(session.directory).map_err(failed)?;
@@ -397,8 +432,7 @@ impl Tools {
         let warnings =
             |list: Vec<&String>| (!list.is_empty()).then(|| section("warnings", &list.into_iter().map(String::as_str).collect::<Vec<_>>().join("\n")));
         if let Some(output) = &self.output {
-            let name = serde_json::to_value(target).map_err(|error| error.to_string())?;
-            let directory = output.join(name.as_str().unwrap_or_default());
+            let directory = output.join(name_of_target(*target)?);
             let changed = save_files(&directory, &code.files).map_err(failed)?;
             let mut parts = vec![
                 format!("Exported {} components to {}.", compiled.components.len(), directory.display()),
@@ -413,6 +447,40 @@ impl Tools {
         parts.extend(warnings(code.warnings.iter().filter(|warning| warning.starts_with(&start)).collect()));
         text(&parts)
     }
+}
+
+fn name_of_target(target: Target) -> Result<String, String> {
+    let name = serde_json::to_value(target).map_err(|error| error.to_string())?;
+    Ok(name.as_str().unwrap_or_default().into())
+}
+
+/// What a target loses or lacks, and the code that its views ask for.
+fn describe_exporting(Exporting { target, notes, views, shared, .. }: &Exporting) -> Vec<String> {
+    let name = name_of_target(*target).unwrap_or_default();
+    let state = |code: &CodeFile| match (code.exists, code.is_unfinished) {
+        (false, _) => "not written",
+        (true, true) => "only started",
+        (true, false) => "written",
+    };
+    let mut parts = Vec::new();
+    if !notes.is_empty() {
+        parts.push(section(&format!("notes for {name}"), &notes.join("\n")));
+    }
+    let of_view = views.iter().map(|view| {
+        let asks = [("data", &view.data), ("events", &view.events), ("not in the code yet", &view.missing)];
+        let mut asks: Vec<String> = asks.iter().filter(|(_, names)| !names.is_empty()).map(|(what, names)| format!("; {what}: {}", names.join(", "))).collect();
+        if view.needs_pages {
+            asks.push("; needs `pages`, the list of its addresses".into());
+        }
+        let asks = if asks.is_empty() { "; needs no code".into() } else { asks.concat() };
+        format!("{}: {} ({}){asks}", view.view, view.code.file, state(&view.code))
+    });
+    let of_all = shared.iter().map(|code| format!("all the views: {} ({}); optional", code.file, state(code)));
+    let lines: Vec<String> = of_view.chain(of_all).collect();
+    if !lines.is_empty() {
+        parts.push(section(&format!("code of the user for {name}"), &lines.join("\n")));
+    }
+    parts
 }
 
 fn read<T: DeserializeOwned>(tool: &str, arguments: Value) -> Result<T, String> {

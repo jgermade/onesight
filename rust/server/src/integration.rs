@@ -24,6 +24,8 @@ pub struct Integration {
     pub targets: Vec<Exporting>,
     /// What the package of the site uses, and where its code could go.
     pub offered: Option<Offered>,
+    /// Why the settings cannot be used.
+    pub problems: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,8 +102,15 @@ pub fn exports_of(directory: &Path) -> io::Result<Integration> {
         let notes = exported.targets.get(&target).cloned().unwrap_or_else(|| exported.errors.clone());
         targets.push(Exporting { target, settings, notes, views, shared: is_of_views.then_some(shared) });
     }
-    let offered = if targets.is_empty() { offered_for(directory, &loaded.root)? } else { None };
-    Ok(Integration { targets, offered })
+    let offered = if targets.is_empty() && loaded.problems.is_empty() { offered_for(directory, &loaded.root)? } else { None };
+    Ok(Integration { targets, offered, problems: loaded.problems })
+}
+
+/// The exports as they are written, which is how they are changed.
+pub fn written_exports(directory: &Path) -> io::Result<Map<String, Value>> {
+    let text = read_optional(&directory.join(SETTINGS))?;
+    let json: Value = text.and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    Ok(json.get("export").and_then(Value::as_object).cloned().unwrap_or_default())
 }
 
 fn has_word(text: &str, word: &str) -> bool {
@@ -148,8 +157,7 @@ impl Session<'_> {
             return refuse(Reason::Invalid, &project, problem);
         }
         let text = read_optional(&self.directory.join(SETTINGS)).ok().flatten();
-        let json: Value = text.as_deref().and_then(|text| serde_json::from_str(text).ok()).unwrap_or_default();
-        let mut exports: Map<String, Value> = json.get("export").and_then(Value::as_object).cloned().unwrap_or_default();
+        let mut exports = written_exports(self.directory)?;
         let name = serde_json::to_value(target).map_err(io::Error::other)?;
         let name = name.as_str().unwrap_or_default().to_owned();
         if let Some(settings) = settings {

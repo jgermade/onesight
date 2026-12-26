@@ -109,3 +109,18 @@ it('changes where the code goes, says why it cannot, and goes back', async () =>
   await astro.waitFor()
   expect(await settings()).toMatchObject({ export: { astro: { as: 'web' } } })
 })
+
+it('shows what an assistant changes in the exports, and undoes it', async () => {
+  await page.getByRole('heading', { name: 'Where does the design go?' }).waitFor()
+  const answer = await fetch(`${running.url}mcp`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'set_export', arguments: { target: 'vue', settings: { to: '../src/design', as: 'application' } } } }),
+  })
+  expect((await answer.json()).result.content[0].text).toBe('Saved: onesight.json')
+  const vue = page.getByRole('region', { name: 'Vue' })
+  await vue.waitFor()
+  expect(await vue.getByRole('button', { name: /^Application/ }).getAttribute('aria-pressed')).toBe('true')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await page.getByRole('heading', { name: 'Where does the design go?' }).waitFor()
+  expect(await settings()).toEqual({ margin: 0 })
+})
