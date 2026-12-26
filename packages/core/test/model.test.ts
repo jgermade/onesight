@@ -61,7 +61,8 @@ describe('compileProject', () => {
         },
       },
     })
-    const node = result.ok && result.project.components.get('x-a')!.root.children[0]
+    const root = result.ok && result.project.components.get('x-a')!.root
+    const node = root && root.kind === 'element' && root.children[0]
     expect(node && node.kind === 'expression' && printAccess(node.path)).toBe('user.boss?.name?.length')
   })
 

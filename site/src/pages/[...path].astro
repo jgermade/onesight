@@ -1,0 +1,41 @@
+---
+// onesight wrote this file once. The head and the script are ours.
+import '../design/tokens.css'
+import '../styles/global.css'
+import { pages } from '../design/web'
+
+export const prerender = true
+export const getStaticPaths = pages
+
+const { View, data, title, description, language, address, alternates } = Astro.props
+const file = (name: string) => `${import.meta.env.BASE_URL.replace(/\/$/, '')}/${name}`
+const whole = (address: string) => new URL(address, Astro.site ?? Astro.url).href
+---
+
+<!doctype html>
+<html lang={language || undefined}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    {description && <meta name="description" content={description} />}
+    <link rel="canonical" href={whole(address)} />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#d7e3f2" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1d2a40" media="(prefers-color-scheme: dark)" />
+    <link rel="icon" href={file('icon.svg')} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={whole(address)} />
+    <meta property="og:image" content={whole(file('share.png'))} />
+    <meta name="twitter:card" content="summary_large_image" />
+    {alternates.length > 1 && alternates.map((other) => <link rel="alternate" hreflang={other.language} href={whole(other.address)} />)}
+  </head>
+  <body>
+    <View {...data} />
+    <script>
+      import '../scripts/landing'
+    </script>
+  </body>
+</html>

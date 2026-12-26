@@ -6,7 +6,7 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::css::{scope_css, selectors_matching};
 use onesight_core::diagnostics::FormatError;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelNode, ModelValue,
+    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
     ResolvedPath, pascal_case, print_access, print_resolved, print_rich_text,
 };
 use onesight_core::rich_text::RichKind;
@@ -38,6 +38,7 @@ const TABLE_PARTS: [&str; 9] = ["caption", "colgroup", "col", "thead", "tbody", 
 pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
     let mut result = ExportResult::default();
     result.files.insert("tokens.css".into(), project.tokens.clone());
+    code::add_away(&mut result, project);
     let all_elements = project.components.values().flat_map(|model| elements(&model.root));
     let dom_events: HashSet<&str> = all_elements.flat_map(|element| element.handlers.iter().map(|handler| handler.on.as_str())).collect();
     for (name, model) in &project.components {
@@ -57,7 +58,7 @@ pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
 }
 
 fn print_component(model: &ComponentModel, printer: &mut Printer) -> Result<String, FormatError> {
-    let markup = printer.element(&model.root, 0, &[]);
+    let markup = printer.node(&model.root, 0, Around::default(), &[]);
     let print_prop = |prop: &onesight_core::types::Prop| match &prop.default {
         Some(value) => format!("{} = {}", prop.name, print_literal(value)),
         None => prop.name.clone(),
@@ -66,6 +67,7 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> Result<Stri
     let instances = code::instances(model);
     let imports = instances.iter().map(|name| format!("  const {} = await import('../{name}/{name}.html')\n", pascal_case(name)));
     let imports: String = imports.collect();
+    let imports = if code::hears_away(model) { format!("  await import('../away')\n{imports}") } else { imports };
     let signature = if props.is_empty() { ":setup".into() } else { format!(":setup=\"{{ {} }}\"", props.join(", ")) };
     let css = scope_css(&model.css, &model.name, &model.rich)?;
     let mut parts = vec![
@@ -174,11 +176,13 @@ impl Printer<'_> {
         let is_content = |attribute: &ModelAttribute| name == "textarea" && attribute.name == "value" && matches!(attribute.value, ModelValue::Static { .. });
         let mut attributes = directives.to_vec();
         attributes.extend(node.attributes.iter().filter(|attribute| !is_content(attribute)).map(print_attribute));
+        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
         attributes.extend(node.handlers.iter().map(|handler| {
             let on = if handler.on == "submit" { "submit.prevent" } else { &handler.on };
             let property = if handler.argument == Some(ModelArgument::Checked) { "checked" } else { "value" };
             print_handler(handler, on, &format!("$event.currentTarget.{property}"))
         }));
+        attributes.extend(code::away_mark(node));
         attributes.push(scope_mark(self.component, node));
         if let Some(rich) = node.rich_text() {
             attributes.push(format!(":html=\"{}\"", print_rich_text(rich)));
@@ -289,7 +293,8 @@ fn has_table_parts(nodes: &[ModelNode]) -> bool {
 
 /// Selectors that depend on what is around the root element, which in jq79 is always alone in a box.
 fn position_warnings(model: &ComponentModel) -> Result<Vec<String>, FormatError> {
-    let selectors = selectors_matching(&model.css, &model.root.name, &static_classes(&model.root))?;
+    let ModelNode::Element(root) = &model.root else { return Ok(Vec::new()) };
+    let selectors = selectors_matching(&model.css, &root.name, &static_classes(root))?;
     let warn = |selector| format!("{}: \"{selector}\" depends on what is next to the component, which in jq79 has a box of its own.", model.name);
     Ok(selectors.into_iter().filter(|selector| depends_on_position(selector)).map(warn).collect())
 }

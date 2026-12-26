@@ -1,0 +1,16 @@
+:root {
+  --color-ink: #1f2d45;
+  --color-accent: light-dark(#345c96, #a3c2ec);
+  --color-on-accent: light-dark(#ffffff, #14203a);
+  --color-orange: #f5b88f;
+  --color-tint: light-dark(#d7e3f2, #1d2a40);
+  --color-sand: light-dark(#eef3f9, #18202e);
+  --color-page: light-dark(#ffffff, #131924);
+  --color-text: light-dark(#1f2d45, #e8edf5);
+  --color-soft: light-dark(#56637a, #a9b5c8);
+  --color-line: light-dark(#c9d5e5, #38475f);
+  --side: max(5vw, 20px);
+  --band: clamp(64px, 9vw, 128px);
+  --title: clamp(32px, 4.6vw, 56px);
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}

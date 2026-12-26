@@ -323,9 +323,10 @@
   >
     <svg viewBox="0 0 20 20" aria-hidden="true"><path :d="SHAPES[handle.kind]?.path ?? ARROWS" /></svg>
   </button>
-  <p :if="label.value" class="amount" :style="besideOf(label.value.handle)">
-    <strong>{{ label.value.value }}</strong> {{ label.value.handle.label }}
-    <small>{{ label.value.selector }}{{ label.value.count > 1 ? ` · changes ${label.value.count} nodes` : '' }}</small>
+  <!-- It can be gone when its parts are evaluated. -->
+  <p :each="it in label.value ? [label.value] : []" :key="it.handle.kind" class="amount" :style="besideOf(it.handle)">
+    <strong>{{ it.value }}</strong> {{ it.handle.label }}
+    <small>{{ it.selector }}{{ it.count > 1 ? ` · changes ${it.count} nodes` : '' }}</small>
   </p>
   <label :each="handle in handles.value.filter(({ key }) => key === editing?.change.key)" :key="handle.key" class="amount field" :style="besideOf(handle)">
     {{ handle.label }}

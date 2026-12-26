@@ -1,0 +1,25 @@
+<!-- A text that is written here, or one of the texts of the site. -->
+<script :setup="{ label, words, texts, placeholder }: { label: string; words: Words | undefined; texts: readonly Source[]; placeholder?: string }" lang="ts">
+  import type { Words } from '@onesight/core'
+  import type { Source } from './data'
+
+  const SourcePicker = await import('./SourcePicker.html')
+  const ValueField = await import('./ValueField.html')
+  let isOpen = false
+  $: reference = typeof words === 'object' ? words.$content : undefined
+  $: written = typeof words === 'string' ? words : ''
+  $: sample = texts.find(({ key }) => key === reference)?.sample ?? reference
+  const choose = ({ key }: Source): void => {
+    isOpen = false
+    $emit('change', { $content: key })
+  }
+</script>
+
+<div class="words">
+  <div :if="reference" class="value"><span>{{ label }}</span>
+    <span class="wrapped"><button type="button" class="source" :title="reference" :aria-expanded="isOpen" :aria-label="`Connect ${label}`" @click="isOpen = !isOpen">{{ sample }}</button><button type="button" :aria-label="`Write the ${label.toLowerCase()} here`" @click="$emit('change', null)">×</button></span>
+  </div>
+  <ValueField :if="!reference" :label="label" :now="written" :placeholder="placeholder" @commit="$emit('change', $event.detail.trim() || null)" />
+  <button :if="!reference && texts.length > 0" type="button" class="more" :aria-expanded="isOpen" :aria-label="`Connect ${label}`" @click="isOpen = !isOpen">From the texts of the site…</button>
+  <SourcePicker :if="isOpen" :label="label" :here="[]" :texts="texts" :create="() => undefined" @choose="choose($event.detail)" @close="isOpen = false" />
+</div>

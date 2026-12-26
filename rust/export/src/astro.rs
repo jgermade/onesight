@@ -4,36 +4,56 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::diagnostics::FormatError;
 use onesight_core::json::quote;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelAttribute, ModelElement, ModelInstance, ModelNode, ModelValue, ResolvedCondition, pascal_case,
-    print_access, print_resolved, print_rich_text, walk_model,
+    AttributeText, CompiledProject, ComponentModel, ModelAttribute, ModelElement, ModelInstance, ModelLink, ModelNode, ModelProp, ModelValue,
+    ResolvedCondition, ResolvedPath, pascal_case, print_access, print_resolved, print_rich_text, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
 use onesight_core::types::{Literal, Type};
 use onesight_core::validate::BOOLEAN_ATTRIBUTES;
+use onesight_core::views::{Action, ViewSettings};
 
 use crate::ExportResult;
 use crate::code::{
     self, Names, RICH_IS_OF_ITS_ELEMENT, WIDTH, break_inside, elements, is_inline, only_tag, pad, print_attributes, print_pattern, print_plain, prop_names,
     scope_mark, scoped_css, shared_files,
 };
+use crate::live::{Live, print_events, print_read};
 
 /// Boolean attributes that some version of Astro would write as "true".
 const UNKNOWN_TO_ASTRO: [&str; 4] = ["hidden", "inert", "ismap", "multiple"];
 
-pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
+/// In a web, links find their address when the page is made, because it depends on the language.
+pub fn export(project: &CompiledProject, is_web: bool) -> Result<ExportResult, FormatError> {
     let mut result = shared_files(project);
+    let live = is_web.then(|| Live::of(project)).filter(|live| live.is_used);
     for (name, model) in &project.components {
-        result.files.insert(format!("{name}/{name}.astro"), print_component(model));
+        let settings = project.views.views.get(name).cloned().unwrap_or_default();
+        result.files.insert(format!("{name}/{name}.astro"), print_component(model, is_web, live.as_ref(), &settings));
         result.files.insert(format!("{name}/{name}.css"), scoped_css(model)?);
-        result.warnings.extend(warnings_for(model));
+        result.warnings.extend(warnings_for(model, live.is_some()));
+    }
+    let hears_away = result.files.contains_key("away.ts");
+    if live.is_none() {
+        result.files.shift_remove("away.ts");
+    }
+    if live.is_some() {
+        let files = [
+            ("live.ts", include_str!("web/live.ts")),
+            ("live.client.ts", include_str!("web/live.client.ts")),
+            ("Shown.astro", include_str!("web/Shown.astro")),
+        ];
+        result.files.extend(files.map(|(name, text)| (name.to_owned(), text.to_owned())));
+        if hears_away && let Some(client) = result.files.get_mut("live.client.ts") {
+            *client = client.replacen("import type", "import './away'\nimport type", 1);
+        }
     }
     Ok(result)
 }
 
 /// What needs JavaScript in the page.
-fn warnings_for(model: &ComponentModel) -> Vec<String> {
+fn warnings_for(model: &ComponentModel, is_live: bool) -> Vec<String> {
     let mut warnings = Vec::new();
-    if !model.events.is_empty() {
+    if !is_live && !model.events.is_empty() {
         let events: Vec<String> = model.events.keys().map(|event| format!("\"{event}\"")).collect();
         warnings.push(format!("{}: Astro has no events; {} needs a script of the page.", model.name, events.join(", ")));
     }
@@ -54,33 +74,82 @@ fn warnings_for(model: &ComponentModel) -> Vec<String> {
     warnings
 }
 
-fn print_component(model: &ComponentModel) -> String {
+fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, settings: &ViewSettings) -> String {
     let instances = code::instances(model);
-    let names = Names::new(&["Props", "Astro", "Fragment"], &instances);
+    let names = Names::new(&["Props", "Astro", "Fragment", "Live", "On", "Shown"], &instances);
     let mut script = vec![format!("// Generated from {}.html. Do not edit.", model.name)];
     script.extend(names.import_types(model.props.iter().map(|prop| &prop.kind)));
     script.extend(instances.iter().map(|name| format!("import {} from '../{name}/{name}.astro'", pascal_case(name))));
     script.push(format!("import './{}.css'", model.name));
-    if !model.props.is_empty() {
-        script.push(format!("\ninterface Props {{\n{}\n}}\n", names.print_props(model).join("\n")));
-        script.push(format!("const {} = Astro.props", print_pattern(&prop_names(model), WIDTH - 24)));
+    let goes = settings.on.values().any(|action| matches!(action, Action::Go(_)));
+    let has_links = is_web && goes || is_web && elements(&model.root).iter().any(|element| element.link.is_some());
+    if has_links {
+        script.push("import { address as $address, currentIn as $currentIn, languageOf as $languageOf } from '../addresses'".into());
     }
-    let markup = Printer { component: &model.name, chosen: None }.element(&model.root, 0);
+    let (mut members, mut own) = (names.print_props(model), prop_names(model));
+    if live.is_some() {
+        script.push(
+            "import { data as $data, go as $go, inComment as $inComment, inScript as $inScript, read as $read, type Live, type On } from '../live'".into(),
+        );
+        script.push("import Shown from '../Shown.astro'".into());
+        if !model.is_view {
+            members.extend(["  $live?: Live".into(), "  $on?: On".into()]);
+            own.extend(["$live".into(), "$on".into()]);
+        }
+    }
+    if !own.is_empty() {
+        script.push(format!("\ninterface Props {{\n{}\n}}\n", members.join("\n")));
+        script.push(format!("const {} = Astro.props", print_pattern(&own, WIDTH - 24)));
+    }
+    if has_links {
+        script.push("const $language = $languageOf(Astro.url)".into());
+    }
+    let mut markup = Printer { component: &model.name, is_web, chosen: None, live }.node(&model.root, 0);
+    let is_live_view = live.is_some() && model.is_view && !model.events.is_empty();
+    if is_live_view {
+        let state: Vec<&str> = settings.state.keys().map(String::as_str).collect();
+        script.push(format!(
+            "const $live: Live = {{ {} }}",
+            state.iter().map(|name| format!("{name}: {{ state: {} }}", quote(name))).collect::<Vec<_>>().join(", ")
+        ));
+        script.push(format!("const $on: On = {{\n{}\n}}", print_events(model, settings).join("\n")));
+        markup += &format!(
+            "\n<script type=\"application/json\" id=\"onesight-state\" set:html={{$inScript({{ {} }})}} />\n<script>import '../live.client'</script>",
+            state.join(", ")
+        );
+    }
     format!("---\n{}\n---\n\n{markup}\n", script.join("\n"))
 }
 
 struct Printer<'a> {
     component: &'a str,
+    is_web: bool,
     /// The value of the <select> around, as code.
     chosen: Option<String>,
+    live: Option<&'a Live<'a>>,
 }
 
 impl Printer<'_> {
+    fn is_live(&self, path: &ResolvedPath) -> bool {
+        self.live.is_some_and(|live| live.has(self.component, path))
+    }
+
     fn node(&mut self, node: &ModelNode, indent: usize) -> String {
         match node {
             ModelNode::Text { value, .. } => print_text(value),
+            ModelNode::Expression { path, .. } if self.is_live(path) => {
+                let read = print_read(path, false);
+                format!(
+                    "{{{read} && <Fragment set:html={{`<!--onesight-text ${{$inComment({read})}}-->`}} />}}{{{}}}{{{read} && <Fragment set:html=\"<!--/onesight-->\" />}}",
+                    print_access(path)
+                )
+            }
             ModelNode::Expression { path, .. } => format!("{{{}}}", print_access(path)),
             ModelNode::Rich { .. } => unreachable!("{RICH_IS_OF_ITS_ELEMENT}"),
+            ModelNode::If { condition, children, .. } if self.is_live(&condition.path) => {
+                let open = format!("<Shown when={{{}}} read={{{}}}>", print_resolved(condition), print_read(&condition.path, condition.negated));
+                self.block(&open, children, "</Shown>", indent)
+            }
             ModelNode::If { condition, children, .. } => format!("{{{} ? {} : null}}", print_resolved(condition), self.value(children, indent)),
             ModelNode::Each { variable, list, children, .. } => {
                 let missing = if list.optional.last() == Some(&true) { "?." } else { "." };
@@ -108,8 +177,40 @@ impl Printer<'_> {
         let name = node.name.as_str();
         // The text of a <textarea> is its content, and a <select> has no value in HTML.
         let is_attribute = |attribute: &&ModelAttribute| attribute.name != "value" || !matches!(name, "textarea" | "select");
-        let mut attributes: Vec<String> = node.attributes.iter().filter(is_attribute).map(print_attribute).collect();
+        let link = node.link.as_ref().filter(|_| self.is_web);
+        let is_own = |attribute: &&ModelAttribute| link.is_none() || attribute.name != "href";
+        let mut attributes: Vec<String> = node.attributes.iter().filter(is_attribute).filter(is_own).map(print_attribute).collect();
+        let own = match link {
+            Some(link) => {
+                let address = print_address(link);
+                let is_marked = node.attributes.iter().any(|attribute| attribute.name == "aria-current");
+                let current = (!is_marked).then(|| format!("aria-current={{$currentIn(Astro.url, {address})}}"));
+                [Some(format!("href={{{address}}}")), current]
+            }
+            None => [node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")), None],
+        };
+        attributes.extend(own.into_iter().flatten());
         attributes.push(scope_mark(self.component, node));
+        if let Some(live) = self.live {
+            let changing = node.attributes.iter().filter_map(|ModelAttribute { name, value }| match value {
+                ModelValue::Expression { condition } if self.is_live(&condition.path) => {
+                    let mark = if BOOLEAN_ATTRIBUTES.contains(&name.as_str()) { "?" } else { "" };
+                    Some(format!("{}: {}", quote(&format!("{mark}{name}")), print_read(&condition.path, condition.negated)))
+                }
+                _ => None,
+            });
+            let changing: Vec<String> = changing.collect();
+            if !changing.is_empty() {
+                attributes.push(format!("data-onesight-live={{$data({{ {} }})}}", changing.join(", ")));
+            }
+            let given = |what: &str| format!("{{ event: '{what}' }}");
+            let heard: Vec<String> =
+                node.handlers.iter().map(|handler| format!("{}: {}", quote(&handler.on), live.print_call(self.component, handler, given))).collect();
+            attributes.extend(code::away_mark(node));
+            if !heard.is_empty() {
+                attributes.push(format!("data-onesight-on={{$data({{ {} }})}}", heard.join(", ")));
+            }
+        }
         let value = value_of(node).map(print_value);
         if name == "option"
             && let (Some(chosen), Some(value)) = (&self.chosen, &value)
@@ -140,8 +241,29 @@ impl Printer<'_> {
             ModelValue::Static { value: Literal::Text(text) } => print_static(&prop.name, text),
             ModelValue::Static { value } => format!("{}={{{}}}", prop.name, print_plain(value)),
         });
+        let mut attributes: Vec<String> = attributes.collect();
+        if let Some(live) = self.live {
+            let changing = node.props.iter().filter_map(|prop| match &prop.value {
+                ModelValue::Expression { condition } if self.is_live(&condition.path) => {
+                    Some(format!("{}: {}", prop.name, print_read(&condition.path, condition.negated)))
+                }
+                _ => None,
+            });
+            let changing: Vec<String> = changing.collect();
+            let heard =
+                node.handlers.iter().map(|handler| format!("{}: ($value) => {}", handler.on, live.print_call(self.component, handler, |_| "$value".into())));
+            let heard: Vec<String> = heard.collect();
+            let own = [("$live", changing), ("$on", heard)]
+                .into_iter()
+                .filter(|(_, all)| !all.is_empty())
+                .map(|(name, all)| format!("{name}: {{ {} }}", all.join(", ")));
+            let own: Vec<String> = own.collect();
+            if !own.is_empty() {
+                attributes.push(format!("{{...{{ {} }}}}", own.join(", ")));
+            }
+        }
         let name = pascal_case(&node.component);
-        let open = format!("<{name}{}", print_attributes(&attributes.collect::<Vec<_>>(), indent));
+        let open = format!("<{name}{}", print_attributes(&attributes, indent));
         if node.fills.is_empty() {
             return format!("{open} />");
         }
@@ -167,6 +289,18 @@ impl Printer<'_> {
         });
         format!("{}{}{close}", break_inside(open, indent + 1), lines.collect::<String>())
     }
+}
+
+/// `$address('team', $language, { id: user.id })`
+fn print_address(link: &ModelLink) -> String {
+    let value = |param: &ModelProp| match &param.value {
+        ModelValue::Expression { condition } => print_resolved(condition),
+        ModelValue::Static { value: Literal::Text(text) } => quote(text),
+        ModelValue::Static { value } => print_plain(value),
+    };
+    let params: Vec<String> = link.params.iter().map(|param| format!("{}: {}", param.name, value(param))).collect();
+    let params = if params.is_empty() { String::new() } else { format!(", {{ {} }}", params.join(", ")) };
+    format!("$address({}, $language{params})", quote(&link.view))
 }
 
 fn value_of(node: &ModelElement) -> Option<&ModelValue<AttributeText>> {

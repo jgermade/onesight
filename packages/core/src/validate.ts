@@ -13,6 +13,8 @@ export interface ProjectSource {
   readonly types: string
   /** Text of `tokens.css`. */
   readonly tokens: string
+  /** Text of `views.json`, if there is one. */
+  readonly views?: string | undefined
   readonly components: Readonly<Record<string, ComponentSource>>
   /** What `$content` in the fixtures refers to. */
   readonly content?: ProjectContent | undefined

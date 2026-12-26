@@ -184,9 +184,9 @@ export function useProject() {
   }
 
   /** With a function, the operations start from what the changes before them left. */
-  function apply(component: string, ops: readonly Operation[] | ((project: ProjectSource) => Operation[])): Promise<string | undefined> {
+  function apply(component: string, ops: readonly Operation[] | ((project: ProjectSource) => Operation[]), isForBrand = false): Promise<string | undefined> {
     return send('api/ops', () => ({
-      component, revision: state.value?.revisions[component],
+      component, ...(isForBrand && { brand: true }), revision: state.value?.revisions[component],
       ops: typeof ops === 'function' ? ops(state.value!.project) : ops,
     }))
   }
@@ -238,6 +238,11 @@ export function useProject() {
 
   function setName(change: NameChange): Promise<string | undefined> {
     return send('api/name', () => change)
+  }
+
+  /** Without settings, the target is not exported any more. */
+  function setExport(change: { target: string; settings: unknown }): Promise<string | undefined> {
+    return send('api/export', () => change)
   }
 
   function setBrand(action: BrandAction): Promise<string | undefined> {
@@ -327,7 +332,7 @@ export function useProject() {
     revisions: derived(() => state.value?.revisions ?? {}),
     undoable: derived(() => state.value?.undo ?? undefined),
     redoable: derived(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setName, setBrand, addImage, setView, load, connect,
+    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, setValues, setName, setBrand, setExport, addImage, setView, load, connect,
     /** Both give the component that changed. */
     undo: () => send('api/undo', () => ({})),
     redo: () => send('api/redo', () => ({})),

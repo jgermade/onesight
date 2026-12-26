@@ -75,7 +75,7 @@
 
 <div class="login">
   <main>
-    <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+    <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><path d="M6 0H22A6 6 0 0 1 28 6V22A6 6 0 0 1 22 28H6A6 6 0 0 1 0 22V6A6 6 0 0 1 6 0Z" /><path class="one" d="M18.5 5H14.5L8 10.2V14.8L13 11.2V23H18.5Z" /></svg>
     <h1>{{ step === 'code' ? 'Look at your mail' : isSetup ? 'Set up this onesight' : 'Enter in onesight' }}</h1>
     <form :if="step === 'setup'" class="form" aria-label="Set up" @submit.prevent="setUp">
       <p class="hint">You will be its administrator. The code is where onesight started.</p>

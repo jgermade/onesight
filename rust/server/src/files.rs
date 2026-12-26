@@ -3,8 +3,10 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use onesight_core::content::ProjectContent;
+use onesight_core::operations::is_view;
 use onesight_core::project::{ComponentSource, ProjectSource};
-use onesight_core::validate::is_component_name;
+use onesight_core::validate::{is_component_name, is_view_name};
+use onesight_core::views::VIEWS;
 use serde_json::Value;
 
 use crate::content::load_content;
@@ -16,12 +18,14 @@ use crate::settings::{SETTINGS, load_settings};
 pub struct Layer {
     pub types: String,
     pub tokens: String,
+    /// What the views of an app do. A brand has none.
+    pub views: String,
     pub components: IndexMap<String, ComponentSource>,
 }
 
 impl Layer {
     pub fn into_project(self, content: Option<ProjectContent>) -> ProjectSource {
-        ProjectSource { types: self.types, tokens: self.tokens, components: self.components, content }
+        ProjectSource { types: self.types, tokens: self.tokens, views: self.views, components: self.components, content }
     }
 }
 
@@ -55,8 +59,10 @@ pub fn load_layers(directory: &Path) -> io::Result<Layers> {
         None => own.clone(),
         Some(Brand { files, .. }) => {
             let mut components = files.components.clone();
+            // Each app has its own screens.
+            components.retain(|_, source| !is_view(&source.html));
             components.extend(own.components.clone());
-            Layer { types: with_layer(&files.types, &own.types), tokens: with_layer(&files.tokens, &own.tokens), components }
+            Layer { types: with_layer(&files.types, &own.types), tokens: with_layer(&files.tokens, &own.tokens), views: own.views.clone(), components }
         }
     };
     Ok(Layers { project: all.into_project(content), own, brand })
@@ -116,15 +122,16 @@ pub fn read_brand_name(directory: &Path) -> Option<String> {
 pub fn read_layer(directory: &Path) -> io::Result<Layer> {
     let read = |path: String| read_optional(&directory.join(path)).map(Option::unwrap_or_default);
     let mut components = IndexMap::new();
-    for name in children(directory)?.into_iter().filter(|child| child.is_directory && is_component_name(&child.name)).map(|child| child.name) {
+    for name in children(directory)?.into_iter().filter(|child| child.is_directory && is_view_name(&child.name)).map(|child| child.name) {
         let html = read(format!("{name}/{name}.html"))?;
-        if html.is_empty() {
+        // Without a hyphen it can be any directory.
+        if html.is_empty() || !is_component_name(&name) && !is_view(&html) {
             continue;
         }
         let source = ComponentSource { html, css: read(format!("{name}/{name}.css"))?, fixtures: read(format!("{name}/{name}.fixtures.json"))? };
         components.insert(name, source);
     }
-    Ok(Layer { types: read("types.ts".into())?, tokens: read("tokens.css".into())?, components })
+    Ok(Layer { types: read("types.ts".into())?, tokens: read("tokens.css".into())?, views: read(VIEWS.into())?, components })
 }
 
 /// Writes generated files, and returns the paths of the ones that changed.

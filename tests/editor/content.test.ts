@@ -26,6 +26,8 @@ describe('the texts of the site', () => {
     await expect.poll(() => preview('h2').textContent()).toBe('Equipo')
 
     const edit = async (): Promise<void> => {
+      // It is drawn again after each change.
+      await expect.poll(() => preview('h2').boundingBox()).not.toBeNull()
       const box = (await preview('h2').boundingBox())!
       await page.mouse.dblclick(box.x + 10, box.y + box.height / 2)
       await preview('h2 [contenteditable]').waitFor()
@@ -58,6 +60,8 @@ describe('the texts of the site', () => {
     await expect.poll(() => preview('h2').innerHTML()).toBe('Un <em>gran</em> equipo')
     const saved = async (): Promise<string> => /title: (.*?) +#/.exec(await file('texts/es/team.yml'))![1]!
     const edit = async (): Promise<void> => {
+      // It is drawn again after each change.
+      await expect.poll(() => preview('h2').boundingBox()).not.toBeNull()
       const box = (await preview('h2').boundingBox())!
       await page.mouse.dblclick(box.x + 10, box.y + box.height / 2)
       await preview('h2 [contenteditable]').waitFor()
@@ -79,8 +83,12 @@ describe('the texts of the site', () => {
     await edit()
     await select('gran')
     await page.getByRole('button', { name: 'Emphasis', pressed: true }).click()
-    await select('Un')
-    await page.keyboard.press('Control+b')
+    // The browser tells of a selection later: a key can come before.
+    await preview('h2 [contenteditable]').evaluate((field) => {
+      getSelection()!.selectAllChildren(field)
+      getSelection()!.setBaseAndExtent(field.firstChild!, 0, field.firstChild!, 2)
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true, cancelable: true }))
+    })
     await page.keyboard.press('Enter')
     await expect.poll(saved).toBe('<strong>Un</strong> gran equipo')
 

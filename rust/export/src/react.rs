@@ -6,7 +6,7 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::diagnostics::FormatError;
 use onesight_core::json::quote;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelNode, ModelValue,
+    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
     pascal_case, print_access, print_resolved, print_rich_text,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
@@ -16,14 +16,18 @@ use onesight_core::types::Literal;
 use self::names::{NUMERIC_ATTRIBUTES, attribute_name, event_name};
 use crate::ExportResult;
 use crate::code::{
-    self, Names, RICH_IS_OF_ITS_ELEMENT, WIDTH, all_types, handler_name, only_tag, pad, print_attribute_lines, print_pattern, print_plain, prop_names,
-    scope_mark, scoped_css, shared_files, slot_prop,
+    self, Names, RICH_IS_OF_ITS_ELEMENT, WIDTH, all_types, handler_name, link_helpers, only_tag, pad, print_attribute_lines, print_link, print_pattern,
+    print_plain, prop_names, scope_mark, scoped_css, shared_files, slot_prop,
 };
 
-pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
+/// In an application, a link goes to its view without leaving the page.
+pub fn export(project: &CompiledProject, is_application: bool) -> Result<ExportResult, FormatError> {
     let mut result = shared_files(project);
+    if result.files.contains_key("away.ts") {
+        result.files.insert("hears.ts".into(), include_str!("react/hears.ts").into());
+    }
     for (name, model) in &project.components {
-        let mut printer = Printer { component: name, warnings: &mut result.warnings, uses_fragment: false };
+        let mut printer = Printer { component: name, is_application, warnings: &mut result.warnings, uses_fragment: false };
         let component = print_component(model, &mut printer);
         result.files.insert(format!("{name}/{name}.tsx"), component);
         result.files.insert(format!("{name}/{name}.css"), scoped_css(model)?);
@@ -35,7 +39,10 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> String {
     let name = pascal_case(&model.name);
     let instances = code::instances(model);
     let names = Names::new(&[&name, &format!("{name}Props"), "Fragment", "ReactNode"], &instances);
-    let body = printer.element(&model.root, 2, &[], false);
+    let body = match &model.root {
+        ModelNode::Element(root) => printer.element(root, 2, &[], false),
+        root => printer.child(root, 2, false),
+    };
 
     let mut members = names.print_props(model);
     let mut parameters = prop_names(model);
@@ -56,19 +63,28 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> String {
     };
     imports.extend(names.import_types(all_types(model)));
     imports.extend(instances.iter().map(|name| format!("import {{ {} }} from '../{name}/{name}'", pascal_case(name))));
+    let (has_links, is_heard) = if printer.is_application { link_helpers(model) } else { (false, false) };
+    if has_links {
+        imports.push(format!("import {{ {}useLinks }} from '../links'", if is_heard { "also, " } else { "" }));
+    }
+    if code::hears_away(model) {
+        imports.push("import { hears } from '../hears'".into());
+    }
     imports.push(format!("import './{}.css'", model.name));
 
     let signature = if parameters.is_empty() { String::new() } else { format!("{}: {name}Props", print_pattern(&parameters, WIDTH - 40)) };
     let props = if members.is_empty() { String::new() } else { format!("export interface {name}Props {{\n{}\n}}\n\n", members.join("\n")) };
     format!(
-        "// Generated from {}.html. Do not edit.\n{}\n\n{props}export function {name}({signature}) {{\n  return (\n    {body}\n  )\n}}\n",
+        "// Generated from {}.html. Do not edit.\n{}\n\n{props}export function {name}({signature}) {{\n{}  return (\n    {body}\n  )\n}}\n",
         model.name,
-        imports.join("\n")
+        imports.join("\n"),
+        if has_links { "  const linkTo = useLinks()\n" } else { "" }
     )
 }
 
 struct Printer<'a> {
     component: &'a str,
+    is_application: bool,
     warnings: &'a mut Vec<String>,
     uses_fragment: bool,
 }
@@ -76,8 +92,23 @@ struct Printer<'a> {
 impl Printer<'_> {
     fn element(&mut self, node: &ModelElement, indent: usize, extra: &[String], inline: bool) -> String {
         let mut attributes = extra.to_vec();
-        attributes.extend(node.attributes.iter().map(|attribute| print_attribute(node, attribute)));
-        attributes.extend(node.handlers.iter().filter_map(|handler| self.dom_handler(node, handler)));
+        let link = node.link.as_ref().filter(|_| self.is_application);
+        let clicks: Vec<&ModelHandler> = node.handlers.iter().filter(|handler| link.is_some() && handler.on == "click").collect();
+        if let Some(link) = link {
+            let click = clicks.first().and_then(|handler| self.dom_handler(node, handler));
+            // Before the others, so that the ones of the design go over it.
+            attributes.push(print_link(link, click.as_deref()));
+        }
+        attributes
+            .extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(|attribute| print_attribute(node, attribute)));
+        attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
+        attributes.extend(
+            node.handlers
+                .iter()
+                .filter(|handler| (link.is_none() || handler.on != "click") && !code::is_away(&handler.on))
+                .filter_map(|handler| self.dom_handler(node, handler)),
+        );
+        attributes.extend(print_hears(node));
         // React warns about a controlled field that nobody listens to.
         if needs_handler(node) {
             attributes.push("onChange={() => {}}".into());
@@ -207,6 +238,27 @@ impl Printer<'_> {
             format!("{name}={{({parameter}) => {call}}}")
         })
     }
+}
+
+/// What the browser does not tell to an element, through `hears.ts`.
+fn print_hears(node: &ModelElement) -> Vec<String> {
+    let Some(mark) = code::away_mark(node) else { return Vec::new() };
+    let kind = match node.name.as_str() {
+        "select" => "HTMLSelectElement",
+        "textarea" => "HTMLTextAreaElement",
+        _ => "HTMLInputElement",
+    };
+    let print = |handler: &ModelHandler| {
+        let (parameter, value) = match &handler.argument {
+            None => ("", String::new()),
+            Some(ModelArgument::Path { path }) => ("", print_access(path)),
+            Some(ModelArgument::Value) => ("$event", format!("($event.currentTarget as {kind}).value")),
+            Some(ModelArgument::Checked) => ("$event", format!("($event.currentTarget as {kind}).checked")),
+        };
+        format!("{}: ({parameter}) => {}?.({value})", handler.on, handler_name(&handler.emit))
+    };
+    let all: Vec<String> = node.handlers.iter().filter(|handler| code::is_away(&handler.on)).map(print).collect();
+    vec![mark, format!("ref={{hears({{ {} }})}}", all.join(", "))]
 }
 
 /// A slot is an attribute, which may have several lines.

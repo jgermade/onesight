@@ -1,0 +1,9 @@
+{
+  "default": {
+    "props": {
+      "editor": "/editor.webp",
+      "map": "/map.webp",
+      "isReleased": true
+    }
+  }
+}

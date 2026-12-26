@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use onesight_export::Target;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::paths::{read_optional, resolve, within};
@@ -23,9 +23,84 @@ pub struct Settings {
     pub brand: Option<String>,
     /// Where the code of each target goes after every change.
     #[serde(default)]
-    pub export: IndexMap<Target, String>,
+    pub export: IndexMap<Target, ExportSettings>,
     pub margin: Option<u32>,
     pub content: Option<ContentSettings>,
+}
+
+/// Where the code goes and what it is: only the components, or also the web that the views make.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(from = "WrittenExport", rename_all = "camelCase")]
+pub struct ExportSettings {
+    pub to: String,
+    #[serde(rename = "as")]
+    pub shape: Shape,
+    /// The pages of the site, to write there the one that shows all the views.
+    pub pages: Option<String>,
+    pub prefix_first: bool,
+    pub end_slash: bool,
+    /// Who follows the addresses of an application. Without it, there are none.
+    pub router: Option<RouterKind>,
+    /// When the pages of a web are made.
+    pub render: Render,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Render {
+    #[default]
+    Build,
+    Server,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum RouterKind {
+    History,
+    VueRouter,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    #[default]
+    Components,
+    Web,
+    Application,
+}
+
+/// A text alone is where the components go.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum WrittenExport {
+    To(String),
+    #[serde(rename_all = "camelCase")]
+    Whole {
+        to: String,
+        #[serde(default, rename = "as")]
+        shape: Shape,
+        pages: Option<String>,
+        #[serde(default)]
+        prefix_first: bool,
+        end_slash: Option<bool>,
+        router: Option<RouterKind>,
+        #[serde(default)]
+        render: Render,
+    },
+}
+
+impl From<WrittenExport> for ExportSettings {
+    fn from(written: WrittenExport) -> Self {
+        match written {
+            WrittenExport::To(to) => {
+                Self { to, shape: Shape::Components, pages: None, prefix_first: false, end_slash: true, router: None, render: Render::Build }
+            }
+            // Astro serves directories, `/team/`. The address of an application is usually without the slash.
+            WrittenExport::Whole { to, shape, pages, prefix_first, end_slash, router, render } => {
+                Self { to, shape, pages, prefix_first, end_slash: end_slash.unwrap_or(shape != Shape::Application), router, render }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -116,8 +191,8 @@ fn check(json: &Value) -> Vec<String> {
                     for (target, path) in targets {
                         if serde_json::from_value::<Target>(target.as_str().into()).is_err() {
                             add(key, &format!("There is no target \"{target}\"."));
-                        } else if !path.is_string() {
-                            add(&format!("{key} {target}"), &expected("string", path));
+                        } else {
+                            check_export(target, path, &mut |place, message| add(format!("{key} {target} {place}").trim_end(), message));
                         }
                     }
                 }
@@ -139,6 +214,42 @@ fn check_texts(place: &str, value: &Value, add: &mut impl FnMut(&str, &str)) {
     let Some(items) = value.as_array() else { return add(place, &expected("array", value)) };
     for (index, item) in items.iter().enumerate().filter(|(_, item)| !item.is_string()) {
         add(&format!("{place} {index}"), &expected("string", item));
+    }
+}
+
+pub fn check_export(target: &str, value: &Value, add: &mut impl FnMut(&str, &str)) {
+    if value.is_string() {
+        return;
+    }
+    let Some(settings) = value.as_object() else { return add("", &expected("string", value)) };
+    if !settings.get("to").is_some_and(Value::is_string) {
+        add("to", &expected("string", settings.get("to").unwrap_or(&Value::Null)));
+    }
+    let is_web = settings.get("as").is_some_and(|shape| shape == "web");
+    let is_application = settings.get("as").is_some_and(|shape| shape == "application");
+    let has_addresses = is_web || is_application && settings.contains_key("router");
+    for (key, value) in settings {
+        match key.as_str() {
+            "to" => {}
+            "as" if is_web && target != "astro" => add(key, "Only astro makes a web of the views for now."),
+            "as" if value == "application" && !["vue", "react", "svelte"].contains(&target) => {
+                add(key, "Only vue, react and svelte make an application of the views.")
+            }
+            "as" if !["components", "web", "application"].iter().any(|shape| value == shape) => add(key, "It is \"components\", \"web\" or \"application\"."),
+            "as" => {}
+            "pages" | "render" if !is_web => add(key, "It is only for a web: { \"as\": \"web\" }."),
+            "prefixFirst" | "endSlash" if !has_addresses => add(key, "It is only for a web, { \"as\": \"web\" }, or for an application with a \"router\"."),
+            "router" if !is_application => add(key, "It is only for an application: { \"as\": \"application\" }."),
+            "router" if value == "vue-router" && target != "vue" => add(key, "Vue Router is only for vue. The others have \"history\"."),
+            "router" if value != "history" && value != "vue-router" => add(key, "It is \"history\" or \"vue-router\"."),
+            "router" => {}
+            "render" if value != "build" && value != "server" => add(key, "It is \"build\" or \"server\"."),
+            "render" => {}
+            "pages" if !value.is_string() => add(key, &expected("string", value)),
+            "prefixFirst" | "endSlash" if !value.is_boolean() => add(key, &expected("boolean", value)),
+            "pages" | "prefixFirst" | "endSlash" => {}
+            _ => add("", &format!("Unrecognized key: \"{key}\"")),
+        }
     }
 }
 

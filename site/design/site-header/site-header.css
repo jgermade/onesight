@@ -1,0 +1,6 @@
+.bar { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between; padding: 20px var(--side); background: var(--color-tint); color: var(--color-text); }
+.name { display: flex; gap: 10px; align-items: center; color: inherit; font-size: 20px; font-weight: 700; text-decoration: none; }
+.links { display: flex; flex-wrap: wrap; gap: 0 22px; margin-inline: 0; }
+.link { padding: 10px 0; color: inherit; font-weight: 600; text-decoration: none; text-underline-offset: 5px; }
+.link:hover { text-decoration: underline; }
+@media (max-width: 480px) { .links { gap: 0 16px; } .link { font-size: 15px; } }

@@ -1,0 +1,10 @@
+.section { padding: var(--band) var(--side); background: var(--color-tint); color: var(--color-text); }
+.title { margin: 0; font-size: clamp(40px, 6.2vw, 84px); font-weight: 800; letter-spacing: -0.035em; line-height: 1; text-wrap: balance; }
+.ways { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); gap: 40px 64px; margin-top: 44px; }
+.main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }
+.text { max-width: 38em; margin: 0; font-size: 18px; font-weight: 500; }
+.name { margin: 0 0 6px; font-size: 22px; font-weight: 750; line-height: 1.2; }
+.more { margin: 14px 0 0; }
+.link { color: inherit; font-weight: 700; text-underline-offset: 4px; }
+@media (max-width: 820px) { .ways { grid-template-columns: minmax(0, 1fr); } }
+.lead { max-width: 34em; margin: 24px 0 0; font-size: clamp(18px, 1.6vw, 22px); font-weight: 600; line-height: 1.45; }

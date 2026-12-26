@@ -1,0 +1,17 @@
+{
+  "default": {
+    "props": {
+      "id": "cortado",
+      "name": "Cortado",
+      "price": "€1.80",
+      "isNew": true
+    }
+  },
+  "usual": {
+    "props": {
+      "id": "americano",
+      "name": "Americano",
+      "price": "€1.60"
+    }
+  }
+}

@@ -38,7 +38,15 @@
     }
   }
 
-  $: rules = $raw(styleRules(css).filter(({ selector }) => matches(selector)))
+  /** The words of a rich text are not nodes, so their styles are with the ones of their element. */
+  const matchesInside = (selector: string): boolean => {
+    try {
+      return !node.children.some(({ type }) => type === 'element') && element.querySelector(selector) !== null
+    } catch {
+      return false
+    }
+  }
+  $: rules = $raw(styleRules(css).filter(({ selector }) => matches(selector) || matchesInside(selector)))
   $: suggestion = ownSelector(node, root)
   /** The plain look, not the one of a variant or a state. */
   $: plain = $raw(rules.findLast(({ selector, media }) => media === undefined && !/[[:]/.test(selector)))
@@ -55,26 +63,64 @@
     const added = small && !known.some((candidate) => keyOf(candidate) === keyOf(small)) ? [small] : []
     return [...known, ...added, ...[own, ...classesOf(node).slice(1).map((name) => `.${name}`), ...variants].filter((selector) => !taken.has(selector)).map((selector) => ({ selector }))]
   }
-  $: targets = $raw(targetsOf(rules, suggestion, narrow))
+  /** A rule that was written by hand, such as `.card:hover` or `@media (min-width: 900px) .card`. */
+  let written: Target | undefined
+  let isWriting = false
+  const withWritten = (known: Target[], extra: Target | undefined): Target[] => (!extra || known.some((option) => keyOf(option) === keyOf(extra)) ? known : [...known, extra])
+  $: targets = $raw(withWritten(targetsOf(rules, suggestion, narrow), written))
+  /** Selectors of another browser, such as `::-webkit-details-marker`, are not known in this one. */
+  const isSelector = (selector: string): boolean => {
+    try {
+      document.createDocumentFragment().querySelector(selector.replace(/::?-[a-z]+-[\w-]+(?:\([^)]*\))?/g, ''))
+      return true
+    } catch {
+      return false
+    }
+  }
+  /** An animation is written whole: `@keyframes rise { from { opacity: 0 } }`. */
+  const animate = (text: string): boolean => {
+    const parts = /^\s*@keyframes\s+([\w-]+)\s*\{([^]*)\}\s*$/.exec(text)
+    if (!parts) return false
+    const frames = [...parts[2]!.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((frame) =>
+      [frame[1]!.trim(), Object.fromEntries(styleRules(`x { ${frame[2]} }`)[0]?.declarations ?? [])] as const)
+    if (frames.length === 0) return false
+    problem = undefined
+    isWriting = false
+    $emit('change', [{ op: 'setKeyframes', name: parts[1]!, frames: Object.fromEntries(frames) }])
+    return true
+  }
+  const write = (event: Event): void => {
+    if (animate((event.currentTarget as HTMLInputElement).value)) return
+    const parts = /^\s*(?:@media\s+((?:[^().]*\([^()]*\))+)\s*)?(.+?)\s*$/.exec((event.currentTarget as HTMLInputElement).value)
+    const media = parts?.[1]
+    const selector = parts?.[2]
+    if (selector === undefined) return
+    if (!isSelector(selector) || (media !== undefined && matchMedia(media).media === 'not all')) return tellWrong('a rule', (event.currentTarget as HTMLInputElement).value)
+    problem = undefined
+    written = $raw({ selector, ...(media !== undefined && { media: media.trim() }) }) as Target
+    chosen = keyOf(written)
+    isWriting = false
+    $emit('rule', chosen)
+  }
 
-  const isNew = (option: Target): boolean => !(rules as readonly Target[]).includes(option)
+  const isNew = (option: Target): boolean => !styleRules(css).some((known) => keyOf(known) === keyOf(option))
 
   let chosen: string | undefined = rule
   const follow = (key: string | undefined): void => { if (key !== undefined) chosen = key }
   $: follow(rule)
   $: target = $raw(targets.find((candidate) => keyOf(candidate) === chosen) ?? narrow ?? plain ?? { selector: suggestion })
   $: targetKey = keyOf(target)
-  $: current = $raw(rules.find((candidate) => keyOf(candidate) === targetKey))
+  $: current = $raw(styleRules(css).find((candidate) => keyOf(candidate) === targetKey))
   $: affected = rendered.matching(target.selector).length
 
-  $: computedStyle = element.ownerDocument.defaultView!.getComputedStyle(element)
+  $: computedStyle = (element.ownerDocument.defaultView ?? window).getComputedStyle(element)
   /** What the element has now, which is another after each change. */
   const shownOf = (property: string, ..._: readonly unknown[]): string => computedStyle.getPropertyValue(property)
   const offeredNow = (kind: ValueKind | undefined, ..._: readonly unknown[]): readonly Offered[] => (kind ? $raw(offeredFor(kind, tokens, computedStyle)) : [])
 
   const groupsOf = (rule: StyleRule | undefined, ..._: readonly unknown[]): readonly StyleGroup[] => {
     const parent = element.parentElement
-    const outer = parent ? element.ownerDocument.defaultView!.getComputedStyle(parent).display : ''
+    const outer = parent ? (element.ownerDocument.defaultView ?? window).getComputedStyle(parent).display : ''
     const display = rule?.declarations.get('display') ?? computedStyle.display
     return every.filter(({ when }) => {
       if (when === 'flex' || when === 'grid') return display.includes(when)
@@ -115,10 +161,24 @@
     problem = undefined
     const text = value.trim()
     if (text === '' && !current?.declarations.has(property)) return
-    if (text !== '' && !property.startsWith('--') && !CSS.supports(property, text.replace(/\s*!important$/, ''))) return tellWrong(property, text)
+    if (text !== '' && !property.startsWith('-') && !CSS.supports(property, text.replace(/\s*!important$/, ''))) return tellWrong(property, text)
     // The rule goes away with its last declaration: keep pointing at it.
     chosen = targetKey
     saveIn(target, { [property]: text === '' ? null : text })
+  }
+  /** One declaration, or several that were written or pasted together: `color: red; padding: 1rem`. */
+  const add = ([name, value]: [string, string]): void => {
+    const text = name.includes(':') && !name.startsWith('--') || name.includes(';') || /^--[\w-]+\s*:/.test(name) ? name + (value && ` ${value}`) : undefined
+    if (text === undefined) return setStyle(name, value)
+    let declarations: [string, string][] = []
+    try {
+      declarations = [...styleRules(`x { ${text} }`)[0]?.declarations ?? []]
+    } catch { /* It is not CSS. */ }
+    const wrong = declarations.find(([property, value]) => !property.startsWith('-') && !CSS.supports(property, value.replace(/\s*!important$/, '')))
+    if (declarations.length === 0) return tellWrong('declarations', text)
+    if (wrong) return tellWrong(...wrong)
+    chosen = targetKey
+    saveIn(target, Object.fromEntries(declarations))
   }
   /** For the drawing: where the value is now, unless the user chose a rule. Another one could win. */
   const ruleFor = (kind: 'margin' | 'padding') => {
@@ -141,6 +201,11 @@
       <option :each="option in targets" :key="keyOf(option)" :value="keyOf(option)">{{ keyOf(option) }}{{ isNew(option) ? ' (new)' : '' }}</option>
     </select>
   </div>
+  <input
+    :if="isWriting" class="own-rule" aria-label="Another rule" placeholder=".card:hover" title=".card:hover, @media (min-width: 900px) .card, or @keyframes rise { from { opacity: 0 } }" autocomplete="off" spellcheck="false"
+    @change="write" @keydown="$event.key === 'Escape' && ($event.stopPropagation(), isWriting = false)"
+  >
+  <button :if="!isWriting" type="button" class="action" @click="isWriting = true">Another rule…</button>
   <p :if="affected > 1" class="hint">Changes {{ affected }} nodes.</p>
   <button :if="isPlain || isShared" type="button" class="action" @click="$emit('alone')">Add a class to style it alone</button>
   <p :if="problem" class="problem" role="alert">{{ problem }}</p>
@@ -169,5 +234,6 @@
     <ValueField :label="declaration[0]" :now="declaration[1]" @commit="setStyle(declaration[0], $event.detail)" />
     <button type="button" :aria-label="`Remove ${declaration[0]}`" @click="setStyle(declaration[0], '')">×</button>
   </div>
-  <AddPair title="Add style" @add="setStyle($event.detail[0], $event.detail[1])" />
+  <p class="hint">Or several: color: red; padding: 1rem</p>
+  <AddPair title="Add style" @add="add($event.detail)" />
 </section>

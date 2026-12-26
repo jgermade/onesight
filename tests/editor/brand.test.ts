@@ -44,6 +44,30 @@ it('is created, and takes values and components of the project', async () => {
   await panel().getByText('is of the brand.').waitFor()
 })
 
+it('takes a new component, for all of its apps', async () => {
+  await open('app-button')
+  await page.getByRole('button', { name: 'New', exact: true }).click()
+  expect(await page.getByLabel('For all the apps of').count()).toBe(0)
+  await page.keyboard.press('Escape')
+  await panel().getByRole('button', { name: 'Create a brand' }).click()
+  await page.keyboard.type('Acme')
+  await page.keyboard.press('Enter')
+  await panel().getByRole('heading', { name: 'Acme' }).waitFor()
+
+  const form = page.getByRole('form', { name: 'New component' })
+  if (!(await form.count())) await page.getByRole('button', { name: 'New', exact: true }).click()
+  await form.getByLabel('Name').fill('Company badge')
+  await form.getByLabel('For all the apps of Acme').check()
+  await form.getByRole('button', { name: 'Create' }).click()
+  await page.locator('.component[aria-current="true"]', { hasText: 'company-badge' }).waitFor()
+  expect(await file('brands/acme/company-badge/company-badge.html')).toContain('component="company-badge"')
+  // The color of the app is not one of the brand, so it does not start with it.
+  await expect(file('company-badge/company-badge.html')).rejects.toThrow()
+  expect(await file('brands/acme/company-badge/company-badge.css')).toBe('')
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect.poll(() => file('brands/acme/company-badge/company-badge.html').catch(() => 'gone')).toBe('gone')
+})
+
 it('has logos, which go to the site when they are used', async () => {
   await mkdir(join(directory, 'public'))
   await writeFile(join(directory, 'onesight.json'), '{ "public": "public" }')

@@ -133,6 +133,7 @@ impl Calls {
                         &given.get::<String>(1).unwrap_or_default(),
                         given.get::<Option<String>>(2).unwrap_or_default().as_deref(),
                         &operations,
+                        given.get(4).unwrap_or_default(),
                     )
                 })?
             }
@@ -265,13 +266,13 @@ fn with_file(mut value: Value, file: &Path) -> Value {
 }
 
 fn write_layer(layer: &Layer) -> Value {
-    json!({ "types": layer.types, "tokens": layer.tokens, "components": layer.components })
+    json!({ "types": layer.types, "tokens": layer.tokens, "views": layer.views, "components": layer.components })
 }
 
 fn read_layer(value: &Value) -> Called<Layer> {
     let components: IndexMap<String, ComponentSource> = serde_json::from_value(value["components"].clone())?;
     let text = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
-    Ok(Layer { types: text("types"), tokens: text("tokens"), components })
+    Ok(Layer { types: text("types"), tokens: text("tokens"), views: text("views"), components })
 }
 
 fn write_brand(brand: &Brand) -> Value {

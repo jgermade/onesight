@@ -11,6 +11,7 @@ attribute are the same name.
 components/
 ├── tokens.css                  shared design tokens (CSS custom properties)
 ├── types.ts                    shared data types
+├── views.json                  what the views do, if there are any
 └── user-list/
     ├── user-list.html
     ├── user-list.css
@@ -47,6 +48,50 @@ components/
 - `<script>`, `<style>`, inline `style` and native `on…` attributes are errors, and so are
   `ref`, `v-*` and `data-c-*`, which the exported code uses.
 - `<textarea>` has no content; its text is the `value` attribute.
+
+## Views
+
+A view is a whole screen: a page of a web, or a screen of an application. It is written as a component, with `view` instead of `component`:
+
+```html
+<template view="users" props="users: User[]; isMenuOpen: boolean">
+  <app-layout isOpen="{isMenuOpen}" on-menu="toggleMenu()">
+    <user-list title="Team" users="{users}" on-select="open($value)"></user-list>
+  </app-layout>
+</template>
+```
+
+- Its name is kebab-case and needs no hyphen. A view and a component cannot have the same one. `fragment`, `images` and `public` are not names of views.
+- Its root can be an instance. What several views share, such as a header, is a component with a slot.
+- Nothing contains a view, so it has no slots. Its fixtures are its states.
+- Views are of an app. A brand has none.
+
+What its events do is not in the template. It is in `views.json`:
+
+```json
+{
+  "start": "users",
+  "views": {
+    "users": {
+      "title": "Team",
+      "state": { "isMenuOpen": false },
+      "on": { "open": { "go": "user-detail", "with": { "id": "$value" } }, "toggleMenu": { "toggle": "isMenuOpen" } }
+    },
+    "user-detail": { "path": "/team/{id}", "params": ["id"] }
+  }
+}
+```
+
+- `params` are the props that who goes to the view gives, and `state` the ones that events change, with their first value. The other props are data of the user's code.
+- An event goes to a view (`go`, with its params in `with`), changes a boolean of the state (`toggle`) or gives a value to it (`set` and `to`). `$value` is the argument of the
+  event, and is the whole value. An event that is not in `on` is for the user's code.
+- `path` is optional. Each part between its slashes is a text or a param. A param that is not in it has to be optional.
+  In a site with languages it can be one for each: `{ "es": "/equipo", "en": "/team" }`. The others, such as the map, use the one of the first language.
+- `title` and `description` are what a page says of itself. Each one is a text, or one of the texts of the site: `{ "$content": "pages/team.yml#page.title" }`.
+- A link to a view is `<a view="user-detail" with-id="{user.id}">`, without `href`. Each `with-<param>` is a text or an expression alone. It can be in any component of an app,
+  and in none of a brand. It is exported as a normal address: the `path` of the view with its params, `/` for the first one, or its name. What is not in the path goes in the query.
+- Views, events, params, state and their types are checked. All of it is optional: the exported components do not have it.
+- Two examples have a meaning in an exported application: `loading`, which is shown while the data is not there, and `error`.
 
 ## Props
 
@@ -169,6 +214,12 @@ second `if` with the negated condition.
 - `$value` is the current value of an `input`, `textarea` or `select`, and `$checked`
   the state of an `input`. They are valid only as an event argument.
 - `on-submit` always prevents the native submission. There are no modifiers.
+- `on-escape` and `on-outside` are not events of the browser. They say that the Escape
+  key was pressed anywhere, or that there was a click out of the element, and only
+  while the element is seen. They close a menu, whose button can be out of it:
+  `<nav hidden="{!isOpen}" on-escape="close()" on-outside="close()">`, with
+  `"close": { "set": "isOpen", "to": false }`. The button closes it too, and does not open it
+  again. They need `set` and not `toggle`, because both can happen at once. On an instance they are events of its component.
 - Event names are camelCase. The payload type is inferred; two elements emitting the
   same event must agree on it.
 
@@ -194,7 +245,7 @@ A tag with a hyphen is an instance of the component with that name.
 - Slot content is evaluated in the scope of the component that writes it, and is
   styled by that component's CSS.
 - An unknown component, or a cycle between components, is an error. An instance
-  cannot be the root element.
+  cannot be the root element, except in a view.
 
 ## Whitespace
 
@@ -290,8 +341,9 @@ Known differences that remain. The first three are reported as warnings on expor
 
 - **jq79:** links in a `RichText` or a `RichBlocks` lose `target`, and their `rel` is `noopener noreferrer`.
 - **jq79:** it leaves out the `<dl>` of a `RichBlocks`, with its content. Reported on export.
-- **Astro:** the output is HTML without JavaScript, so nothing listens to the events of a
-  component. Reported on export. A script of the page can listen to the elements.
+- **Astro:** exported as components, the output is HTML without JavaScript, so nothing listens to
+  their events. Reported on export. A script of the page can listen to the elements. In a whole web, the
+  events and the state of the views work, with a small script: see `STACK.md`.
 - **Astro:** the value of a `<select>` only chooses an `<option>` with a value that is written
   in the same component. Reported on export.
 

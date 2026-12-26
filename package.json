@@ -15,7 +15,8 @@
     "core": "rust/build.sh",
     "check": "npm run check --workspaces && tsc -p tests/tsconfig.json",
     "test": "vitest run",
-    "build": "npm run build --workspaces --if-present"
+    "build": "npm run build --workspaces --if-present",
+    "site": "cargo run --quiet --manifest-path rust/Cargo.toml -p onesight-server -- site/design --export && astro build --root site"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
@@ -34,6 +35,7 @@
     "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "vue": "^3.5.48",
+    "vue-router": "^5.7.7",
     "yaml": "^2.9.1"
   }
 }

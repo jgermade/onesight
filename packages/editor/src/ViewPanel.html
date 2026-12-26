@@ -1,0 +1,172 @@
+<!-- What a view is in its app: its title and address, where its props come from and what its events do. -->
+<script :setup="{ project, view, wanted, source, language }: Props" lang="ts">
+  import type { CompiledProject, Operation, ProjectSource, Prop, ViewAction, Words } from '@onesight/core'
+
+  interface Props {
+    project: CompiledProject
+    source: ProjectSource
+    /** The one of the canvas. */
+    language: string | undefined
+    view: string
+    /** A connection that was started in the map, and needs something. */
+    wanted: { event: string; action: ViewAction } | undefined
+  }
+  type Origin = 'data' | 'param' | 'state'
+
+  const ActionField = await import('./ActionField.html')
+  const AppIcon = await import('./AppIcon.html')
+  const ValueField = await import('./ValueField.html')
+  const WordsField = await import('./WordsField.html')
+  const { textsOf } = await import('./data')
+  const { layoutsOf, putInside, takeOut } = await import('./layout')
+  const { layoutItems } = await import('./palette')
+  const { connect, firstValue, freeName, printType, settingsOf, usesProp, valueOf } = await import('./flow')
+
+  $: model = $raw(project.components.get(view))
+  $: settings = $raw(settingsOf(project, view))
+  $: texts = $raw(textsOf(source, language).filter(({ kind }) => kind === 'text'))
+  $: languages = $raw(source.content?.languages ?? [])
+  $: flow = $raw(project.flow.find((item) => item.view === view))
+  $: events = $raw([...model?.events.keys() ?? []])
+
+  $: around = $raw(layoutsOf(source, project, view))
+  $: layouts = $raw(layoutItems(source, project, view).map(({ tag }) => tag).filter((tag) => !around.some(({ name }) => name === tag)))
+  let chosenLayout = ''
+  const enterLayout = (name: string): void => {
+    chosenLayout = name
+    change(...putInside(source, project, view, name))
+    // It is shown above when it is there.
+    void $tick().then(() => { chosenLayout = '' })
+  }
+
+  const change = (...ops: Operation[]): void => { $emit('change', ops) }
+  /** For what starts from the settings that there are, which may be about to change. */
+  const changeFrom = (ops: (project: CompiledProject) => Operation[]): void => { $emit('change', ops) }
+  /** An empty address in every language takes it away. */
+  const setAddress = (path: string | Record<string, string> | null): void => change({ op: 'setView', settings: { path } })
+  const pathIn = (language: string): string => (typeof settings.path === 'object' ? settings.path[language] ?? '' : '')
+  const setPathIn = (language: string, typed: string): void => {
+    if (typed) setAddress({ ...settings.path as Record<string, string>, [language]: typed })
+  }
+  const splitAddress = (): void => {
+    const now = typeof settings.path === 'string' ? settings.path : flow?.address ?? '/'
+    setAddress(Object.fromEntries(languages.map((name) => [name, now])))
+  }
+  const connectTo = (event: string, action: ViewAction | undefined): void => changeFrom((now) => [connect(now, view, event, action)])
+  const setWords = (what: 'title' | 'description', words: Words | null): void => change({ op: 'setView', settings: { [what]: words } })
+  const originOf = ({ name }: Prop): Origin => (settings.params?.includes(name) ? 'param' : Object.hasOwn(settings.state ?? {}, name) ? 'state' : 'data')
+  /** The settings with a prop that comes from another place. */
+  const withOrigin = (project: CompiledProject, name: string, origin: Origin, first: unknown): Operation => {
+    const settings = settingsOf(project, view)
+    const { [name]: _, ...state } = settings.state ?? {}
+    const params = (settings.params ?? []).filter((other) => other !== name)
+    return { op: 'setView', settings: { params: origin === 'param' ? [...params, name] : params, state: origin === 'state' ? { ...state, [name]: first } : state } }
+  }
+  const setOrigin = (prop: Prop, origin: string): void => changeFrom((now) => [withOrigin(now, prop.name, origin as Origin, firstValue(prop.type))])
+  const setFirst = (prop: Prop, typed: string): void => {
+    const value = valueOf(prop.type, typed)
+    if (value !== undefined) changeFrom((now) => [withOrigin(now, prop.name, 'state', value)])
+  }
+  /** Only what can start with a plain value changes with an event alone. */
+  const canChange = (prop: Prop): boolean => firstValue(prop.type) !== undefined
+  const canBeGiven = (prop: Prop): boolean => ['string', 'number', 'union'].includes(prop.type.kind)
+
+  /** The same check as a name in braces, or in what follows them. */
+  const isUsed = ({ name }: Prop): boolean => usesProp(source.components[view]?.html ?? '', name)
+  /** What only goes to a layout: it is the same in every view, so it is out of the way. */
+  const isOfLayout = (prop: Prop): boolean => {
+    const html = source.components[view]?.html ?? ''
+    const own = html.replace(/<template\b[^>]*>/, '').replace(/<([\w-]+)\b[^>]*>/g, (tag, name: string) => (around.some((one) => one.name === name) ? '' : tag))
+    return around.length > 0 && originOf(prop) === 'data' && prop.type.kind !== 'boolean' && isUsed(prop) && !usesProp(own, prop.name)
+  }
+  $: needed = $raw((model?.props ?? []).filter((prop) => !isOfLayout(prop)))
+  $: given = $raw((model?.props ?? []).filter(isOfLayout))
+  const KINDS = [{ name: 'Text', type: 'string' }, { name: 'Number', type: 'number' }, { name: 'Yes or no', type: 'boolean' }] as const
+  let isAdding = false
+  let added = { name: '', type: 'string', origin: 'param' }
+  const add = (): void => {
+    const words = added.name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean)
+    const typed = words.map((word, index) => (index === 0 ? word.charAt(0).toLowerCase() : word.charAt(0).toUpperCase()) + word.slice(1)).join('').replace(/^\d+/, '')
+    if (typed === '') return
+    const name = freeName(typed, model?.props.map((prop) => prop.name) ?? [])
+    const fixture = added.type === 'number' ? 1 : added.type === 'boolean' ? false : added.name.trim()
+    const origin = added.type === 'boolean' && added.origin === 'param' ? 'state' : added.origin as Origin
+    const { type } = added
+    const first = type === 'string' ? '' : type === 'number' ? 0 : false
+    changeFrom((now) => [{ op: 'addProp', name, type, fixture }, ...(origin === 'data' ? [] : [withOrigin(now, name, origin, first)])])
+    isAdding = false
+    added = { name: '', type: 'string', origin: 'param' }
+  }
+</script>
+
+<div class="view-panel">
+  <header><AppIcon name="page" /><h2>{{ view }}</h2><slot></slot></header>
+  <section class="group">
+    <WordsField label="Title" :words="settings.title" :texts="texts" placeholder="Team" @change="setWords('title', $event.detail)" />
+    <WordsField label="Description" :words="settings.description" :texts="texts" placeholder="For search engines" @change="setWords('description', $event.detail)" />
+    <ValueField :if="typeof settings.path !== 'object'" label="Address" :now="settings.path ?? ''" :placeholder="flow?.address" @commit="setAddress($event.detail.trim() || null)" />
+    <button
+      :if="languages.length > 1 && typeof settings.path !== 'object'" type="button" class="more"
+      @click="splitAddress()"
+    >One address for each language</button>
+    <ValueField :each="name in typeof settings.path === 'object' ? languages : []" :key="name" :label="`Address, ${name}`" :now="pathIn(name)" @commit="setPathIn(name, $event.detail.trim())" />
+    <button :if="typeof settings.path === 'object'" type="button" class="more" @click="setAddress(pathIn(languages[0] ?? ''))">The same address in all</button>
+    <div :if="layouts.length > 0 || around.length > 0" class="value insides"><span>Inside</span>
+      <ul :if="around.length > 0" aria-label="What it is inside">
+        <li :each="one, index in around" :key="`${index} ${one.name}`"><AppIcon name="nestable" /><span>{{ one.name }}</span>
+          <button :if="one.canLeave" type="button" class="remove" :aria-label="`Take it out of ${one.name}`" title="What is inside stays" @click="change(...takeOut(index))">×</button>
+        </li>
+      </ul>
+      <select :if="layouts.length > 0" aria-label="Put it inside" :value="chosenLayout" @change="enterLayout($event.target.value)">
+        <option value="">{{ around.length > 0 ? 'Put all inside…' : 'Nothing' }}</option>
+        <option :each="name in layouts" :key="name">{{ name }}</option>
+      </select>
+    </div>
+    <p :if="project.views.start === view" class="hint">It is the first one that the app shows.</p>
+    <p :if="flow && !flow.isReached" class="hint">Nothing takes here from the first view.</p>
+  </section>
+  <section class="group" aria-label="Events">
+    <h3>What happens</h3>
+    <ActionField
+      :each="event in events" :key="event" :project="project" :view="view" :event="event" :wanted="wanted?.event === event ? wanted.action : undefined"
+      @change="connectTo(event, $event.detail ?? undefined)"
+    />
+    <p :if="events.length === 0" class="hint">Nothing in it emits an event yet. Open it, select a button and choose where it goes.</p>
+  </section>
+  <section class="group" aria-label="Properties">
+    <div class="title"><h3>What it needs</h3><button type="button" :aria-expanded="isAdding" @click="isAdding = !isAdding">Add</button></div>
+    <form :if="isAdding" class="variant" aria-label="New property" @submit.prevent="add">
+      <label>Name <input :value="added.name" autocomplete="off" spellcheck="false" placeholder="id" @input="added.name = $event.target.value"></label>
+      <label>Kind
+        <select :value="added.type" @change="added.type = $event.target.value"><option :each="kind in KINDS" :key="kind.type" :value="kind.type">{{ kind.name }}</option></select>
+      </label>
+      <label>From
+        <select :value="added.origin" @change="added.origin = $event.target.value">
+          <option :if="added.type !== 'boolean'" value="param">Who goes to it</option><option value="state">Changes in it</option><option value="data">Your data</option>
+        </select>
+      </label>
+      <button type="submit" class="action">Add</button>
+    </form>
+    <div :each="prop in needed" :key="prop.name" class="origin">
+      <label class="value" :title="printType(prop.type)"><span>{{ prop.name }}</span>
+        <select :value="originOf(prop)" :aria-label="`Where ${prop.name} comes from`" @change="setOrigin(prop, $event.target.value)">
+          <option value="data">Your data</option>
+          <option :if="canBeGiven(prop) || originOf(prop) === 'param'" value="param">Who goes to it</option>
+          <option :if="canChange(prop) || originOf(prop) === 'state'" value="state">Changes in it</option>
+        </select>
+        <button :if="!isUsed(prop)" type="button" class="remove" :aria-label="`Remove ${prop.name}`" title="Nothing in the view uses it" @click="change({ op: 'removeProp', name: prop.name })">×</button>
+      </label>
+      <label :if="originOf(prop) === 'state' && canChange(prop)" class="value given"><span>Starts as</span>
+        <select :if="prop.type.kind === 'boolean' || prop.type.kind === 'union'" :value="String(settings.state?.[prop.name])" :aria-label="`${prop.name} starts as`" @change="setFirst(prop, $event.target.value)">
+          <option :each="value in prop.type.kind === 'union' ? prop.type.values : ['true', 'false']" :key="value" :value="value">{{ prop.type.kind === 'union' ? value : value === 'true' ? 'yes' : 'no' }}</option>
+        </select>
+        <input :else :value="String(settings.state?.[prop.name] ?? '')" :aria-label="`${prop.name} starts as`" autocomplete="off" @change="setFirst(prop, $event.target.value)">
+      </label>
+    </div>
+    <details :if="given.length > 0" class="of-layout">
+      <summary>{{ given.length }} more for {{ around.map(({ name }) => name).join(' and ') }}</summary>
+      <p class="hint">{{ given.map(({ name }) => name).join(', ') }}. The code of all the views can give them once: see Integration.</p>
+    </details>
+    <p :if="model?.props.length === 0 && !isAdding" class="hint">Nothing. A component that needs data brings it when it is inserted.</p>
+  </section>
+</div>

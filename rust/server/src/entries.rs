@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 
-use onesight_core::validate::is_component_name;
+use onesight_core::validate::is_view_name;
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
@@ -111,14 +111,14 @@ fn look(directory: &Path, root: &Path, project: &str, depth: usize, found: &mut 
     Ok(())
 }
 
-/// The exported code has the same files: only the ones of the format say `<template component>`.
+/// The exported code has the same files: only the ones of the format say `<template component>` or `<template view>`.
 pub fn components_in<'a>(directory: &Path, names: impl Iterator<Item = &'a str>) -> Vec<String> {
-    static START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<template\s[^>]*\bcomponent="([^"]*)""#).expect("the pattern is written here"));
+    static START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<template\s[^>]*\b(?:component|view)="([^"]*)""#).expect("the pattern is written here"));
     let is_component = |name: &&str| {
         let html = read_optional(&directory.join(name).join(format!("{name}.html"))).ok().flatten().unwrap_or_default();
         START.captures_iter(&html).any(|found| found[1] == **name)
     };
-    names.filter(|name| is_component_name(name)).filter(is_component).map(String::from).collect()
+    names.filter(|name| is_view_name(name)).filter(is_component).map(String::from).collect()
 }
 
 fn last_change(directory: &Path, components: &[String]) -> u64 {

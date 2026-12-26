@@ -13,6 +13,7 @@ pub mod first_screen;
 pub mod home;
 pub mod http;
 pub mod images;
+pub mod integration;
 pub mod local;
 pub mod mcp;
 pub mod names;

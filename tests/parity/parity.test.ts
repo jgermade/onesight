@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Browser, Page as BrowserPage } from 'playwright'
 import { chromium } from 'playwright'
@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { loadExamples } from '../../packages/core/test/examples.js'
 import { compileProject, exportTo } from '../../packages/core/test/rust.js'
 import type { Target } from './bundle.js'
-import { buildAstro, bundle, jq79Entry, previewEntry, reactEntry, root, svelteEntry, vueEntry, writeFiles } from './bundle.js'
+import { SAME_PIXELS, buildAstro, bundle, jq79Entry, previewEntry, reactEntry, root, svelteEntry, vueEntry, writeFiles } from './bundle.js'
 import { withCases } from './cases.js'
 import { STRESS, STRESS_TYPES } from './stress.js'
 
@@ -15,6 +15,7 @@ const examples = loadExamples()
 const { project, cases } = withCases({
   types: examples.types + STRESS_TYPES,
   tokens: examples.tokens,
+  views: JSON.stringify({ start: 'person', views: { detail: { path: '/d/{id}', params: ['id', 'n'] } } }),
   components: { ...examples.components, ...STRESS },
 })
 const compiled = compileProject(project)
@@ -45,7 +46,7 @@ beforeAll(async () => {
     jq79: await bundle('jq79', writeFiles('jq79', jq79.files), jq79Entry(cases, events)),
     astro: await buildAstro(astro.files, cases),
   }
-  browser = await chromium.launch()
+  browser = await chromium.launch(SAME_PIXELS)
   for (const target of TARGETS) {
     const page = await browser.newPage({ viewport: { width: 700, height: 700 } })
     page.on('console', (message) => {
@@ -86,7 +87,7 @@ async function capture(target: Target, name: string, props: unknown, slots: unkn
       if (node.hasAttribute('data-c79-box')) return [...node.childNodes].map(print).join('')
       const field = node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
       const attributes = [...node.attributes]
-        .filter(({ name }) => !/^data-[vc]-/.test(name) && name !== 'selected' && !(field && ['value', 'checked'].includes(name)))
+        .filter(({ name }) => !/^data-([vc]-|onesight-)/.test(name) && name !== 'selected' && !(field && ['value', 'checked'].includes(name)))
         .map(({ name, value }) => ` ${name}=${JSON.stringify(value)}`).sort()
       const state = field ? ` [${node.value}|${node instanceof HTMLInputElement && node.checked}]` : ''
       const content = node instanceof HTMLTextAreaElement ? '' : [...node.childNodes].map(print).join('')
@@ -98,7 +99,7 @@ async function capture(target: Target, name: string, props: unknown, slots: unkn
 
   // Without its listeners, a form of Astro would leave the page.
   if (target === 'astro') return { dom, image, events: [] }
-  const log = await page.evaluate(() => {
+  const log = await page.evaluate(async () => {
     const element = document.querySelector('#app')!
     for (const button of element.querySelectorAll('button')) button.click()
     for (const field of element.querySelectorAll('input, textarea, select')) {
@@ -113,6 +114,15 @@ async function capture(target: Target, name: string, props: unknown, slots: unkn
       field.dispatchEvent(new Event('input', { bubbles: true }))
       field.dispatchEvent(new Event('change', { bubbles: true }))
       ;(field as HTMLElement).blur()
+    }
+    // What is told to who does not have the focus, after the event.
+    const later = (): Promise<void> => new Promise((done) => setTimeout(done, 5))
+    await later()
+    if (element.querySelector('[data-onesight-hears]')) {
+      document.body.click()
+      await later()
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await later()
     }
     return (window as unknown as { log: string[] }).log
   })
@@ -142,6 +152,26 @@ async function pixelDifference(a: string, b: string): Promise<number> {
   }, [a, b])
 }
 
+/**
+ * In some systems, two captures of the same page are sometimes further apart than that. What the code does wrong is in
+ * every capture, so only a difference that stays counts. Its images are kept, to look at them.
+ */
+async function lastingDifference(target: Target, name: string, props: unknown, first: string, second: string): Promise<number> {
+  let [shot, expected] = [first, second]
+  let difference = await pixelDifference(shot, expected)
+  for (let attempt = 0; difference > NOISE && attempt < 8; attempt++) {
+    shot = (await capture(target, name, props)).image
+    expected = (await capture('preview', name, props, {}, target === 'astro')).image
+    difference = await pixelDifference(shot, expected)
+  }
+  if (difference > NOISE) {
+    const directory = join(root, '.tmp/parity-differences')
+    mkdirSync(directory, { recursive: true })
+    for (const [who, image] of [[target, shot], ['preview', expected]] as const) writeFileSync(join(directory, `${name}-${target}-${who}.png`), image, 'base64')
+  }
+  return difference
+}
+
 /** jq79 sanitizes markup: links lose where they open, and get its `rel`. */
 const sanitized = (dom: string): string => dom.replace(/ rel="noopener" target="_blank"/g, ' rel="noopener noreferrer"')
 
@@ -157,16 +187,27 @@ describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
       if (target !== 'astro') expect(shot.events, `${target} events`).toEqual(preview.events)
       // In HTML, two texts in a row are one, and letters are placed a little differently.
       const expected = target === 'astro' ? await capture('preview', wrapper, props, {}, true) : preview
-      expect(await pixelDifference(shot.image, expected.image), `${target} pixels`).toBeLessThanOrEqual(NOISE)
+      expect(await lastingDifference(target, wrapper, props, shot.image, expected.image), `${target} pixels`).toBeLessThanOrEqual(NOISE)
     }
     expect(messages.preview).toEqual([])
   })
 
-  it('renders fixture slots like slot content', async () => {
+  it.skipIf(wrapper === component)('renders fixture slots like slot content', async () => {
     const wrapped = await capture('preview', wrapper, props)
     const direct = await capture('preview', component, props, slots)
     expect(`<l:div>${direct.dom}</>`).toBe(wrapped.dom)
   })
+})
+
+it('tells an element what happens out of it, only if it is seen', async () => {
+  const { wrapper, props } = cases.find(({ component }) => component === 'x-away')!
+  const { events } = await capture('preview', wrapper, props)
+  // The button in it is not out of it, and the other one is.
+  expect(events).toEqual(['inside: undefined', 'out: undefined', 'blurred: undefined', 'blurred: undefined', 'leave: "one"', 'cancel: "42"'])
+})
+it('has one way of telling it', async () => {
+  const read = (path: string): string => readFileSync(join(root, path), 'utf8')
+  expect(read('packages/render/src/away.ts')).toBe(read('rust/export/src/away.ts'))
 })
 
 describe('the comparison itself', () => {

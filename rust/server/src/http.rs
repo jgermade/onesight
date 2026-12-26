@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use axum::body::{Body, Bytes};
 use axum::http::{Method, Response};
-use onesight_core::validate::is_component_name;
+use onesight_core::validate::is_view_name;
+use onesight_export::Target;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::net::TcpListener;
@@ -21,6 +22,7 @@ use crate::exports::export_to_site;
 use crate::files::{load_layers, load_project, read_brand_name};
 use crate::findings::problems_in;
 use crate::images::{ImageError, list_brand_images, list_images, save_brand_image, save_image};
+use crate::integration::{EXPORTS, exports_of};
 use crate::local::{
     Access, Answer, Events, MAX_BODY, Request, Running, Service, beat, body_of, json_of, not_found, read_json, refused, send, send_asset, send_error,
     send_json, send_text, serve,
@@ -34,7 +36,7 @@ use crate::site::{Site, load_site};
 use crate::tools::{Examples, Tools, examples_of, read_operations, read_scalar};
 use crate::values::{VALUES, ValueChange, known_values};
 use crate::watch::{Watch, watch_components};
-use crate::workspace::{Direction, Failure, ItemChange, Outcome, Reason, Session, TextChange, Workspace, revision_of};
+use crate::workspace::{Direction, Failure, ItemChange, Outcome, Reason, Session, TextChange, Workspace, revision_in};
 
 /// What every server of this program shares.
 #[derive(Clone)]
@@ -81,6 +83,9 @@ pub async fn start_http(directory: &Path, listener: TcpListener, options: Option
 #[derive(Deserialize)]
 struct ChangeBody {
     component: String,
+    /// Creates it in the brand.
+    #[serde(default)]
+    brand: bool,
     #[serde(default)]
     revision: Option<String>,
     ops: Value,
@@ -125,6 +130,20 @@ enum BrandBody {
 }
 
 #[derive(Deserialize)]
+struct ExportBody {
+    target: Target,
+    /// Without them, it is not exported any more.
+    settings: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct CodeBody {
+    target: Target,
+    /// Without one, the code is for all the views.
+    view: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct CheckBody {
     component: String,
     width: u32,
@@ -138,7 +157,7 @@ fn is_long(text: &str, limit: usize) -> bool {
 /// What has a name is looked for in the texts.
 fn is_name(kind: NamedKind, name: &str) -> bool {
     match kind {
-        NamedKind::Component => is_component_name(name),
+        NamedKind::Component => is_view_name(name),
         NamedKind::Value => name.strip_prefix("--").is_some_and(|name| {
             name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         }),
@@ -224,7 +243,8 @@ impl Editor {
         let is_brand = brand_name.is_some();
         let name = brand_name.map_or_else(|| name_of(session.directory), Ok)?;
         let (undo, redo) = session.next_steps();
-        let revisions: HashMap<&String, String> = layers.project.components.iter().map(|(name, source)| (name, revision_of(source))).collect();
+        let revisions: HashMap<&String, String> =
+            layers.project.components.keys().filter_map(|name| Some((name, revision_in(&layers.project, name)?))).collect();
         let state = json!({
             "project": layers.project,
             "revisions": revisions,
@@ -245,6 +265,7 @@ impl Editor {
                 let site = self.site()?;
                 send_json(200, &[list_brand_images(&site)?, list_images(site.public_directory.as_deref())?].concat())
             }
+            "/api/exports" => send_json(200, &exports_of(self.workspace.enter().directory)?),
             "/api/brands" => send_json(200, &find_brands(&self.directory)?),
             "/api/uses" => {
                 let kind = match request.query("kind").as_deref() {
@@ -301,9 +322,9 @@ impl Editor {
             }
             "/api/check" => self.check(&read_json(request)?),
             "/api/ops" => {
-                let ChangeBody { component, revision, ops } = read_json(request)?;
+                let ChangeBody { component, brand, revision, ops } = read_json(request)?;
                 let operations = read_operations(ops).map_err(|error| refused(400, &error))?;
-                self.save(&component, |session| session.apply_change(&component, revision.as_deref(), &operations))
+                self.save(&component, |session| session.apply_change(&component, revision.as_deref(), &operations, brand))
             }
             "/api/text" => {
                 let TextsBody { component, mut changes } = read_json(request)?;
@@ -330,6 +351,17 @@ impl Editor {
                 })
             }
             "/api/brand" => self.change_brand(&read_json(request)?),
+            "/api/export" => {
+                let ExportBody { target, settings } = read_json(request)?;
+                self.save(EXPORTS, |session| session.set_export(target, settings.as_ref()))
+            }
+            "/api/code" => {
+                let CodeBody { target, view } = read_json(request)?;
+                match self.workspace.enter().begin_code(target, view.as_deref())? {
+                    Ok(file) => send_json(200, &json!({ "file": file })),
+                    Err(problem) => send_error(422, &problem),
+                }
+            }
             "/api/name" => {
                 let change: NameChange = read_json(request)?;
                 if !is_name(change.kind(), change.name()) {

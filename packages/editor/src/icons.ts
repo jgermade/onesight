@@ -32,6 +32,13 @@ export const ICONS = {
   size: 'M2.5 5.5v5M13.5 5.5v5M2.5 8h11M5 6L3 8l2 2M11 6l2 2-2 2',
   palette: 'M8 1.8c-3.6 0-6.2 2.7-6.2 6.2S4.4 14.2 8 14.2c1.3 0 1.5-.9 1.1-1.7-.5-1.1.2-2.1 1.4-2.1h1.4c1.5 0 2.3-1 2.3-2.6C14.2 4.3 11.5 1.8 8 1.8zM5 8.2h.01M6.5 5.2h.01M9.9 5h.01',
   component: 'M8 1.8 14.2 8 8 14.2 1.8 8z',
+  nestable: 'M8 1.8 14.2 8 8 14.2 1.8 8zM8 5.6v4.8M5.6 8h4.8',
+  collapse: 'M2.5 2.5h11v11h-11zM6 2.5v11M11 6 9 8l2 2',
+  expand: 'M2.5 2.5h11v11h-11zM6 2.5v11M9 6l2 2-2 2',
+  play: 'M4.5 2.5v11l9-5.5z',
+  flag: 'M3.5 14.5v-13M3.5 2.5h9l-2.2 3 2.2 3h-9',
+  integration: 'M5 4 1.5 8 5 12M11 4l3.5 4L11 12M9.2 3 6.8 13',
+  structure: 'M5.5 1.5h5v4h-5zM1.5 10.5h5v4h-5zM9.5 10.5h5v4h-5zM8 5.5V8M4 10.5V8h8v2.5',
   page: 'M4 1.5h5.5L12.5 4.5v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1zM9.3 1.7v3h3',
   control: 'M6 2.5c-3 0-1 5-3.2 5.5C5 8.5 3 13.5 6 13.5M10 2.5c3 0 1 5 3.2 5.5C11 8.5 13 13.5 10 13.5',
   slot: 'M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3',
@@ -47,12 +54,13 @@ const TAGS: Readonly<Record<string, IconName>> = {
   h1: 'heading', h2: 'heading', h3: 'heading', h4: 'heading', h5: 'heading', h6: 'heading',
   p: 'text', span: 'text', strong: 'text', em: 'text', small: 'text', blockquote: 'text', figcaption: 'text', time: 'text',
   button: 'button', a: 'link', ul: 'list', ol: 'list', dl: 'list', table: 'list',
-  label: 'field', input: 'field', select: 'field', textarea: 'field', form: 'field',
-  img: 'image', picture: 'image', video: 'image', svg: 'image', figure: 'image',
+  label: 'field', input: 'field', select: 'field', br: 'text', textarea: 'field', form: 'field',
+  slot: 'slot', img: 'image', picture: 'image', video: 'image', svg: 'image', figure: 'image',
 }
 export const iconOfTag = (tag: string): IconName => (tag.includes('-') ? 'component' : TAGS[tag] ?? 'box')
 
-export function iconOfRow({ kind, name }: Pick<Row, 'kind' | 'name'>): IconName {
+/** `isNestable` is whether other elements go inside it, if it is a component. */
+export function iconOfRow({ kind, name }: Pick<Row, 'kind' | 'name'>, isNestable = false): IconName {
   if (kind === 'element') return iconOfTag(name)
-  return kind === 'instance' ? 'component' : kind
+  return kind === 'instance' ? (isNestable ? 'nestable' : 'component') : kind
 }

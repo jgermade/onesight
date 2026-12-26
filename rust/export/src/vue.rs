@@ -4,7 +4,7 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::css::{extend_to_rich_text, selectors_matching};
 use onesight_core::diagnostics::FormatError;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelNode, ModelValue,
+    AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
     may_be_empty, pascal_case, print_access, print_resolved, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
@@ -12,14 +12,15 @@ use onesight_core::types::{Literal, Type};
 
 use crate::ExportResult;
 use crate::code::{
-    self, Names, RICH_IS_OF_ITS_ELEMENT, all_types, escape_attribute, only_tag, pad, print_attributes, print_literal, print_plain, scope_mark, shared_files,
-    static_classes,
+    self, Names, RICH_IS_OF_ITS_ELEMENT, all_types, escape_attribute, only_tag, pad, print_attributes, print_literal, print_plain, print_target, scope_mark,
+    shared_files, static_classes,
 };
 
-pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
+/// In an application, a link goes to its view without leaving the page.
+pub fn export(project: &CompiledProject, is_application: bool) -> Result<ExportResult, FormatError> {
     let mut result = shared_files(project);
     for (name, model) in &project.components {
-        result.files.insert(format!("{name}/{name}.vue"), print_component(model));
+        result.files.insert(format!("{name}/{name}.vue"), print_component(model, is_application));
         let css = if model.rich.is_empty() {
             model.css.clone()
         } else {
@@ -31,11 +32,17 @@ pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
     Ok(result)
 }
 
-fn print_component(model: &ComponentModel) -> String {
+fn print_component(model: &ComponentModel, is_application: bool) -> String {
     let instances = code::instances(model);
     let names = Names::new(&[], &instances);
     let mut script: Vec<String> = names.import_types(all_types(model)).into_iter().collect();
     script.extend(instances.iter().map(|name| format!("import {} from '../{name}/{name}.vue'", pascal_case(name))));
+    if is_application && code::elements(&model.root).iter().any(|element| element.link.is_some()) {
+        script.push("import { linkTo } from '../links'".into());
+    }
+    if code::hears_away(model) {
+        script.push("import '../away'".into());
+    }
 
     if !model.props.is_empty() {
         let mut defaults = String::new();
@@ -59,7 +66,7 @@ fn print_component(model: &ComponentModel) -> String {
 
     let name = &model.name;
     let script: String = script.iter().map(|line| format!("{line}\n")).collect();
-    let markup = Printer { component: name }.element(&model.root, 1, &[], false);
+    let markup = Printer { component: name, is_application }.node(&model.root, 1, &[], false);
     format!(
         "<!-- Generated from {name}.html. Do not edit. -->\n\n<script setup lang=\"ts\">\n{script}</script>\n\n\
         <template>\n  {markup}\n</template>\n\n<style scoped src=\"./{name}.css\"></style>\n"
@@ -74,6 +81,7 @@ fn separate(script: &mut Vec<String>) {
 
 struct Printer<'a> {
     component: &'a str,
+    is_application: bool,
 }
 
 impl Printer<'_> {
@@ -107,11 +115,16 @@ impl Printer<'_> {
     fn element(&self, node: &ModelElement, indent: usize, extra: &[String], inline: bool) -> String {
         let name = &node.name;
         let mut attributes = extra.to_vec();
-        attributes.extend(node.attributes.iter().map(print_attribute));
+        let link = node.link.as_ref().filter(|_| self.is_application);
+        // Before the others, so that the ones of the user go over it.
+        attributes.extend(link.map(|link| format!("v-bind=\"linkTo({})\"", escape_attribute(&print_target(link)))));
+        attributes.extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(print_attribute));
+        attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
         attributes.extend(node.handlers.iter().map(|handler| {
             let on = if handler.on == "submit" { "submit.prevent" } else { &handler.on };
             print_handler(handler, on, Some(field_type(node)))
         }));
+        attributes.extend(code::away_mark(node));
         if let Some(rich) = node.rich_text() {
             attributes.extend([scope_mark(self.component, node), format!("v-html=\"{}\"", print_access(rich))]);
             return format!("<{name}{}></{name}>", print_attributes(&attributes, indent));
@@ -173,6 +186,7 @@ impl Printer<'_> {
     }
 }
 
+/// `'team', { id: user.id }`, inside an attribute.
 fn print_attribute(ModelAttribute { name, value }: &ModelAttribute) -> String {
     match value {
         ModelValue::Static { value: AttributeText::Present } => name.clone(),
@@ -206,7 +220,7 @@ fn field_type(node: &ModelElement) -> &'static str {
 /// format does not allow. There is no switch for it, so report where it may happen.
 fn find_leaks(model: &ComponentModel, project: &CompiledProject) -> Result<Vec<String>, FormatError> {
     let mut children: Vec<&str> = Vec::new();
-    walk_model(&model.root.children, &mut |node| {
+    walk_model(std::slice::from_ref(&model.root), &mut |node| {
         if let ModelNode::Instance(instance) = node
             && !children.contains(&instance.component.as_str())
         {
@@ -215,7 +229,8 @@ fn find_leaks(model: &ComponentModel, project: &CompiledProject) -> Result<Vec<S
     });
     let mut leaks = Vec::new();
     for child in children {
-        let root = &project.components[child].root;
+        // Only a view has another component as its root, and it is in none.
+        let ModelNode::Element(root) = &project.components[child].root else { continue };
         let selectors = selectors_matching(&model.css, &root.name, &static_classes(root))?;
         let warn = |selector| format!("{}: in Vue, \"{selector}\" may also style the root element of {child}.", model.name);
         leaks.extend(selectors.into_iter().map(warn));

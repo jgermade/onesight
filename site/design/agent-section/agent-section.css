@@ -1,0 +1,11 @@
+.section { padding: var(--band) var(--side); background: #22324d; color: #ffffff; }
+.head { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 20px 56px; align-items: end; }
+.title { margin: 0; font-size: var(--title); font-weight: 750; letter-spacing: -0.03em; line-height: 1.05; text-wrap: balance; }
+.lead { margin: 0; color: #cfd9e8; font-size: 18px; }
+.asks { display: grid; margin: 48px 0 0; border-bottom: 1px solid #42536f; padding: 0; list-style: none; }
+.ask { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 32px; align-items: baseline; padding: 20px 0; border-top: 1px solid #42536f; }
+.said { margin: 0; color: #f8cdb0; font-size: clamp(21px, 2.1vw, 28px); font-weight: 650; line-height: 1.25; }
+.does { margin: 0; color: #cfd9e8; }
+.note { max-width: 46em; margin: 16px 0 0; color: #cfd9e8; }
+@media (max-width: 820px) { .ask { grid-template-columns: minmax(0, 1fr); } }
+.link { color: #ffffff; font-weight: 600; text-underline-offset: 4px; }

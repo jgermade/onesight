@@ -34,7 +34,14 @@ env:
   HELM_SHA256_LINUX_AMD64: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
 
 jobs:
+  # The same as in a pull request, before there is a version: a test that fails leaves no tag behind.
+  web:
+    uses: ./.github/workflows/check.yml
+    with:
+      keep_web: true
+
   prepare:
+    needs: web
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -141,62 +148,6 @@ jobs:
           echo "ref=${NEW_SHA}" >> "${GITHUB_OUTPUT}"
           echo "should_publish=true" >> "${GITHUB_OUTPUT}"
 
-  # The editor, with the core in WebAssembly: the same for every system. The tests run here.
-  web:
-    needs: prepare
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.prepare.outputs.ref }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
-          rustup default stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: rust
-      - name: Install wasm-bindgen
-        run: |
-          VERSION="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' rust/Cargo.lock)"
-          cargo install --locked wasm-bindgen-cli --version "${VERSION}"
-      - run: npm ci
-      - run: npm run core
-      - run: npm run check
-      - run: npm run build
-      - name: Check the Rust code
-        working-directory: rust
-        run: |
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo test --locked
-          cargo build --locked --examples
-      # The runner has a helm. The one that publishes is a known one.
-      - name: Check the chart
-        run: |
-          for values in minimal full; do
-            helm lint --strict deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml"
-            helm template onesight deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml" > /dev/null
-          done
-      - name: Collect the licenses of what the program has inside
-        run: node rust/notices.mjs THIRD-PARTY.txt
-      - run: npx playwright install --with-deps chromium
-      - run: npm test
-      - uses: actions/upload-artifact@v4
-        with:
-          name: web
-          path: |
-            packages/editor/dist
-            packages/render/dist
-            THIRD-PARTY.txt
-          if-no-files-found: error
-          retention-days: 1
-
   build:
     needs: [prepare, web]
     strategy:
@@ -302,6 +253,45 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "onesight ${TAG}" \
             --generate-notes
+
+  # `npx onesight`: a package that chooses, and one for each system with the program. It is off until the variable
+  # PUBLISH_NPM of the repository is "true". The first time it needs the secret NPM_TOKEN; later, only that this
+  # workflow is the trusted publisher of the four packages.
+  npm-publish:
+    if: needs.prepare.outputs.should_publish == 'true' && vars.PUBLISH_NPM == 'true'
+    needs: [prepare, build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: onesight-*
+          merge-multiple: true
+      - name: Publish the packages
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          node npm/pack.mjs "${TAG#v}" artifacts packages-npm
+          # The one that chooses is the last: when it is there, the others are too. Running it again goes on where it was.
+          for name in linux-x64 linux-arm64 darwin-arm64 onesight; do
+            package="$(node -p "require('./packages-npm/${name}/package.json').name")"
+            if npm view "${package}@${TAG#v}" version >/dev/null 2>&1; then echo "${package} is already there"; continue; fi
+            (cd "packages-npm/${name}" && npm publish --provenance --access public)
+          done
 
   # Container image: one native build per architecture, pushed by digest, then
   # joined into one multi-arch index that is tagged and signed.

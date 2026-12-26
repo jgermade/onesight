@@ -1,0 +1,6 @@
+<template component="command-line" props="command: string">
+  <div class="line">
+    <pre class="command" role="region" tabindex="0" aria-label="Command">{command}</pre>
+    <button type="button" class="copy" on-click="copy(command)">Copy</button>
+  </div>
+</template>

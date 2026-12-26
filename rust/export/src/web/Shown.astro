@@ -1,0 +1,12 @@
+---
+// Generated from views.json. Do not edit.
+// What is there only if something holds that can change in the page. What is not there now waits in a <template>.
+import { inComment, type Read } from './live'
+
+interface Props {
+  when: unknown
+  read: Read | undefined
+}
+const { when, read } = Astro.props
+---
+{read && <Fragment set:html={`<!--onesight-if ${inComment(read)}-->`} />}{when ? <slot /> : read ? <template data-onesight-away><slot /></template> : null}{read && <Fragment set:html="<!--/onesight-->" />}

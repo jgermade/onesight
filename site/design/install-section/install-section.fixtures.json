@@ -1,0 +1,12 @@
+{
+  "default": {
+    "props": {
+      "isReleased": true
+    }
+  },
+  "before the first release": {
+    "props": {
+      "isReleased": false
+    }
+  }
+}

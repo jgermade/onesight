@@ -1,0 +1,15 @@
+.section { padding: var(--band) var(--side); background: var(--color-page); color: var(--color-text); }
+.title { max-width: 16em; margin: 0; font-size: var(--title); font-weight: 750; letter-spacing: -0.03em; line-height: 1.05; text-wrap: balance; }
+.lead { max-width: 38em; margin: 20px 0 0; font-size: 18px; }
+.lead { color: var(--color-soft); }
+.brands { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 24px; margin: 44px 0 0; padding: 0; list-style: none; }
+.brand { display: flex; flex-direction: column; gap: 20px; justify-content: space-between; padding: 28px; border-radius: 20px; background: var(--ground); color: var(--words); }
+.name { margin: 0; font-size: 20px; font-weight: 700; }
+.colors { display: flex; margin: 0; }
+.color { width: 44px; height: 44px; margin-right: -10px; border: 3px solid var(--ground); border-radius: 50%; }
+.first { background: var(--card); }
+.second { background: var(--card-strong); }
+.third { background: var(--words); }
+.sun { --ground: #f5b88f; --words: #1f2d45; --card: #fef3eb; --card-strong: #1f2d45; --card-corner: 24px; }
+.sea { --ground: #345c96; --words: #ffffff; --card: #dde8f6; --card-strong: #25426d; --card-corner: 4px; }
+.night { --ground: #57506f; --words: #ffffff; --card: #e9e6f1; --card-strong: #3c3652; --card-corner: 44px; }

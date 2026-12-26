@@ -1,0 +1,23 @@
+{
+  "name": "onesight",
+  "version": "0.0.0",
+  "description": "A visual editor for the components and pages of your sites, over files that are yours, and an MCP server for them.",
+  "license": "(MIT OR Apache-2.0)",
+  "type": "module",
+  "bin": {
+    "onesight": "onesight.js"
+  },
+  "files": [
+    "onesight.js",
+    "LICENSE-*"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jgermade/onesight.git",
+    "directory": "npm/onesight"
+  },
+  "homepage": "https://github.com/jgermade/onesight#readme"
+}

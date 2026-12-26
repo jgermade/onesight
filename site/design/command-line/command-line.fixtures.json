@@ -1,0 +1,7 @@
+{
+  "default": {
+    "props": {
+      "command": "onesight ~/designs --home"
+    }
+  }
+}

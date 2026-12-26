@@ -60,9 +60,16 @@ cargo test
 `setup.sh` installs a release, as a program, in Docker or in Kubernetes, and `tests/setup.test.ts` runs it with false commands. The workflow
 `Release` makes one: it is started by hand on `main`, raises the version of `rust/Cargo.toml`, and publishes the programs, the
 image, the chart and `setup.sh`. `docker build .` makes the image from the code.
-The version in the code is the one of the last release: `0.0.0` until the first one, which is a `minor`. `node rust/notices.mjs` collects the licenses of
+The version in the code is the one of the last release. `npm/` has the packages for `npx onesight`: `npm/pack.mjs` makes them from the archives of a
+release, and `tests/npm.test.ts` tries them. They are published if the variable `PUBLISH_NPM` of the repository is `true`. `node rust/notices.mjs` collects the licenses of
 what the program has inside. The chart is in `deploy/helm/onesight`; with Helm, check it with
 `helm lint --strict deploy/helm/onesight -f deploy/helm/onesight/ci/full-values.yaml`, and with `minimal-values.yaml`.
+
+The workflow `Check` runs all of this in each pull request and in `main`, and `Release` runs it first. If the pixels of a framework differ, it keeps the images as `parity-differences`.
+
+`site/` is the landing page, made with onesight: its design is in `site/design`, and `onesight site/design --editor` opens it. `npm run site` exports it and builds it with Astro in
+`site/dist`. The workflow `Pages` publishes it from `main`, and again after a release, because until then the page says how to build the program. What onesight writes there is not in git;
+`home.code.ts`, `[...path].astro` and `landing.ts` are of the page.
 
 Without `npm run build` the program compiles anyway, and says what it lacks when it is needed.
 `rust/export/tests/expected` has the code that the exporters must write. After a change on purpose,
@@ -141,9 +148,83 @@ directory. All of it is optional, and nothing in it is exported:
   is the default. Fixtures take texts from there: see `docs/format.md`. A double click on
   one in the canvas changes it in its file.
 - `export`: where to write the code for the site, as in `{ "astro": "../src/design" }`. It is
-  written when the editor starts and after every change, so the site reloads with its own
+  written when the editor starts and after every change, of an agent too, so the site reloads with its own
   dev server. While the project has errors, the last code stays. The code of a deleted
   component is deleted too, and other files there are left alone.
+
+The export of Astro can be a whole web, with a page for each view and language:
+
+```json
+{ "export": { "astro": { "to": "../src/design", "as": "web", "pages": "../src/pages" } } }
+```
+
+- Next to the components go `addresses.ts`, with `address('team', 'en')`, and `web.ts`, with the list of pages for `getStaticPaths`. A link to a view
+  finds its address when the page is made, because it depends on the language.
+- Languages are the ones of `content`. The first one has no code in its addresses, `/equipo/` and `/en/team/`, and with `"prefixFirst": true` it does.
+  With `"endSlash": false` there is no slash at the end.
+- `pages` writes `[...path].astro` there if there is none: the head, with the title, the description and the same page in other languages, and the view. From then on it is of the user.
+- A page shows the default example of its view, with its texts in each language. What is not of the site is data of the user's code, in
+  `team/team.code.ts` in the exported directory. onesight never changes nor deletes that file, and writes at most its beginning when it is asked. Its types are next to it, in `team.types.ts`:
+
+```ts
+import type { Load, Pages } from './person.types'
+
+/** Which pages there are, for an address with params. None: `() => []`. */
+export const pages: Pages = async () => (await allPeople()).map(({ id }) => ({ id }))
+/** The data that is not in the texts, when the site is built. `address` gives the one of any view. */
+export const load: Load = async ({ params, language, address }) => ({ person: await personWith(params.id) })
+```
+
+- `head`, in the same file, gives a title and a description that depend on the data.
+- `shared.code.ts`, in the exported directory, is for what several views need, such as the data of a header and a footer. Its `load` also takes the `view`, each view takes only what it has
+  as a prop, and the code of the view goes after it. `alternates` is the same page in every language, for the links that change it.
+- A link to the page where it is has `aria-current="page"`, unless the design gives it an `aria-current` of its own.
+- `await page('not-found', 'en')`, of `web.ts`, gives a view with its data to a page of the user, such as `404.astro`.
+- `state` and `on` of the views work in the page: a menu that opens, what is written in a field, or going to another page with it. The HTML says what depends on the state, and a small script,
+  `live.client.ts`, does it. Only the pages with events have it, and there is no framework in them. What it cannot do: a list, a link to another view or the text of a `RichText` stay as they began.
+- `on-escape` and `on-outside` are told by `away.ts`, which every export writes only if a component has them. It is the same file as `packages/render/src/away.ts`, and a test compares them.
+- An event without an action goes to the document as `onesight:<event>`, with `{ value, set }` in its `detail`, for a script of the site. The export says which ones there are.
+  A form is sent by the browser unless that script calls `preventDefault()`.
+- The export says which pages show an example, and which ones have no addresses yet.
+- With `"render": "server"` (SSR) the pages are made when somebody asks for them, and not with the site. The site needs an [adapter](https://docs.astro.build/en/guides/on-demand-rendering/), and:
+  - `load` also takes `request`, and `astro`, with its `cookies` and `locals`. `pages` is not needed: any `id` can be asked.
+  - To send the user to another page, throw a `Response`: `throw Response.redirect(new URL(address('sign-in', language), request.url))`.
+  - `throw new Response(null, { status: 404 })`, or an address of no view, shows the view `not-found` in its language, if there is one, with that status. Any other error is a 500 of Astro.
+  - What is in a `RichText` goes to the page as HTML. Clean it before if somebody else wrote it. The other texts are always text.
+  - A page that is the same for everybody can still be made with the site, in a file of the user, such as `src/pages/en/about.astro`, with `export const prerender = true` and
+    `await page('about', 'en', {}, Astro)`.
+  - `[...path].astro` changes with this setting only while it is as onesight wrote it. If not, the export says what it needs.
+
+The export of Vue, React or Svelte can be a whole application, with addresses or without them:
+
+```json
+{ "export": { "react": { "to": "../src/design", "as": "application", "router": "history" } } }
+```
+
+- The `App` that goes next to the components (`App.vue`, `App.tsx`, `App.svelte`) is all that the site needs to show. It needs Vite, for `import.meta.glob`. In React it is the default export.
+- `navigation.ts` is the same in the three: `go('person', { id })`, `back()`, `restart('team')`, which leaves nothing to go back to, `speak('en')`, and `current()` with `subscribe()`, for the code of
+  the user. Going back finds a view as it was. Each framework draws it with a small file, `links`.
+- Without `router` there are no addresses. With `"history"` each view has the ones of `views.json`, in each language, as in a web, and the application follows the browser: back, forward,
+  loading the page again and opening a link in another tab. `prefixFirst` and `endSlash` work here too; without saying it, there is no slash at the end.
+  - The server has to answer every address with the same page, as any application of this kind needs.
+  - An address of no view shows the view `not-found`, if there is one, and if not the first one. The params are read with their types, so `/users/two` is no address for a `number`.
+  - A param that is an object cannot be in an address: pass its `id`, and ask for the rest in `load`.
+- `"router": "vue-router"`, only for Vue, does the same inside Vue Router: `createRouter({ history: createWebHistory(import.meta.env.BASE_URL), routes: [...routes, ...yours] })`, with the `routes` of
+  `router.ts`, and `<RouterView />` where the application goes. The guards and the other routes of the site keep working.
+- What `views.json` says of an event is done there. The rest is the code of the user, in `<view>/<view>.code.ts`, with its types next to it. Each part is optional:
+
+```ts
+import type { Handlers, Load, Use } from './team.types'
+/** Before the view is shown. It may be a promise. */
+export const load: Load = async ({ params, language }) => ({ people: await allPeople() })
+/** The events that the design does not say. `actions` has go, back, restart, speak, reload and set, which changes what is shown. */
+export const on: Handlers = { find: async (text, { actions }) => actions.set({ people: await peopleWith(text) }) }
+/** What only works inside a component: composables of Vue, which can return refs; hooks of React; or an object with getters of runes in Svelte. */
+export const use: Use = () => ({ isOnline: useOnline() })
+```
+
+- While `load` works, a view shows its example `loading`, if it has one, or else the view before stays; and if it fails, its example `error`. The code also has `head`, and `shared.code.ts` works as in a web.
+- The export says which events nothing hears and which data is only an example.
 
 To write that code once, for example before the build of the site in CI:
 
@@ -188,8 +269,29 @@ as a components directory, plus `images/`. An app names it in `onesight.json` (`
 "../../brands/acme"`), or creates one or chooses one of its project in the "Design" panel. The
 app goes over its brand: a value or a component with the same name wins, only there. What is of
 the brand is written in the brand, so it changes in all of its apps. Sharing a component takes
-with it the values and components that it needs. The exported code of each app has everything,
+with it the values and components that it needs. A new one can be made for the brand from the start, if it needs nothing of the app. The exported code of each app has everything,
 and an image of the brand is copied to the site when it is used.
+
+The editor has three modes, at the top. "Components" is for the pieces, and "Structure" for the views: whole screens, made of them (see
+`docs/format.md`). A new view can start inside a component that others go inside, which is how views share a header and a menu; the icon of a diamond with a cross
+marks those components. "Inside", in the panel of a view, puts one that is already made in a component like that, around any other, and takes it out. The flag is the first view that the app shows. Going into a component from a view does not change the mode.
+
+"Structure" opens the map of the views. Pulling from the point of an event to a view connects them, and to an empty place makes a new view. From the point of a view,
+it asks which event. What nothing takes to from the first view is marked, and counted at the top. The panel of a view has its title, its description and its address, which can be one for each language, what its events do and
+where its props come from. "Go to", in the panel of an element, connects it: a link gets `view`, and a button an event of the view. A component inserted in a view brings the
+props that it needs, with its example, and its events. "Try" goes through the app with the examples as data: the user's code does not run, and nothing is saved.
+
+"Integration" says where the design goes: the frameworks of `export`, in `onesight.json`, and whether each one gets the components, a web or an application. It shows what each view asks of the
+user's code, which is the data that only has an example and the events that nothing hears, and what is lost in that framework. "Start its code" writes the first
+version of a file of code, once. While it keeps the comment of its first line, the export still counts the view as one without code.
+In the MCP server, `read_exports` says the same and `set_export` changes it, with the same checks. A change can be undone in the editor. Starting a file of code is only in the editor.
+
+"Data" in the inspector says where what an element shows comes from: a text, an attribute, a list to repeat or a condition
+is connected to a property, to a text of the site or to something new, which is created with its type and its example.
+Writing `{name}` creates the property too. What is inserted brings the data that it lacks, and HTML or an SVG can be
+pasted on the canvas. "Another rule…" styles what cannot be selected, such as `.card:hover`, and writes `@keyframes`.
+
+The panels at the sides fold to a narrow strip, remembered in the browser. The left one keeps the icons to insert, without the list and the nodes.
 
 A light bar next to the selected element (`W` opens it) has one button for each thing:
 background, color, type, space, border, corners, shadow, opacity and, if it has children, how they are

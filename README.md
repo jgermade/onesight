@@ -1,5 +1,7 @@
 # onesight
 
+**[See what it does](https://jgermade.github.io/onesight/)**
+
 A visual editor for the components and pages of your sites, over files that are yours. It is also an MCP server, so an
 assistant such as Claude can design with you in the same files.
 
@@ -34,6 +36,13 @@ docker run -d --name onesight --init --user "$(id -u):$(id -g)" \
 ```
 
 Leave the `127.0.0.1`: there are no accounts like this, so who reaches the port can change your designs.
+
+In a JavaScript project, as one more dependency, with the same version for everybody:
+
+```sh
+npm install --save-dev onesight
+npx onesight src/design --editor
+```
 
 ## Use
 

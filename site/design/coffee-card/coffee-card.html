@@ -1,0 +1,9 @@
+<template component="coffee-card" props="id: string; name: string; price: string; isNew: boolean = false">
+  <article class="card">
+    <svg class="cup" viewBox="0 0 120 84" aria-hidden="true"><path d="M88 30h8a14 14 0 0 1 0 28h-9" fill="none" stroke="#1f2d45" stroke-width="7"></path><path d="M24 20h66v26a28 28 0 0 1-28 28H52a28 28 0 0 1-28-28z" fill="#ffffff"></path><path d="M24 20h66v9H24z" fill="#a86a45"></path><path d="M14 78h86" stroke="#1f2d45" stroke-width="7" stroke-linecap="round"></path></svg>
+    <h3 class="name">{name}</h3>
+    <template if="isNew"><span class="new">New</span></template>
+    <p class="price">{price}</p>
+    <button type="button" class="add" on-click="add(id)">Add</button>
+  </article>
+</template>

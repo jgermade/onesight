@@ -5,7 +5,9 @@ use std::collections::{BTreeSet, HashSet};
 use onesight_core::css::{scope_attribute, scope_css};
 use onesight_core::diagnostics::FormatError;
 use onesight_core::json::print_number;
-use onesight_core::model::{AttributeText, CompiledProject, ComponentModel, ModelElement, ModelNode, ModelValue, named_types, pascal_case, walk_model};
+use onesight_core::model::{
+    AttributeText, CompiledProject, ComponentModel, ModelElement, ModelLink, ModelNode, ModelValue, named_types, pascal_case, print_resolved, walk_model,
+};
 use onesight_core::semantics::DEFAULT_SLOT;
 use onesight_core::text::{is_space, utf16_len};
 use onesight_core::types::{Literal, Member, Type, print_type};
@@ -23,7 +25,30 @@ pub fn pad(indent: usize) -> String {
 /// The files that do not depend on the components.
 pub fn shared_files(project: &CompiledProject) -> ExportResult {
     let files = [("types.ts".to_owned(), project.types.clone()), ("tokens.css".to_owned(), project.tokens.clone())];
-    ExportResult { files: files.into(), warnings: Vec::new() }
+    let mut result = ExportResult { files: files.into(), warnings: Vec::new() };
+    add_away(&mut result, project);
+    result
+}
+
+/// What tells `escape` and `outside`, if something hears them.
+pub fn add_away(result: &mut ExportResult, project: &CompiledProject) {
+    if project.components.values().any(hears_away) {
+        result.files.insert("away.ts".into(), include_str!("away.ts").into());
+    }
+}
+
+/// Events that no browser has: `away.ts` tells them to the elements with this mark.
+pub fn is_away(event: &str) -> bool {
+    matches!(event, "escape" | "outside")
+}
+
+pub fn hears_away(model: &ComponentModel) -> bool {
+    elements(&model.root).iter().any(|element| away_mark(element).is_some())
+}
+
+pub fn away_mark(element: &ModelElement) -> Option<String> {
+    let heard: Vec<&str> = element.handlers.iter().map(|handler| handler.on.as_str()).filter(|on| is_away(on)).collect();
+    (!heard.is_empty()).then(|| format!("data-onesight-hears=\"{}\"", heard.join(" ")))
 }
 
 pub fn scoped_css(model: &ComponentModel) -> Result<String, FormatError> {
@@ -53,7 +78,7 @@ pub fn print_attribute_lines(attributes: &[String], indent: usize) -> String {
 /// The components that a component uses, in order.
 pub fn instances(model: &ComponentModel) -> BTreeSet<&str> {
     let mut names = BTreeSet::new();
-    walk_model(&model.root.children, &mut |node| {
+    walk_model(std::slice::from_ref(&model.root), &mut |node| {
         if let ModelNode::Instance(instance) = node {
             names.insert(instance.component.as_str());
         }
@@ -62,9 +87,9 @@ pub fn instances(model: &ComponentModel) -> BTreeSet<&str> {
 }
 
 /// Every element of a component, from its root.
-pub fn elements(root: &ModelElement) -> Vec<&ModelElement> {
-    let mut found = vec![root];
-    walk_model(&root.children, &mut |node| {
+pub fn elements(root: &ModelNode) -> Vec<&ModelElement> {
+    let mut found = Vec::new();
+    walk_model(std::slice::from_ref(root), &mut |node| {
         if let ModelNode::Element(element) = node {
             found.push(element);
         }
@@ -206,4 +231,29 @@ pub fn only_tag(nodes: &[ModelNode]) -> Option<&ModelNode> {
 pub fn break_inside(code: &str, indent: usize) -> String {
     let (start, end) = code.split_at(code.len() - if code.ends_with("/>") { 2 } else { 1 });
     format!("{}\n{}{end}", start.trim_end_matches(is_space), pad(indent))
+}
+
+/// What a link to a view says of it in an application, as `'team', { id: person.id }`.
+pub fn print_target(link: &ModelLink) -> String {
+    let value = |value: &ModelValue<Literal>| match value {
+        ModelValue::Expression { condition } => print_resolved(condition),
+        ModelValue::Static { value } => print_literal(value),
+    };
+    let params: Vec<String> = link.params.iter().map(|param| format!("{}: {}", param.name, value(&param.value))).collect();
+    if params.is_empty() { format!("'{}'", link.view) } else { format!("'{}', {{ {} }}", link.view, params.join(", ")) }
+}
+
+/// The attributes of a link to a view, in React and Svelte. An event of the design on it would take the place of the one that goes there, so they go together.
+pub fn print_link(link: &ModelLink, click: Option<&str>) -> String {
+    let target = print_target(link);
+    match click.and_then(|code| code.split_once("={")).and_then(|(_, code)| code.strip_suffix('}')) {
+        Some(heard) => format!("{{...also(linkTo({target}), {heard})}}"),
+        None => format!("{{...linkTo({target})}}"),
+    }
+}
+
+/// What a component imports of the links that it has: whether there is any, and one that does something else too.
+pub fn link_helpers(model: &ComponentModel) -> (bool, bool) {
+    let links = elements(&model.root).into_iter().filter(|element| element.link.is_some());
+    links.fold((false, false), |(_, is_heard), element| (true, is_heard || element.handlers.iter().any(|handler| handler.on == "click")))
 }

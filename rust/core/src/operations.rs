@@ -5,13 +5,14 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::ast::{Attribute, AttributeValue, ElementNode, Node, TextNode};
+use crate::ast::{Attribute, AttributeValue, ElementNode, Node, TextNode, VOID_ELEMENTS};
 use crate::css::{is_one_declaration, width_limit};
 use crate::diagnostics::FormatError;
 use crate::expression::{is_camel_case, parse_condition};
 use crate::json::print_json;
 use crate::parser::{is_attribute_name, parse};
 use crate::project::{ComponentSource, Edit, ProjectSource, diff_projects};
+use crate::rename::uses_component;
 use crate::serializer::{print_attribute, print_open_tag, serialize};
 use crate::stylesheet::{Block, CssError, CssNode, Kind, Stylesheet};
 use crate::text::{collapse, is_space, run, trim};
@@ -19,7 +20,8 @@ use crate::tree::{
     NodePath, TreeError, element_at, element_at_mut, indexed_children, insert_at, move_node, node_at, print_node_path, remove_at, require_content,
 };
 use crate::types::{Literal, Prop, Type, interface_ranges, parse_props, print_prop};
-use crate::validate::{ProjectDiagnostic, is_component_name, validate_project};
+use crate::validate::{ProjectDiagnostic, RESERVED_VIEWS, is_component_name, is_view_name, validate_project};
+use crate::views::{fill_params, prune_view, set_start, set_view};
 
 /// Declarations to set by property; `None` removes one.
 pub type Declarations = IndexMap<String, Option<String>>;
@@ -37,9 +39,11 @@ pub enum NewValue {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Operation {
-    /// Creates the component. `html` is its root element.
+    /// Creates the component, or the view. `html` is its root element.
     Create {
         html: String,
+        #[serde(default)]
+        view: bool,
     },
     /// Inserts markup before the child at `index`; at the end when it is omitted.
     Insert {
@@ -68,11 +72,22 @@ pub enum Operation {
         node: NodePath,
         text: String,
     },
+    /// Makes an element be of another kind, such as an `h1`, with all that it has.
+    SetTag {
+        node: NodePath,
+        tag: String,
+    },
     /// `media` is the query of an `@media` rule.
     SetStyle {
         selector: String,
         media: Option<String>,
         declarations: Declarations,
+    },
+    /// Creates or replaces a `@keyframes` rule, with the declarations of each step. `None` removes it.
+    SetKeyframes {
+        name: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        frames: Option<IndexMap<String, IndexMap<String, String>>>,
     },
     /// `fixture` is the value given to the cases that lack a required prop.
     AddProp {
@@ -84,6 +99,10 @@ pub enum Operation {
         default: Option<Literal>,
         #[serde(default, deserialize_with = "present")]
         fixture: Option<Value>,
+    },
+    /// Takes away a prop that the markup does not use, with its values here and where the component is used.
+    RemoveProp {
+        name: String,
     },
     /// Adds a value to a string union prop, creating the prop (which then needs `default`)
     /// and its `data-*` attribute on `node`, the root by default.
@@ -100,6 +119,12 @@ pub enum Operation {
         #[serde(deserialize_with = "Option::deserialize")]
         fixture: Option<NewFixture>,
     },
+    /// Changes what the view has in `views.json`: `title`, `path`, `params`, `state` and `on`. `null` takes one away.
+    SetView {
+        settings: Map<String, Value>,
+    },
+    /// Makes the view the first one that is shown.
+    SetStart,
     /// Creates or replaces a shared type. A member name ending in `?` is optional.
     SetType {
         name: String,
@@ -117,10 +142,15 @@ impl Operation {
             Self::Remove { .. } => "remove",
             Self::SetAttr { .. } => "setAttr",
             Self::SetText { .. } => "setText",
+            Self::SetTag { .. } => "setTag",
             Self::SetStyle { .. } => "setStyle",
+            Self::SetKeyframes { .. } => "setKeyframes",
             Self::AddProp { .. } => "addProp",
+            Self::RemoveProp { .. } => "removeProp",
             Self::AddVariant { .. } => "addVariant",
             Self::SetFixture { .. } => "setFixture",
+            Self::SetView { .. } => "setView",
+            Self::SetStart => "setStart",
             Self::SetType { .. } => "setType",
         }
     }
@@ -192,6 +222,13 @@ pub fn apply_operations(project: &ProjectSource, component: &str, operations: &[
     for (index, operation) in operations.iter().enumerate() {
         apply_one(&mut current, component, operation).map_err(|Problem(message)| OperationError { index, message })?;
     }
+    // An event or a prop that is gone takes with it what was connected.
+    if !current.views.is_empty()
+        && let Some(view) = validate_project(&current).signatures.get(component).filter(|signature| signature.is_view)
+        && let Ok(views) = prune_view(&current.views, view)
+    {
+        current.views = views;
+    }
     Ok(OperationResult { edits: diff_projects(project, &current), introduced: introduced_problems(project, &current), project: current })
 }
 
@@ -207,20 +244,39 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
         project.types = set_type(&project.types, name, members)?;
         return Ok(());
     }
-    if let Operation::Create { html } = operation {
-        if project.components.contains_key(name) {
-            return fail(format!("The component \"{name}\" already exists."));
+    if matches!(operation, Operation::SetView { .. } | Operation::SetStart) {
+        let is_view = project.components.get(name).is_some_and(|source| is_view(&source.html));
+        if !is_view {
+            return fail(format!("There is no view \"{name}\"."));
         }
-        if !is_component_name(name) {
+        let changed = if let Operation::SetView { settings } = operation { set_view(&project.views, name, settings) } else { set_start(&project.views, name) };
+        project.views = changed.map_err(Problem)?;
+        if matches!(operation, Operation::SetView { settings } if settings.contains_key("params")) {
+            project.views = fill_params(&project.views, name, &validate_project(project).signatures).map_err(Problem)?;
+        }
+        return Ok(());
+    }
+    if let Operation::Create { html, view } = operation {
+        if project.components.contains_key(name) {
+            return fail(format!("\"{name}\" already exists."));
+        }
+        if !view && !is_component_name(name) {
             return fail(format!("\"{name}\" must be kebab-case with a hyphen."));
         }
-        let mut nodes = parse(&format!("<template component=\"{name}\"></template>"))?;
+        if !is_view_name(name) {
+            return fail(format!("\"{name}\" must be kebab-case, as user-detail. These are not names of views: {}.", RESERVED_VIEWS.join(", ")));
+        }
+        let kind = if *view { "view" } else { "component" };
+        let mut nodes = parse(&format!("<template {kind}=\"{name}\"></template>"))?;
         if let Some(Node::Element(root)) = nodes.first_mut() {
             insert_at(root, &[], 0, parse(html)?, "")?;
         }
         let fixtures = print_json(&json!({ "default": { "props": {} } }));
         project.components.insert(name.into(), ComponentSource { html: serialize(&nodes) + "\n", css: String::new(), fixtures });
         return Ok(());
+    }
+    if let Operation::RemoveProp { name: prop } = operation {
+        return remove_prop(project, name, prop);
     }
     let Some(source) = project.components.get_mut(name) else {
         return fail(format!("There is no component \"{name}\". Start with the operation \"create\"."));
@@ -250,9 +306,11 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
             source.html = update_root(html, |root| set_attribute(element_at_mut(root, node)?, name, value.as_ref()))?;
         }
         Operation::SetText { node, text } => source.html = update_root(html, |root| set_text(root, node, text))?,
+        Operation::SetTag { node, tag } => source.html = update_root(html, |root| set_tag(element_at_mut(root, node)?, tag))?,
         Operation::SetStyle { selector, media, declarations } => {
             source.css = set_style(&source.css, selector, media.as_deref(), declarations)?;
         }
+        Operation::SetKeyframes { name, frames } => source.css = set_keyframes(&source.css, name, frames.as_ref())?,
         Operation::AddProp { name, kind, optional, default, fixture } => {
             add_prop(source, name, kind, optional.unwrap_or(false), default.as_ref(), fixture.as_ref())?;
         }
@@ -272,7 +330,9 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
                 cases.insert(name.clone(), case);
             })?;
         }
-        Operation::Create { .. } | Operation::SetType { .. } => return fail("This operation is not of a component."),
+        Operation::Create { .. } | Operation::RemoveProp { .. } | Operation::SetView { .. } | Operation::SetStart | Operation::SetType { .. } => {
+            return fail("This operation is not of a component.");
+        }
     }
     Ok(())
 }
@@ -285,8 +345,26 @@ fn update_root(html: &str, update: impl FnOnce(&mut ElementNode) -> Result<(), P
 
 fn find_root(nodes: &mut [Node]) -> Result<&mut ElementNode, TreeError> {
     let roots = nodes.iter_mut().filter_map(|node| if let Node::Element(element) = node { Some(element) } else { None });
-    let mut roots = roots.filter(|element| element.attribute("component").is_some());
-    roots.next().ok_or_else(|| TreeError::new("The file has no <template component=\"…\">."))
+    let mut roots = roots.filter(|element| element.attribute("component").or_else(|| element.attribute("view")).is_some());
+    roots.next().ok_or_else(|| TreeError::new("The file has no <template component=\"…\"> or <template view=\"…\">."))
+}
+
+/// Whether the text of a component is the one of a view.
+pub fn is_view(html: &str) -> bool {
+    parse(html).is_ok_and(|mut nodes| find_root(&mut nodes).is_ok_and(|root| root.attribute("view").is_some()))
+}
+
+fn set_tag(element: &mut ElementNode, tag: &str) -> Result<(), Problem> {
+    let is_plain = |name: &str| !name.contains('-') && !matches!(name, "template" | "slot") && !VOID_ELEMENTS.contains(&name);
+    if !is_plain(&element.name) {
+        return fail(format!("<{}> cannot be another element. Remove it and insert the new one.", element.name));
+    }
+    if !is_plain(tag) || !tag.starts_with(|c: char| c.is_ascii_lowercase()) || !tag.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()) {
+        return fail(format!("\"{tag}\" is not an element that has content."));
+    }
+    element.name = tag.into();
+    element.raw_close = None;
+    Ok(())
 }
 
 fn set_attribute(element: &mut ElementNode, name: &str, value: Option<&NewValue>) -> Result<(), Problem> {
@@ -442,6 +520,56 @@ pub fn set_style(css: &str, selector: &str, media: Option<&str>, declarations: &
     Ok(if result.is_empty() || result.ends_with('\n') { result } else { result + "\n" })
 }
 
+/// Creates, replaces or removes a `@keyframes` rule.
+fn set_keyframes(css: &str, name: &str, frames: Option<&IndexMap<String, IndexMap<String, String>>>) -> Result<String, Problem> {
+    let is_name =
+        !name.starts_with(|c: char| c.is_ascii_digit()) && !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !is_name {
+        return fail(format!("\"{name}\" is not the name of an animation."));
+    }
+    let mut sheet = Stylesheet::parse(css)?;
+    let found = sheet.root.nodes.iter().rposition(|node| node.is_keyframes() && node.as_at_rule().is_some_and(|(_, params)| params == name));
+    let Some(frames) = frames else {
+        let Some(at) = found else { return fail(format!("There is no animation \"{name}\".")) };
+        sheet.remove(at);
+        return Ok(sheet.to_string());
+    };
+    if frames.is_empty() {
+        return fail(format!("The animation \"{name}\" has no steps."));
+    }
+    let mut text = format!("@keyframes {name} {{");
+    for (step, declarations) in frames {
+        let is_step = |step: &str| {
+            let step = step.trim();
+            step == "from"
+                || step == "to"
+                || step.strip_suffix('%').is_some_and(|number| number.parse::<f64>().is_ok_and(|number| (0.0..=100.0).contains(&number)))
+        };
+        if !step.split(',').all(is_step) {
+            return fail(format!("\"{step}\" is not a step of an animation: write \"from\", \"to\" or \"50%\"."));
+        }
+        text += &format!("\n  {} {{", collapse(step));
+        for (property, value) in declarations {
+            if !is_one_declaration(property, value)? {
+                return fail(format!("\"{property}: {value}\" is not one CSS declaration."));
+            }
+            text += &format!("\n    {property}: {};", trim(value));
+        }
+        text += "\n  }";
+    }
+    text += "\n}";
+    let mut node = Stylesheet::parse(&text)?.root.nodes.remove(0);
+    if let Some(at) = found {
+        node.before = sheet.root.nodes[at].before.take();
+        sheet.root.nodes[at] = node;
+    } else {
+        node.before = Some(if sheet.root.nodes.is_empty() { "" } else { "\n\n" }.into());
+        sheet.root.append(node);
+    }
+    let result = sheet.to_string();
+    Ok(if result.ends_with('\n') { result } else { result + "\n" })
+}
+
 /// Where the `@media` rule for a query is, after creating it if needed.
 fn media_block(sheet: &mut Stylesheet, media: &str, is_rule: &impl Fn(&CssNode) -> bool) -> usize {
     let query = collapse(media);
@@ -508,6 +636,42 @@ fn add_prop(source: &mut ComponentSource, name: &str, kind: &str, optional: bool
     }
     source.html = html;
     Ok(())
+}
+
+/// The markup that still uses the prop is a problem of the result.
+fn remove_prop(project: &mut ProjectSource, component: &str, name: &str) -> Result<(), Problem> {
+    let Some(source) = project.components.get_mut(component) else { return fail(format!("There is no component \"{component}\".")) };
+    source.html = update_props(&source.html, |props| {
+        let before = props.len();
+        props.retain(|prop| prop.name != name);
+        if props.len() == before { fail(format!("\"{component}\" has no prop \"{name}\".")) } else { Ok(()) }
+    })?;
+    source.fixtures = update_fixtures(&source.fixtures, |cases| {
+        for props in cases.values_mut().filter_map(|case| case.get_mut("props")).filter_map(Value::as_object_mut) {
+            props.shift_remove(name);
+        }
+    })?;
+    for source in project.components.values_mut().filter(|source| uses_component(source, component)) {
+        let mut nodes = parse(&source.html)?;
+        if remove_from_instances(&mut nodes, component, name) {
+            source.html = serialize(&nodes);
+        }
+    }
+    Ok(())
+}
+
+fn remove_from_instances(nodes: &mut [Node], component: &str, name: &str) -> bool {
+    let mut is_changed = false;
+    for node in nodes {
+        let Node::Element(element) = node else { continue };
+        if element.name == component {
+            let before = element.attributes.len();
+            element.attributes.retain(|attribute| attribute.name != name);
+            is_changed |= element.attributes.len() != before;
+        }
+        is_changed |= remove_from_instances(&mut element.children, component, name);
+    }
+    is_changed
 }
 
 fn add_variant(
@@ -600,7 +764,7 @@ fn update_props(html: &str, update: impl FnOnce(&mut Vec<Prop>) -> Result<(), Pr
         update(&mut props)?;
         let text = props.iter().map(print_prop).collect::<Vec<_>>().join("; ");
         // As a text, also when it would read as an expression.
-        set_attribute(root, "props", Some(&NewValue::Text(text)))
+        set_attribute(root, "props", (!text.is_empty()).then_some(NewValue::Text(text)).as_ref())
     })
 }
 

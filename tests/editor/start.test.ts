@@ -14,7 +14,7 @@ it('goes from an empty directory to a page', async () => {
 
   const insert = page.locator('.insert')
   await insert.getByRole('button', { name: 'Heading' }).click()
-  await insert.getByRole('button', { name: 'Text' }).click()
+  await insert.getByRole('button', { name: 'Text', exact: true }).click()
   await preview('p').waitFor()
   // The bar of the text is over the heading.
   await page.keyboard.press('Escape')

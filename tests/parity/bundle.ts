@@ -12,6 +12,12 @@ import type { Case } from './cases.js'
 export const root = fileURLToPath(new URL('../../', import.meta.url))
 const work = join(root, '.tmp/parity')
 
+/**
+ * For the pages whose pixels are compared. With the smoothing by subpixels that some systems have, the edge of a letter
+ * goes out of its box, and Chromium does not always clean it when it paints again.
+ */
+export const SAME_PIXELS = { args: ['--disable-lcd-text'] }
+
 export type Target = 'preview' | 'vue' | 'react' | 'svelte' | 'jq79' | 'astro'
 
 export interface Page {

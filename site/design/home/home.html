@@ -1,0 +1,15 @@
+<template view="home" props="editor: string; map: string; isReleased: boolean">
+  <div class="page">
+    <site-header></site-header>
+    <main>
+      <hero-section></hero-section>
+      <editor-section picture="{editor}"></editor-section>
+      <pieces-section></pieces-section>
+      <site-section picture="{map}"></site-section>
+      <brand-section></brand-section>
+      <agent-section></agent-section>
+      <install-section isReleased="{isReleased}" on-copy="copy($value)"></install-section>
+    </main>
+    <site-footer></site-footer>
+  </div>
+</template>

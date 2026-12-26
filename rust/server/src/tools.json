@@ -67,6 +67,10 @@
           "type": "string",
           "description": "Name. With \"create\", the name of the new component."
         },
+        "brand": {
+          "description": "With \"create\", true makes the component in the brand of the app, for all of its apps.",
+          "type": "boolean"
+        },
         "revision": {
           "description": "From read_component or the last apply_ops. Omit it only with \"create\".",
           "type": "string"
@@ -86,13 +90,17 @@
                   "html": {
                     "type": "string",
                     "description": "The root element of the new component, with its content."
+                  },
+                  "view": {
+                    "type": "boolean",
+                    "description": "Whether it is a view: a screen, which nothing contains. Its name needs no hyphen, and its root may be a component."
                   }
                 },
                 "required": [
                   "op",
                   "html"
                 ],
-                "description": "Create the component. It must be the first operation."
+                "description": "Create the component, or the view. It must be the first operation."
               },
               {
                 "type": "object",
@@ -259,6 +267,32 @@
                 "properties": {
                   "op": {
                     "type": "string",
+                    "const": "setTag"
+                  },
+                  "node": {
+                    "type": "array",
+                    "items": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "tag": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "node",
+                  "tag"
+                ],
+                "description": "Make an element be of another kind, such as \"h1\" or \"section\", keeping all that it has."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
                     "const": "setStyle"
                   },
                   "selector": {
@@ -288,6 +322,55 @@
                   "declarations"
                 ],
                 "description": "Set declarations of a CSS rule of the component, creating the rule if needed."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setKeyframes"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "frames": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "string"
+                      }
+                    },
+                    "description": "Declarations of each step, such as {\"from\": {\"opacity\": \"0\"}}. null removes the animation."
+                  }
+                },
+                "required": [
+                  "op",
+                  "name",
+                  "frames"
+                ],
+                "description": "Create or replace the @keyframes of an animation, which setStyle uses by its name."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "removeProp"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Takes away a prop that the markup no longer uses, with its values here and in the components that give it."
               },
               {
                 "type": "object",
@@ -420,6 +503,74 @@
                   "fixture"
                 ],
                 "description": "Create or replace a case of example data; null removes it. \"default\" is required."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setView"
+                  },
+                  "settings": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "title": {
+                        "description": "Of the page: a text, or one of the texts of the site, as { \"$content\": \"pages/team.yml#title\" }."
+                      },
+                      "description": {
+                        "description": "What the page says of itself to a search engine. As the title."
+                      },
+                      "path": {
+                        "description": "Its address, as \"/team/{id}\", with its params in braces, or one for each language, as { \"es\": \"/equipo\", \"en\": \"/team\" }. Leave it out if the app has no addresses."
+                      },
+                      "params": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Props that who goes to the view gives."
+                      },
+                      "state": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {},
+                        "description": "Props that events change, with their first value: { \"isOpen\": false }."
+                      },
+                      "on": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {},
+                        "description": "What each event of the view does: { \"go\": \"user-detail\", \"with\": { \"id\": \"$value\" } }, { \"toggle\": \"isOpen\" } or { \"set\": \"text\", \"to\": \"$value\" }. $value is the argument of the event. An event that is not here goes to the code of the app."
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "settings"
+                ],
+                "description": "Change what a view has in views.json. Each key replaces the whole of what was there, and null removes it."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setStart"
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "description": "Make this view the first one that the app shows."
               },
               {
                 "type": "object",
@@ -694,6 +845,112 @@
     },
     "annotations": {
       "readOnlyHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "read_exports",
+    "title": "See where the code goes",
+    "description": "Get what onesight.json exports to the site, what is lost or missing in each framework, and which code each view asks of the user, with its file. It writes the export first, so that it is up to date.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "execution": {
+      "taskSupport": "forbidden"
+    }
+  },
+  {
+    "name": "set_export",
+    "title": "Change where the code goes",
+    "description": "Export to a framework after every change, change how it is done, or stop. The settings replace the ones that the framework had, so call read_exports first. The code exported before to another place, or after stopping, stays there: say so to the user.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string",
+          "enum": [
+            "vue",
+            "react",
+            "svelte",
+            "jq79",
+            "astro"
+          ]
+        },
+        "settings": {
+          "description": "null stops exporting to this framework.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "to": {
+              "type": "string",
+              "description": "Directory for the code alone, relative to onesight.json, such as \"../src/design\"."
+            },
+            "as": {
+              "type": "string",
+              "enum": [
+                "components",
+                "web",
+                "application"
+              ],
+              "description": "\"components\" if omitted. \"web\" has a page for each view, only in astro. \"application\" goes from one view to another, only in vue, react and svelte."
+            },
+            "pages": {
+              "type": "string",
+              "description": "For a web: the pages directory of the site, such as \"../src/pages\", to write there the page that shows the views."
+            },
+            "render": {
+              "type": "string",
+              "enum": [
+                "build",
+                "server"
+              ],
+              "description": "For a web: \"server\" makes each page when it is asked for, and the site needs an adapter of Astro. \"build\" if omitted."
+            },
+            "router": {
+              "type": "string",
+              "enum": [
+                "history",
+                "vue-router"
+              ],
+              "description": "For an application: who follows its addresses. \"vue-router\" is only for vue, and the site has to install it. There are no addresses if omitted."
+            },
+            "prefixFirst": {
+              "type": "boolean",
+              "description": "With addresses: the first language has its code in them too."
+            },
+            "endSlash": {
+              "type": "boolean",
+              "description": "With addresses: whether they end with \"/\". If omitted, only the ones of a web do."
+            }
+          },
+          "required": [
+            "to"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "target",
+        "settings"
+      ],
+      "$schema": "http://json-schema.org/draft-07/schema#"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
       "openWorldHint": false
     },
     "execution": {

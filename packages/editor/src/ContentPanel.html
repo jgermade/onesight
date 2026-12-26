@@ -38,7 +38,7 @@
 <section :if="text !== undefined" class="group">
   <h3>Text</h3>
   <ValueField label="Content" look="stacked content" :now="text" :multiline="true" @commit="setText($event.detail)" />
-  <p class="hint">Write {name} to show a property.</p>
+  <p class="hint">Write {name} to show a property, which is created if it is new.</p>
 </section>
 <section :if="node.type === 'element'" class="group">
   <h3>{{ signature ? 'Properties' : 'Attributes' }}</h3>

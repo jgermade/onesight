@@ -1,7 +1,7 @@
-import type { CompiledProject, NodePath } from '@onesight/core'
+import type { CompiledProject, ElementNode, NodePath, Operation } from '@onesight/core'
 import { DEFAULT_SLOT, VOID_ELEMENTS, indexedChildren } from '@onesight/core'
-import { cell } from './derive'
-import { contains, nodeOf } from './tree'
+import { cell } from './derive.js'
+import { contains, nodeOf } from './tree.js'
 
 /** What is being dragged: a node of the document, or new markup. */
 export interface Dragged {
@@ -10,6 +10,8 @@ export interface Dragged {
   readonly tag: string
   readonly path?: NodePath
   readonly html?: string
+  /** What changes before it goes in. */
+  readonly before?: readonly Operation[]
   /** The node stays where it is, and a copy goes to the new place. */
   readonly isCopy?: boolean
 }
@@ -74,7 +76,28 @@ export function canHold(html: string, path: NodePath, project: CompiledProject |
 
 export function isTextElement(html: string, path: NodePath): boolean {
   const node = nodeOf(html, path)
-  return node?.type === 'element' && PHRASING.has(node.name)
+  if (node?.type !== 'element' || !PHRASING.has(node.name)) return false
+  // A link can be a whole card, unless it is in a text.
+  const isCard = node.name === 'a' && !node.children.some(({ type }) => type === 'expression') && (node.children.length === 0 || node.children.some((child) => child.type === 'element' && !PHRASING.has(child.name)))
+  return !isCard || path.slice(0, -1).some((_, depth) => isTextElement(html, path.slice(0, depth + 1)))
+}
+
+/** Where a click in the palette puts an item, from the selected node: inside it if it makes sense. */
+export function insertedIn(html: string, path: NodePath, holds: boolean, { tag }: Dragged): 'inside' | 'after' {
+  if (path.length < 2) return 'inside'
+  if (!holds) return 'after'
+  if (!isTextElement(html, path)) return 'inside'
+  const node = nodeOf(html, path) as ElementNode
+  // An icon goes in its button, and a text after a text. A box or a text will be a `<span>`.
+  if (BLOCKS.has(tag) && tag !== 'div' && tag !== 'p') return 'after'
+  const isControl = ['a', 'button', 'label', 'summary'].includes(node.name) && !['a', 'button', 'label'].includes(tag)
+  const isBox = node.children.every((child) => child.type === 'element' || child.type === 'comment' || (child.type === 'text' && child.value.trim() === ''))
+  return isControl || isBox ? 'inside' : 'after'
+}
+/** A box or a text in a line of text is a `<span>`. */
+export function inText<T extends Dragged & { readonly html: string }>(html: string, parent: NodePath, item: T): T {
+  if (!isTextElement(html, parent) || (item.tag !== 'div' && item.tag !== 'p')) return item
+  return { ...item, tag: 'span', html: item.html.replace(new RegExp(`^<${item.tag}`), '<span').replace(new RegExp(`${item.tag}>$`), 'span>') }
 }
 
 export function countChildren(html: string, path: NodePath): number {

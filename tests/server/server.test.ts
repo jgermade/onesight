@@ -46,8 +46,26 @@ const read = (path: string): Promise<string> => readFile(join(directory, path), 
 describe('MCP server', () => {
   it('offers its tools and explains the format', async () => {
     const { tools } = await client.listTools()
-    expect(tools.map(({ name }) => name)).toEqual(['list_components', 'read_component', 'apply_ops', 'read_content', 'set_content', 'set_values', 'screenshot', 'check_accessibility', 'export'])
+    expect(tools.map(({ name }) => name)).toEqual(['list_components', 'read_component', 'apply_ops', 'read_content', 'set_content', 'set_values', 'screenshot', 'check_accessibility', 'read_exports', 'set_export', 'export'])
     expect(client.getInstructions()).toContain('<template each=')
+  })
+
+  it('makes views, and connects them', async () => {
+    const none: string = (await call('list_components')).text
+    expect(none).not.toContain('--- views ---')
+    const { text, failed } = await call('apply_ops', { component: 'team', ops: [
+      { op: 'create', view: true, html: '<main><button type="button" on-click="open()">Open</button></main>' },
+      { op: 'setView', settings: { title: 'Team', on: { open: { go: 'team' } } } },
+      { op: 'setStart' },
+    ] })
+    expect(failed, text).toBe(false)
+    expect(text).toContain('Saved: views.json, team/team.html, team/team.css, team/team.fixtures.json')
+    const listed = (await call('list_components')).text
+    expect(listed).toContain('--- views ---\nteam\n  props: none')
+    expect(listed).toContain('"start": "team"')
+    expect(listed).toContain('--- map of the views ---\nteam (/): goes to team (with open)')
+    const wrong = await call('apply_ops', { component: 'team', revision: revision(text), ops: [{ op: 'setView', settings: { on: { open: { go: 'none' } } } }] })
+    expect(wrong.text).toContain('there is no view "none"')
   })
 
   it('lists components with types and tokens', async () => {
@@ -315,5 +333,85 @@ describe('export', () => {
     const { text, failed } = await call('export', { target: 'vue', component: 'user-list' })
     expect(failed).toBe(true)
     expect(text).toContain('tab-bar/tab-bar.css')
+  })
+})
+
+describe('the exports to a site', () => {
+  let root: string
+  let site: Client
+  const use = async (name: string, args: Record<string, unknown> = {}): Promise<{ text: string; failed: boolean }> => {
+    const { content, isError } = await site.callTool({ name, arguments: args })
+    return { text: (content as { text: string }[]).map(({ text }) => text).join('\n'), failed: isError === true }
+  }
+  const written = async (): Promise<unknown> => JSON.parse(await readFile(join(root, 'design/onesight.json'), 'utf8'))
+  const has = (path: string): Promise<boolean> => readFile(join(root, path)).then(() => true, () => false)
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), 'onesight-site-'))
+    await cp(examples, join(root, 'design'), { recursive: true })
+    await mkdir(join(root, 'src'))
+    await writeFile(join(root, 'package.json'), '{ "dependencies": { "react": "19" } }')
+    await writeFile(join(root, 'design/onesight.json'), '{ "margin": 0 }\n')
+    await mkdir(join(root, 'design/people'))
+    await writeFile(join(root, 'design/people/people.html'), '<template view="people" props="title: string"><main><button type="button" on-click="save()">{title}</button></main></template>')
+    await writeFile(join(root, 'design/people/people.css'), '')
+    await writeFile(join(root, 'design/people/people.fixtures.json'), '{ "default": { "props": { "title": "People" } } }')
+    const [near, far] = InMemoryTransport.createLinkedPair()
+    site = new Client({ name: 'test', version: '0.0.0' })
+    await Promise.all([createServer(join(root, 'design'), { output: undefined, scripts: page }).connect(far), site.connect(near)])
+  })
+  afterEach(async () => {
+    await site.close()
+    await rm(root, { recursive: true })
+  })
+
+  it('offers a place, exports there, changes the shape and stops', async () => {
+    const none = await use('read_exports')
+    expect(none.text).toContain('nothing is exported')
+    expect(none.text).toContain('uses react. A place for the code is "../src/design"')
+
+    expect((await use('set_export', { target: 'react', settings: { to: '../src/design' } })).text).toContain('Saved: onesight.json')
+    expect(await has('src/design/people/people.tsx')).toBe(true)
+    expect(await has('src/design/App.tsx')).toBe(false)
+
+    const settings = { to: '../src/design', as: 'application', router: 'history' }
+    const { text } = await use('set_export', { target: 'react', settings })
+    expect(await written()).toEqual({ margin: 0, export: { react: settings } })
+    expect(await has('src/design/App.tsx')).toBe(true)
+    expect(text).toContain('people: src/design/people/people.code.ts (not written); data: title; events: save; not in the code yet: title, save')
+
+    await writeFile(join(root, 'src/design/people/people.code.ts'), "export const load = async () => ({ title: 'x' })\nexport const on = { save() {} }\n")
+    expect((await use('read_exports')).text).toContain('people.code.ts (written); data: title; events: save\n')
+    expect((await use('set_export', { target: 'react', settings })).text).toContain('It was already so.')
+
+    expect((await use('set_export', { target: 'react', settings: null })).failed).toBe(false)
+    expect(await written()).toEqual({ margin: 0 })
+    expect(await has('src/design/App.tsx')).toBe(true)
+  })
+
+  it('changes nothing if the settings are wrong', async () => {
+    await mkdir(join(root, 'src/mine'))
+    await writeFile(join(root, 'src/mine/a.ts'), '')
+    const wrong: [Record<string, unknown>, string][] = [
+      [{ target: 'react' }, 'missing field `settings`'],
+      [{ target: 'angular', settings: { to: '../src/design' } }, 'unknown variant'],
+      [{ target: 'react', settings: { to: '../src/design', as: 'web' } }, 'Only astro'],
+      [{ target: 'react', settings: { to: '../src/design', as: 'application', router: 'vue-router' } }, 'only for vue'],
+      [{ target: 'react', settings: { to: '../../out' } }, 'Nothing was saved'],
+      [{ target: 'react', settings: { to: '../src/mine' } }, 'already has other files'],
+      [{ target: 'vue', settings: null }, 'is not exported'],
+    ]
+    for (const [args, message] of wrong) {
+      const { text, failed } = await use('set_export', args)
+      expect([args, failed]).toEqual([args, true])
+      expect(text).toContain(message)
+    }
+    expect(await readFile(join(root, 'design/onesight.json'), 'utf8')).toBe('{ "margin": 0 }\n')
+  })
+
+  it('says why the settings cannot be used', async () => {
+    await writeFile(join(root, 'design/onesight.json'), '{ "export": { "react": 3 } }')
+    expect((await use('read_exports')).text).toContain('--- problems in onesight.json ---')
+    expect((await use('set_export', { target: 'react', settings: { to: '../src/design' } })).failed).toBe(true)
   })
 })

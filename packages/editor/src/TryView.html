@@ -1,0 +1,92 @@
+<!-- The app, going from one view to another as who uses it. Its data are the examples: no code runs. -->
+<script :setup="{ project, start, siteStyles, margin, width, examplesOf }: Props" lang="ts">
+  import type { CompiledProject, Fixture } from '@onesight/core'
+  import type { Visit } from './flow'
+
+  interface Props {
+    project: CompiledProject
+    start: string
+    siteStyles: string
+    margin: number | undefined
+    width: number | undefined
+    /** The examples of a view, in the language of the canvas. */
+    examplesOf: (view: string) => Readonly<Record<string, Fixture>>
+  }
+
+  const AppIcon = await import('./AppIcon.html')
+  const { cssAt, moveFiles } = await import('./address')
+  const { afterEvent, afterLink, propsOf, startVisit } = await import('./flow')
+  const { renderComponent, renderStyles, watchAway } = await import('@onesight/render')
+
+  let visits: readonly Visit[] = $raw(startVisit(project, start))
+  let note = ''
+  let example = 'default'
+  $: now = $raw(visits.at(-1)!)
+  $: examples = $raw(project.components.has(now.view) ? examplesOf(now.view) : {})
+
+  const go = (next: { visits: readonly Visit[]; note: string }): void => {
+    // In another view, or in the same one again.
+    if (next.visits.length !== visits.length) example = 'default'
+    visits = $raw(next.visits)
+    note = next.note
+  }
+  const back = (): void => go({ visits: visits.slice(0, -1), note: '' })
+
+  /** Where an element is, as the indexes of it and what is around it. */
+  const placeOf = (element: Element, root: Element): number[] => {
+    const place: number[] = []
+    for (let at = element; at !== root && at.parentElement; at = at.parentElement) place.unshift([...at.parentElement.children].indexOf(at))
+    return place
+  }
+
+  const draw = (..._: readonly unknown[]): void => {
+    const page = $self('iframe')?.contentDocument
+    if (!page?.body || !project.components.has(now.view)) return
+    const { body } = page
+    // Each change draws the view again, so the element that hears may be the one of before.
+    watchAway(page, () => true)
+    const visit = visits.length
+    page.head.replaceChildren(...[siteStyles, renderStyles(project)].map((css) => Object.assign(page.createElement('style'), { textContent: cssAt(css) })))
+    body.style.margin = `${margin ?? 24}px`
+    const fixture = examples[example] ?? examples.default
+    if (!fixture) return
+    // The one that is being used is new too: the focus and the cursor go to it.
+    const focused = page.activeElement && page.activeElement !== body && body.contains(page.activeElement) ? page.activeElement as HTMLInputElement : undefined
+    const place = focused && placeOf(focused, body)
+    const cursor = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] as const : undefined
+    const drawn = renderComponent(project, now.view, {
+      props: propsOf(now, fixture), ...(fixture.slots && { slots: fixture.slots }),
+      onEvent: (event, argument) => { if (visits.length === visit) go(afterEvent(project, visits, event, argument)) },
+      onLink: (view, params) => go(afterLink(project, visits, view, params)),
+    }, document.implementation.createHTMLDocument())
+    moveFiles(drawn)
+    // Nothing leaves the app: the other links are of the web.
+    drawn.addEventListener('click', (event) => {
+      const link = (event.target as Element).closest?.('a[href]')
+      if (!link || event.defaultPrevented) return
+      event.preventDefault()
+      note = `It is a link to ${link.getAttribute('href')}.`
+    })
+    drawn.addEventListener('submit', (event) => event.preventDefault())
+    body.replaceChildren(drawn)
+    const next = place?.reduce<Element | undefined>((element, index) => element?.children[index], body) as HTMLInputElement | undefined
+    if (!next || next.localName !== focused?.localName) return
+    next.focus()
+    // Not every kind of field has a cursor.
+    if (cursor && cursor[0] !== null) next.setSelectionRange(cursor[0], cursor[1])
+  }
+  $: draw(project, now, example, examples, siteStyles, margin)
+</script>
+
+<div class="canvas trying">
+  <div class="try-bar" role="group" aria-label="Trying the app">
+    <button type="button" class="action" :disabled="visits.length < 2" @click="back()">‹ Back</button>
+    <strong aria-live="polite">{{ now.view }}</strong>
+    <label :if="Object.keys(examples).length > 1" class="field">Example
+      <select :value="example" aria-label="Example of the view" @change="example = $event.target.value"><option :each="name in Object.keys(examples)" :key="name">{{ name }}</option></select>
+    </label>
+    <span class="try-note" role="status">{{ note }}</span>
+    <button type="button" class="action primary" @click="$emit('close')">Stop</button>
+  </div>
+  <iframe title="The app" sandbox="allow-same-origin" srcdoc="<!DOCTYPE html><html><head></head><body></body></html>" :style="width === undefined ? '' : `width: ${width}px`" @load="draw()"></iframe>
+</div>

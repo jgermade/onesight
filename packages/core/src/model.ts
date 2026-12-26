@@ -51,6 +51,13 @@ export interface ModelFill {
   readonly children: readonly ModelNode[]
 }
 
+export interface ModelLink {
+  readonly view: string
+  readonly params: readonly ModelProp[]
+  /** Texts as they are, and values to encode. With only texts, it is also the `href` of the element. */
+  readonly address: readonly (string | ResolvedPath)[]
+}
+
 export interface ModelElement {
   readonly kind: 'element'
   readonly at: NodePath
@@ -58,6 +65,8 @@ export interface ModelElement {
   readonly attributes: readonly ModelAttribute[]
   readonly handlers: readonly ModelHandler[]
   readonly children: readonly ModelNode[]
+  /** Where an `<a view>` goes. */
+  readonly link?: ModelLink
 }
 
 export interface ModelInstance {
@@ -93,10 +102,13 @@ export type ModelNode =
 
 export interface ComponentModel {
   readonly name: string
+  /** A screen, which nothing contains. */
+  readonly isView: boolean
   readonly props: readonly Prop[]
   readonly slots: readonly string[]
   readonly events: ReadonlyMap<string, Member | undefined>
-  readonly root: ModelElement
+  /** In a view it can be another component. */
+  readonly root: ModelElement | ModelInstance
   readonly css: string
   /** The kinds of rich text that its elements hold. */
   readonly rich: readonly RichKind[]
@@ -107,6 +119,53 @@ export interface CompiledProject {
   readonly typeNames: readonly string[]
   readonly tokens: string
   readonly components: ReadonlyMap<string, ComponentModel>
+  readonly views: Views
+  /** The map of the views. */
+  readonly flow: readonly Flow[]
+}
+
+export interface Flow {
+  readonly view: string
+  /** As `/team/{id}`. */
+  readonly address: string
+  readonly to: readonly FlowStep[]
+  /** Its events that are for the code of the user. */
+  readonly free: readonly string[]
+  /** Whether something takes there from the first view. */
+  readonly isReached: boolean
+}
+
+export interface FlowStep {
+  readonly view: string
+  /** The event that takes there, or where the link is. */
+  readonly event?: string
+  readonly linkIn?: string
+}
+
+/** `$value` is the argument of the event. */
+export type ViewAction =
+  | { readonly go: string; readonly with?: Readonly<Record<string, unknown>> }
+  | { readonly toggle: string }
+  | { readonly set: string; readonly to: unknown }
+
+/** What a view does, from `views.json`. */
+/** A text, or one of the texts of the site. */
+export type Words = string | { readonly $content: string }
+
+export interface ViewSettings {
+  readonly title?: Words
+  /** What a web says of the page to others. */
+  readonly description?: Words
+  /** The same one in every language, or one for each. */
+  readonly path?: string | Readonly<Record<string, string>>
+  readonly params?: readonly string[]
+  readonly state?: Readonly<Record<string, unknown>>
+  readonly on?: Readonly<Record<string, ViewAction>>
+}
+
+export interface Views {
+  readonly start?: string
+  readonly views: Readonly<Record<string, ViewSettings>>
 }
 
 export type CompileResult =

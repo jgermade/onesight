@@ -1,0 +1,5 @@
+.foot { display: flex; flex-wrap: wrap; gap: 16px 40px; justify-content: space-between; padding: 32px var(--side) 40px; background: #18243a; color: #ffffff; }
+.made { margin: 0; }
+.links { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.link { color: #ffffff; text-decoration-color: #8593a9; text-underline-offset: 4px; }
+.link:hover { text-decoration-color: #ffffff; }

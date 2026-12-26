@@ -1,5 +1,5 @@
 <script :setup lang="ts">
-  import type { DataPath, ListChange, NodePath, Operation } from '@onesight/core'
+  import type { CompiledProject, DataPath, Fixture, ListChange, NodePath, Operation, ViewAction } from '@onesight/core'
   import type { Items } from '@onesight/render'
   import type { Choice } from './images'
   import type { PaletteItem } from './palette'
@@ -19,6 +19,12 @@
   const ContentPanel = await import('./ContentPanel.html')
   const DesignPanel = await import('./DesignPanel.html')
   const HandlesLayer = await import('./HandlesLayer.html')
+  const DataPanel = await import('./DataPanel.html')
+  const LinkPanel = await import('./LinkPanel.html')
+  const MapView = await import('./MapView.html')
+  const IntegrationView = await import('./IntegrationView.html')
+  const TryView = await import('./TryView.html')
+  const ViewPanel = await import('./ViewPanel.html')
   const ImagePicker = await import('./ImagePicker.html')
   const InsertPanel = await import('./InsertPanel.html')
   const NameChanger = await import('./NameChanger.html')
@@ -32,17 +38,20 @@
   const { readFixtures, resolveFixture, serialize, widthLimit } = await import('@onesight/core')
   const { placeIn, renderStyles } = await import('@onesight/render')
   const { iconOfRow } = await import('./icons')
+  const { layoutOf, newView } = await import('./layout')
   const { changesFor, choiceOf, filesFor, markupOf, sizeOf } = await import('./images')
+  const { connect: connectEvent, freeName, goTo, missingIn } = await import('./flow')
+  const { withNewProps } = await import('./data')
   const { startOf } = await import('./names')
-  const { componentItems } = await import('./palette')
-  const { canHold, countChildren, dragged, endDrag, isTextElement, movedPath, place, targetOf } = await import('./place')
+  const { componentItems, layoutItems, pastedItem } = await import('./palette')
+  const { canHold, countChildren, dragged, endDrag, insertedIn, inText, movedPath, place, targetOf } = await import('./place')
   const { useProject } = await import('./project')
   const { freeClass, keyOf, queryFor } = await import('./rules')
   const { derived } = await import('./derive')
-  const { classesOf, contains, follow: followPath, idOf, nodeOf, rowsOf, textSource } = await import('./tree')
+  const { classesOf, contains, follow: followPath, idOf, isViewSource, nodeOf, rowsOf, textSource } = await import('./tree')
   const { listAt, valueAt, valuesOf, withFixtureList, withFixtureValue } = await import('./values')
 
-  const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, load, addImage, hasImages, connect, undo, redo } = useProject()
+  const { source, siteStyles, siteMargin, siteProblems, revisions, setView, compiled, diagnostics, connected, problem, undoable, redoable, apply, setText, setTexts, setItem, setValues, setName, designValues, brand, self, setBrand, setExport, load, addImage, hasImages, connect, undo, redo } = useProject()
 
   const WIDTHS = $raw([
     { label: 'Phone', icon: 'phone', value: 375 },
@@ -62,17 +71,43 @@
   let hovered: string | undefined
   let rendered: Rendered | undefined
 
-  const names = derived(() => Object.keys(source.value?.components ?? {}).sort())
+  const all = derived(() => Object.entries(source.value?.components ?? {}).map(([name, { html }]) => ({ name, isView: isViewSource(html) })).sort((a, b) => (a.name < b.name ? -1 : 1)))
+  const names = derived(() => all.value.filter(({ isView }) => !isView).map(({ name }) => name))
+  /** The first one that the app shows. */
+  const start = derived(() => compiled.value?.project.views.start)
+  const viewNames = derived(() => {
+    const found = all.value.filter(({ isView }) => isView).map(({ name }) => name)
+    return [...found.filter((name) => name === start.value), ...found.filter((name) => name !== start.value)]
+  })
+  const has = (name: string): boolean => all.value.some((other) => other.name === name)
+
+  /** The address of the mode, when none of its views is open. No name has a slash. */
+  const STRUCTURE = '/structure'
+  const INTEGRATION = '/integration'
+  type Mode = 'components' | 'structure' | 'integration'
+  /** The one that stays while the user goes into the components of a view. */
+  let keptMode: Mode | undefined
+  const modeOf = (() => {
+    let last: Mode = 'components'
+    // What is open may have just been deleted.
+    return (kept: Mode | undefined, open: string, views: readonly string[], components: readonly string[]): Mode =>
+      (last = kept ?? (open === INTEGRATION ? 'integration' : open === STRUCTURE || views.includes(open) ? 'structure' : components.includes(open) ? 'components' : last))
+  })()
+  const mode = derived(() => modeOf(keptMode, wanted, viewNames.value, names.value))
+  const listed = derived(() => (mode.value === 'structure' ? viewNames.value : names.value))
+  /** The components that others go inside. */
+  const nestable = derived((): ReadonlySet<string> => new Set([...compiled.value?.project.components.values() ?? []].filter(({ slots }) => slots.length > 0).map(({ name }) => name)))
   let search = ''
   /** The components that no other uses are where one starts: pages. */
   const groups = derived(() => {
     const isUsed = (name: string): boolean => Object.values(source.value!.components).some(({ html }) => new RegExp(`<${name}[\\s/>]`).test(html))
-    const found = names.value.filter((name) => name.includes(search.trim().toLowerCase()))
+    const found = listed.value.filter((name) => name.includes(search.trim().toLowerCase()))
+    if (mode.value === 'structure') return found.length > 0 ? [{ title: 'Views', names: found }] : []
     const tops = found.filter((name) => !isUsed(name))
     const parts = found.filter((name) => !tops.includes(name))
     return [{ title: 'Components', names: tops }, { title: 'Used in others', names: parts }].filter((group) => group.names.length > 0)
   })
-  const component = derived(() => (names.value.includes(wanted) ? wanted : names.value[0]))
+  const component = derived(() => (has(wanted) ? wanted : mode.value === 'components' ? listed.value[0] : undefined))
   const files = derived(() => (component.value ? source.value!.components[component.value] : undefined))
   const html = derived(() => files.value?.html ?? '')
   /** Paths move when the document changes: follow the node. */
@@ -139,11 +174,101 @@
 
   const open = (name: string): void => {
     trail = []
+    keptMode = undefined
     show(name)
+  }
+  /** The component that was open before going to the views. */
+  const kept: { component?: string | undefined } = $raw({})
+  const setMode = (next: Mode): void => {
+    // From a view, the mode goes back to the map.
+    if (next === mode.value && next === 'components') return
+    if (mode.value === 'components') kept.component = trail[0]?.component ?? component.value
+    const last = kept.component
+    search = ''
+    isNaming = false
+    naming = undefined
+    open(next === 'integration' ? INTEGRATION : next === 'structure' ? STRUCTURE : last !== undefined && has(last) ? last : names.value[0] ?? '')
+    // Without any component, nothing says which mode it is.
+    if (mode.value !== next) keptMode = next
+  }
+
+  /* The map. */
+  const isMap = derived(() => mode.value === 'structure' && component.value === undefined && viewNames.value.length > 0 && compiled.value !== undefined)
+  let chosenView: string | undefined
+  /** A connection that was started in the map, and needs something that only the user knows. */
+  let wantedAction: { view: string; event: string; action: ViewAction } | undefined
+  /** The view that the panel is about: the one of the map, or the open one. */
+  const shownView = derived(() => {
+    const name = component.value ?? (isMap.value ? chosenView : undefined)
+    return name !== undefined && compiled.value?.project.components.get(name)?.isView ? name : undefined
+  })
+  const lost = derived(() => compiled.value?.project.flow.filter(({ isReached }) => !isReached).length ?? 0)
+  const chooseView = (name: string | undefined): void => {
+    chosenView = name
+    wantedAction = undefined
+  }
+  const connectViews = async ({ view, event, to }: { view: string; event: string; to: string }): Promise<void> => {
+    if (!compiled.value) return
+    const { project } = compiled.value
+    const action = goTo(project, to, project.components.get(view)?.events.get(event))
+    chooseView(view)
+    if (missingIn(project, action).length > 0) {
+      wantedAction = { view, event, action }
+      return
+    }
+    await apply(view, () => [connectEvent(compiled.value!.project, view, event, action)])
+  }
+  const createFrom = async ({ name, from }: { name: string; from: { view: string; event: string } }): Promise<void> => {
+    if (!compiled.value) return
+    // It is likely to be in the same one as where the user comes from.
+    const { source, project } = compiled.value
+    if (await apply(name, newView(source, project, name, layoutOf(source, project, from.view)))) await connectViews({ ...from, to: name })
+  }
+  type FromProject = (project: CompiledProject) => Operation[]
+  /** With what the changes before this one left. */
+  const changeView = async (name: string, ops: Operation[] | FromProject): Promise<void> => {
+    if (await apply(name, typeof ops === 'function' ? () => ops(compiled.value!.project) : ops)) wantedAction = undefined
+  }
+  /** The view that the app was started from, while it is being tried. */
+  let trying: string | undefined
+  const tryApp = (): void => {
+    select(undefined)
+    trying = (component.value && shownView.value) || (start.value ?? viewNames.value[0])
+  }
+  const examplesOf = (name: string): Record<string, Fixture> => {
+    const { source, project } = compiled.value!
+    if (!project.components.has(name)) return {}
+    return Object.fromEntries(Object.entries(readFixtures(source, name)).map(([key, fixture]) => [key, resolveFixture(source, fixture, language.value)]))
+  }
+
+  /* The panels at the sides can be narrow, to leave the room for the design. */
+  type Side = 'left' | 'right'
+  const NARROW = 'onesight-narrow'
+  const readNarrow = (): Record<Side, boolean> => {
+    try {
+      const known = JSON.parse(localStorage.getItem(NARROW) ?? '{}')
+      return { left: known.left === true, right: known.right === true }
+    } catch {
+      return { left: false, right: false }
+    }
+  }
+  let narrow = readNarrow()
+  const showDesign = (): void => {
+    select(undefined)
+    if (narrow.right) void setNarrow('right', false)
+  }
+  const setNarrow = async (side: Side, isNarrow: boolean): Promise<void> => {
+    narrow = { ...narrow, [side]: isNarrow }
+    // A browser may not let anything be kept.
+    try { localStorage.setItem(NARROW, JSON.stringify(narrow)) } catch { /* It is only for this time. */ }
+    await $tick()
+    $self<HTMLElement>(`.fold.${side}`)?.focus()
+    if (zoom !== 1) zoom = fitting()
   }
   /** Goes into a component from another one that uses it. */
   const enter = (name: string): void => {
-    if (!component.value || !names.value.includes(name)) return
+    if (!component.value || !has(name)) return
+    keptMode = mode.value
     trail = [...trail, { component: component.value, selected, top: canvasElement()?.scrollTop ?? 0 }]
     show(name)
     canvasElement()?.scrollTo({ top: 0 })
@@ -159,14 +284,18 @@
     canvasElement()?.scrollTo({ top: step.top })
   }
   const onEscape = (): void => {
-    if (selected) select(undefined)
-    else void leaveTo(trail.length - 1)
+    if (trying) trying = undefined
+    else if (selected) select(undefined)
+    else if (trail.length > 0) void leaveTo(trail.length - 1)
+    else if (isMap.value) chooseView(undefined)
+    else if (mode.value === 'structure') setMode('structure')
   }
 
   const show = (name: string): void => $batch(() => {
     // The canvas has not drawn it yet.
     if (name !== component.value) rendered = undefined
     wanted = name
+    trying = undefined
     fixtureName = 'default'
     selected = undefined
     hovered = undefined
@@ -208,12 +337,22 @@
     chosenRule = undefined
   }
   /** Gives the selected element a class that no other has, and changes go there. */
-  const styleAlone = (): void => {
+  /** While a node gets its own class: a change of its styles would still go to every node like it. */
+  let isSeparating = false
+  const styleAlone = async (): Promise<void> => {
     const [node, row] = [selectedNode.value, selectedRow.value]
     if (node?.type !== 'element' || !row || !files.value) return
     const name = freeClass(node.name, files.value.html, files.value.css)
     chosenRule = keyOf({ selector: `.${name}`, ...(media.value !== undefined && { media: media.value }) })
-    change([{ op: 'setAttr', node: row.path, name: 'class', value: [...classesOf(node), name].join(' ') }])
+    if (!component.value) return
+    isSeparating = true
+    const changed = await apply(component.value, [{ op: 'setAttr', node: row.path, name: 'class', value: [...classesOf(node), name].join(' ') }])
+    // Until the canvas has it, for a second at most.
+    for (let frame = 0; changed && frame < 60 && !selectedElement.value?.classList.contains(name); frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+    }
+    await $tick()
+    isSeparating = false
   }
   const saveStyle = async (change: Operation | readonly Operation[]): Promise<void> => {
     const shown = previewCss
@@ -299,7 +438,12 @@
   }
 
   const change = (ops: Operation[]): void => {
-    if (component.value) void apply(component.value, ops)
+    const at = dataPlace.value[0]?.place
+    const added = at ? withNewProps(at, ops) : []
+    if (component.value) void apply(component.value, [...added, ...ops])
+  }
+  const setStart = (name: string): void => {
+    void apply(name, [{ op: 'setStart' }])
   }
 
   /** The component that is getting another name, or going away. */
@@ -320,14 +464,23 @@
     }
   }
   let isNaming = false
-  const create = async (name: string): Promise<void> => {
+  const layouts = derived(() => (source.value && compiled.value ? layoutItems(source.value, compiled.value.project) : []))
+  const createView = async ({ name, layout }: { name: string; layout: string | undefined }): Promise<void> => {
+    if (!compiled.value) return
+    const isFirst = viewNames.value.length === 0
+    if (!(await apply(name, [...newView(compiled.value.source, compiled.value.project, name, layout), ...(isFirst ? [{ op: 'setStart' } as const] : [])]))) return
+    isNaming = false
+    open(name)
+    select(layout ? '0.0' : '0')
+  }
+  const create = async ({ name, isForBrand }: { name: string; isForBrand: boolean }): Promise<void> => {
     // With the font and the color of the design, if it has them, and not the ones of the browser.
-    const known = designValues.value.map((value) => value.name)
+    const known = designValues.value.filter(({ place }) => !isForBrand || place === 'brand').map((value) => value.name)
     const pick = (property: string, pattern: RegExp): [string, string][] => known.filter((value) => pattern.test(value)).slice(0, 1).map((value) => [property, `var(${value})`])
     const declarations = Object.fromEntries([...pick('font-family', /^--font(?:-(?:body|sans|text|base))?$/), ...pick('color', /^--color-text$/)])
     const isStyled = siteStyles.value === '' && Object.keys(declarations).length > 0
     const styled: Operation[] = isStyled ? [{ op: 'setStyle', selector: `.${name.split('-').at(-1)}`, declarations }] : []
-    if (!(await apply(name, [{ op: 'create', html: startOf(name) }, ...styled]))) return
+    if (!(await apply(name, [{ op: 'create', html: startOf(name) }, ...styled], isForBrand))) return
     isNaming = false
     open(name)
     select('0')
@@ -356,7 +509,7 @@
     const name = component.value
     const path = item.path ? movedPath(item.path, target) : [...target.parent, target.index]
     if (!name || !path) return
-    const done = await apply(name, [item.path
+    const done = await apply(name, [...item.before ?? [], item.path
       ? { op: 'move', node: item.path, ...target }
       : { op: 'insert', ...target, html: item.html ?? '' }])
     if (done && component.value === name) select(idOf(path))
@@ -371,20 +524,42 @@
     void put(node ? { label: item.label, tag: item.tag, html: serialize([node]) } : item, target)
   }
 
+  /** Where the content of who uses the component goes. The first one has no name. */
+  const slotFor = (item: PaletteItem): PaletteItem => {
+    const slots = compiled.value?.project.components.get(component.value ?? '')?.slots ?? []
+    if (item.tag !== 'slot' || slots.length === 0) return item
+    return { ...item, html: slots.includes('default') ? `<slot name="${freeName('other', slots)}"></slot>` : item.html }
+  }
   /** Without a mouse: inside the selection, or after it if it is text or cannot hold anything. */
-  const insert = async (item: PaletteItem): Promise<void> => {
+  const insert = async (chosen: PaletteItem): Promise<void> => {
+    const item = slotFor(chosen)
     const path = selectedRow.value?.path ?? [0]
-    const isInside = path.length < 2 || (holds(path) && !isTextElement(html.value, path))
-    const target = targetOf(html.value, { kind: isInside ? 'inside' : 'after', path }, item)
+    const kind = insertedIn(html.value, path, holds(path), item)
+    const fit = inText(html.value, kind === 'inside' ? path : path.slice(0, -1), item)
+    const target = targetOf(html.value, { kind, path }, fit)
     if (!target) {
       problem.value = `${item.label} cannot go there. Select another element.`
       return
     }
-    await put(item, target)
+    await put(fit, target)
     // Which one is the next thing to say.
     if (item.tag !== 'img') return
     await $tick()
     pickImage()
+  }
+
+  /** Markup from another place: an icon as SVG, or a piece of a page. */
+  const paste = async (event: ClipboardEvent): Promise<void> => {
+    if (!component.value || isMap.value || trying || (event.target as Element).closest('input, textarea, [contenteditable]')) return
+    const item = pastedItem(event.clipboardData?.getData('text/plain') ?? '')
+    if (!item) return
+    event.preventDefault()
+    await insert(item)
+  }
+  const copy = (event: ClipboardEvent): void => {
+    if (!selectedNode.value || (event.target as Element).closest('input, textarea') || !getSelection()?.isCollapsed) return
+    event.preventDefault()
+    event.clipboardData?.setData('text/plain', serialize([selectedNode.value]).trim())
   }
 
   const canRemove = derived(() => (selectedRow.value?.path.length ?? 0) > 1)
@@ -474,7 +649,7 @@
   const step = async (direction: 'undo' | 'redo'): Promise<void> => {
     const changed = await (direction === 'undo' ? undo() : redo())
     // Show what changed, which may be in another component.
-    if (changed && changed !== component.value && names.value.includes(changed)) open(changed)
+    if (changed && changed !== component.value && has(changed) && !(isMap.value && viewNames.value.includes(changed))) open(changed)
   }
 
   /** Who asked for an image, while one is being chosen. */
@@ -629,12 +804,16 @@
   const onHashchange = (): void => open(nameInUrl())
   const disconnect = connect()
   window.addEventListener('keydown', onShortcut)
+  window.addEventListener('paste', paste)
+  window.addEventListener('copy', copy)
   window.addEventListener('hashchange', onHashchange)
   window.addEventListener('dragover', keepPage)
   window.addEventListener('drop', keepPage)
   $destroyed(() => {
     disconnect()
     window.removeEventListener('keydown', onShortcut)
+    window.removeEventListener('paste', paste)
+    window.removeEventListener('copy', copy)
     window.removeEventListener('hashchange', onHashchange)
     window.removeEventListener('dragover', keepPage)
     window.removeEventListener('drop', keepPage)
@@ -663,6 +842,22 @@
     const [row, node] = [selectedRow.value, selectedNode.value]
     return row && node && files.value ? [{ key: `${component.value} ${row.id}`, row, node, css: files.value.css }] : []
   })
+  const panelView = derived(() => (inspected.value.length === 0 && shownView.value && compiled.value ? [{ view: shownView.value, project: compiled.value.project, source: compiled.value.source }] : []))
+  const dataPlace = derived(() => {
+    const [shown, it] = [view.value, inspected.value[0]]
+    if (!shown || it?.node.type !== 'element' || it.node.name === 'template' || it.node.name === 'slot') return []
+    const { source, project, component: name, fixtures, current } = shown
+    return [{ key: it.key, place: { source, project, component: name, path: it.row.path, node: it.node, example: fixtures[current] && resolveFixture(source, fixtures[current], language.value), language: language.value } }]
+  })
+  const changeData = async ({ ops, path }: { ops: Operation[]; path: NodePath }): Promise<void> => {
+    const name = component.value
+    if (name && (await apply(name, ops)) && component.value === name) select(idOf(path))
+  }
+  /** A component of the brand has no links: its apps do not have the same views. */
+  const linkable = derived(() => {
+    const [name, project, source, it] = [component.value, compiled.value?.project, compiled.value?.source, inspected.value[0]]
+    return name && project && source && it?.node.type === 'element' && !brand.value?.components.includes(name) ? [{ key: it.key, name, project, source, node: it.node, path: it.row.path }] : []
+  })
   const onCanvas = derived(() => {
     const [element, node] = [selectedElement.value, selectedNode.value]
     if (!element || node?.type !== 'element' || !rendered || !files.value) return []
@@ -670,43 +865,52 @@
   })
 </script>
 
-<div class="app" @keydown="$event.key === 'Escape' && onEscape()">
-  <aside class="side">
+<div class="app" :class="{ 'narrow-left': narrow.left, 'narrow-right': narrow.right, alone: mode.value === 'integration' }" :inert="isSeparating" @keydown="$event.key === 'Escape' && onEscape()">
+  <aside :if="narrow.left" class="rail" aria-label="Tools">
+    <button type="button" class="fold left" aria-label="Show the panel" title="Show the panel" @click="setNarrow('left', false)"><AppIcon name="expand" /></button>
+    <InsertPanel :if="view.value" :components="paletteComponents.value" :thumbs="undefined" :isNarrow="true" @insert="insert($event.detail)" />
+  </aside>
+  <aside :else class="side">
     <section class="components">
       <div class="fixed">
         <div class="heading">
-          <h2 id="components">Components</h2>
-          <button type="button" :aria-expanded="isNaming" @click="isNaming = !isNaming">New</button>
+          <h2 id="components">{{ mode.value === 'structure' ? 'Views' : 'Components' }}</h2>
+          <span>
+            <button type="button" :aria-expanded="isNaming" @click="isNaming = !isNaming">New</button>
+            <button type="button" class="fold left" aria-label="Make the panel narrow" title="Make the panel narrow" @click="setNarrow('left', true)"><AppIcon name="collapse" /></button>
+          </span>
         </div>
-        <NameForm :if="isNaming" @create="create($event.detail)" />
-        <input :if="names.value.length > 12" type="search" class="search" aria-label="Find a component" placeholder="Find" :value="search" @input="search = $event.target.value">
+        <NameForm :if="isNaming && mode.value === 'structure'" kind="view" :layouts="layouts.value.map(({ tag }) => tag)" @create="createView($event.detail)" />
+        <NameForm :if="isNaming && mode.value === 'components'" kind="component" :brand="brand.value?.name" @create="create($event.detail)" />
+        <input :if="listed.value.length > 12" type="search" class="search" :aria-label="mode.value === 'structure' ? 'Find a view' : 'Find a component'" placeholder="Find" :value="search" @input="search = $event.target.value">
       </div>
       <div :each="group in groups.value" :key="group.title" style="display: contents">
-        <h3 :if="group.title !== 'Components'" class="subheading">{{ group.title }}</h3>
+        <h3 :if="group.title === 'Used in others'" class="subheading">{{ group.title }}</h3>
         <ul class="cards" :aria-label="group.title">
           <li :each="name in group.names" :key="name" class="card" :class="{ changing: naming?.name === name }">
             <ComponentThumb :name="name" :thumbs="thumbs.value" />
-            <button type="button" class="component" :aria-current="name === component.value" @click="open(name)">
-              <span class="name"><AppIcon :if="brand.value?.components.includes(name)" name="brand" />{{ name }}</span><span :if="failing.value.has(name)" class="failing">has errors</span>
+            <button type="button" class="component" :aria-current="name === component.value" :title="name === start.value ? 'The first one that the app shows' : nestable.value.has(name) ? 'Others go inside it' : undefined" @click="open(name)">
+              <span class="name"><AppIcon :if="name === start.value" name="flag" /><AppIcon :if="nestable.value.has(name)" name="nestable" /><AppIcon :if="brand.value?.components.includes(name)" name="brand" />{{ name }}</span><span :if="failing.value.has(name)" class="failing">has errors</span>
             </button>
             <span class="tools">
+              <button :if="mode.value === 'structure' && name !== start.value" type="button" :aria-label="`Make ${name} the first`" title="Make it the first one that the app shows" @click="setStart(name)"><AppIcon name="flag" /></button>
               <button type="button" :aria-label="`Rename ${name}`" title="Rename" :aria-expanded="naming?.name === name && naming.what === 'rename'" @click="startNaming(name, 'rename')"><AppIcon name="pencil" /></button>
               <button type="button" :aria-label="`Delete ${name}`" title="Delete" :aria-expanded="naming?.name === name && naming.what === 'remove'" @click="startNaming(name, 'remove')"><AppIcon name="trash" /></button>
             </span>
-            <NameChanger :each="what in naming?.name === name ? [naming.what] : []" :key="what" kind="component" :name="name" :what="what" @change="changeName($event.detail)" @cancel="naming = undefined" />
+            <NameChanger :each="what in naming?.name === name ? [naming.what] : []" :key="what" kind="component" :isView="mode.value === 'structure'" :name="name" :what="what" @change="changeName($event.detail)" @cancel="naming = undefined" />
           </li>
         </ul>
       </div>
-      <p :if="source.value && names.value.length === 0" class="note">This directory has no components yet.</p>
+      <p :if="source.value && listed.value.length === 0" class="note">{{ mode.value === 'structure' ? 'A view is a whole screen, made of components.' : 'This directory has no components yet.' }}</p>
     </section>
     <section :if="view.value" class="insert">
       <h2>Insert</h2>
       <InsertPanel :components="paletteComponents.value" :thumbs="thumbs.value" @insert="insert($event.detail)" />
     </section>
-    <section class="nodes">
+    <section :if="!isMap.value" class="nodes">
       <h2>Nodes</h2>
       <NodeTree
-        :rows="rows.value" :chosen="selectedId.value" :hovered="hovered" :place="place.value" :holds="holdsRow"
+        :rows="rows.value" :chosen="selectedId.value" :hovered="hovered" :place="place.value" :holds="holdsRow" :nestable="nestable.value"
         @select="select($event.detail)" @hover="hovered = $event.detail ?? undefined" @place="setPlace($event.detail)" @drop="drop()"
       />
       <p :if="component.value && rows.value.length === 0" class="note">The HTML of this component cannot be read.</p>
@@ -716,19 +920,26 @@
   <main class="main">
     <header class="bar">
       <a :if="self.value?.home" class="home-link" :href="self.value.home" title="All the projects">
-        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="All the projects"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="All the projects"><path d="M6 0H22A6 6 0 0 1 28 6V22A6 6 0 0 1 22 28H6A6 6 0 0 1 0 22V6A6 6 0 0 1 6 0Z" /><path class="one" d="M18.5 5H14.5L8 10.2V14.8L13 11.2V23H18.5Z" /></svg>
       </a>
       <span :else class="home-link">
-        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><rect width="28" height="28" rx="8" /><circle cx="14" cy="14" r="7.5" /><circle class="pupil" cx="16.5" cy="11.5" r="3" /></svg>
+        <svg class="logo" viewBox="0 0 28 28" role="img" aria-label="onesight"><path d="M6 0H22A6 6 0 0 1 28 6V22A6 6 0 0 1 22 28H6A6 6 0 0 1 0 22V6A6 6 0 0 1 6 0Z" /><path class="one" d="M18.5 5H14.5L8 10.2V14.8L13 11.2V23H18.5Z" /></svg>
       </span>
+      <div :if="!self.value?.isBrand" class="joined modes" role="group" aria-label="Mode">
+        <button type="button" :aria-pressed="mode.value === 'components'" title="The pieces of the design" @click="setMode('components')"><AppIcon name="component" />Components</button>
+        <button type="button" :aria-pressed="mode.value === 'structure'" title="The screens, made of components" @click="setMode('structure')"><AppIcon name="structure" />Structure<span :if="lost.value > 0" class="count" :title="`${lost.value} that nothing takes to`">{{ lost.value }}</span></button>
+        <button type="button" :aria-pressed="mode.value === 'integration'" title="What it is exported to, and the code that it needs" @click="setMode('integration')"><AppIcon name="integration" />Integration</button>
+      </div>
       <nav class="trail" aria-label="Trail">
         <span :each="visited, index in trail" :key="index" style="display: contents">
           <button type="button" @click="leaveTo(index)">{{ visited.component }}</button><span aria-hidden="true">›</span>
         </span>
-        <h1>{{ component.value ?? self.value?.name ?? 'onesight' }}</h1>
+        <span :if="mode.value === 'structure' && component.value" style="display: contents"><button type="button" @click="setMode('structure')">Map</button><span aria-hidden="true">›</span></span>
+        <h1>{{ mode.value === 'integration' ? 'Integration' : isMap.value ? 'Map' : component.value ?? self.value?.name ?? 'onesight' }}</h1>
       </nav>
-      <button type="button" class="opener" :aria-pressed="isChecking" title="Check the accessibility" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span></button>
-      <button type="button" class="opener" :aria-pressed="!selectedRow.value" title="Colors, spaces and fonts of the design (Escape)" @click="select(undefined)"><AppIcon name="palette" /><span>Design</span></button>
+      <button :if="viewNames.value.length > 0 && mode.value === 'structure'" type="button" class="opener" :aria-pressed="trying !== undefined" title="Go through the app, with the examples as its data" @click="trying ? trying = undefined : tryApp()"><AppIcon name="play" /><span>Try</span></button>
+      <button :if="component.value" type="button" class="opener" :aria-pressed="isChecking" title="Check the accessibility" @click="isChecking = !isChecking"><AppIcon name="check" /><span>Check</span></button>
+      <button :if="mode.value !== 'integration'" type="button" class="opener" :aria-pressed="!selectedRow.value && !narrow.right" title="Colors, spaces and fonts of the design (Escape)" @click="showDesign()"><AppIcon name="palette" /><span>Design</span></button>
       <div class="joined" role="group" aria-label="History">
         <button type="button" aria-label="Undo" :disabled="!undoable.value" :title="undoable.value && `Undo the last change, in ${undoable.value}`" @click="step('undo')"><AppIcon name="undo" /></button>
         <button type="button" aria-label="Redo" :disabled="!redoable.value" :title="redoable.value && `Redo the next change, in ${redoable.value}`" @click="step('redo')"><AppIcon name="redo" /></button>
@@ -745,10 +956,10 @@
           <option :each="name in languages.value" :key="name">{{ name }}</option>
         </select>
       </label>
-      <div class="joined" role="group" aria-label="Canvas width">
+      <div :if="mode.value !== 'integration' && (!isMap.value || trying)" class="joined" role="group" aria-label="Canvas width">
         <button :each="known in WIDTHS" :key="known.label" type="button" :aria-label="known.label" :title="known.value ? `${known.label}, ${known.value}px` : 'The whole width'" :aria-pressed="width === known.value" @click="setWidth(known.value)"><AppIcon :name="known.icon" /></button>
       </div>
-      <div class="joined" role="group" aria-label="Zoom">
+      <div :if="mode.value !== 'integration' && !isMap.value && !trying" class="joined" role="group" aria-label="Zoom">
         <button type="button" aria-label="Zoom out" title="Zoom out (Ctrl+wheel)" @click="setZoom(zoom / 1.25)"><AppIcon name="minus" /></button>
         <button type="button" class="zoom" title="Real size, or the whole width" @click="toggleZoom()">{{ Math.round(zoom * 100) }}%</button>
         <button type="button" aria-label="Zoom in" title="Zoom in (Ctrl+wheel)" @click="setZoom(zoom * 1.25)"><AppIcon name="plus" /></button>
@@ -778,8 +989,17 @@
       </ul>
     </div>
 
+    <IntegrationView :if="mode.value === 'integration'" :turn="source.value" @set="setExport($event.detail)" @open="open($event.detail)" />
+    <TryView
+      :elseif="trying && compiled.value" :project="compiled.value.project" :start="trying" :siteStyles="siteStyles.value" :margin="siteMargin.value" :width="width" :examplesOf="examplesOf"
+      @close="trying = undefined"
+    />
+    <MapView
+      :elseif="isMap.value && compiled.value" :project="compiled.value.project" :thumbs="thumbs.value" :chosen="chosenView"
+      @choose="chooseView($event.detail ?? undefined)" @open="open($event.detail)" @connect="connectViews($event.detail)" @create="createFrom($event.detail)"
+    />
     <CanvasView
-      :if="view.value"
+      :elseif="view.value"
       :project="view.value.project"
       :component="view.value.component"
       :fixture="view.value.fixture"
@@ -828,10 +1048,15 @@
       </QuickMenu>
     </CanvasView>
     <div :else class="canvas">
-      <div :if="source.value && names.value.length === 0" class="welcome">
+      <div :if="source.value && mode.value === 'structure' && viewNames.value.length === 0" class="welcome">
+        <h2>Which is the first screen?</h2>
+        <p>A view is a whole screen: a page of a web, or a screen of an application. What several of them share, such as a header and a menu, is a component that others go inside.</p>
+        <NameForm kind="view" :suggestions="['Home', 'Sign in', 'Users']" :layouts="layouts.value.map(({ tag }) => tag)" @create="createView($event.detail)" />
+      </div>
+      <div :if="source.value && mode.value === 'components' && names.value.length === 0" class="welcome">
         <h2>What do you want to design first?</h2>
         <p>A component can be a small thing, such as a button, or a whole section or page made of others.</p>
-        <NameForm :suggestions="['Hero', 'Header', 'Card', 'Page']" @create="create($event.detail)" />
+        <NameForm kind="component" :suggestions="['Hero', 'Header', 'Card', 'Page']" :brand="brand.value?.name" @create="create($event.detail)" />
       </div>
     </div>
 
@@ -841,14 +1066,19 @@
     />
     <nav class="crumbs" aria-label="Selection">
       <button :each="row in ancestors.value" :key="row.id" type="button" :aria-current="row.id === selectedId.value" @click="select(row.id, selectedItems)">{{ row.name }}</button>
-      <span :if="ancestors.value.length === 0" class="note">Click an element to select it.</span>
+      <span :if="ancestors.value.length === 0" class="note">{{ trying ? 'Use it as who visits it. No code runs, and nothing is saved.' : isMap.value ? 'Pull from the point of an event to the view that it takes to, or to an empty place for a new one.' : mode.value === 'integration' ? 'What is written here goes to onesight.json. The code of the views is yours: onesight begins it, and never changes it.' : 'Click an element to select it.' }}</span>
       <span :if="hint" class="keys">{{ hint }}</span>
     </nav>
   </main>
 
-  <aside class="inspector" aria-label="Inspector">
+  <aside :if="narrow.right" class="rail" aria-label="Closed inspector">
+    <button type="button" class="fold right" aria-label="Show the inspector" title="Show the inspector" @click="setNarrow('right', false)"><AppIcon name="collapse" /></button>
+    <span :if="inspected.value[0]" class="rail-now" :title="inspected.value[0].row.name"><AppIcon :name="iconOfRow(inspected.value[0].row, nestable.value.has(inspected.value[0].row.name))" /></span>
+  </aside>
+  <aside :else class="inspector" aria-label="Inspector">
+    <button type="button" class="fold right" aria-label="Make the inspector narrow" title="Make the inspector narrow" @click="setNarrow('right', true)"><AppIcon name="expand" /></button>
     <header :each="it in inspected.value" :key="0">
-      <AppIcon :name="iconOfRow(it.row)" />
+      <AppIcon :name="iconOfRow(it.row, nestable.value.has(it.row.name))" />
       <h2>{{ it.row.name }}</h2>
       <div :if="canRemove.value" class="joined" role="group" aria-label="Node">
         <button type="button" aria-label="Move up" :disabled="!neighbor(-1)" title="Move up (Alt+Up)" @click="moveBy(-1)"><AppIcon name="up" /></button>
@@ -863,6 +1093,10 @@
     <ContentPanel
       :each="it in inspected.value" :key="it.key" :node="it.node" :path="it.row.path"
       :project="compiled.value?.project" @change="change($event.detail)"
+    />
+    <DataPanel :each="it in dataPlace.value" :key="it.key" :place="it.place" @change="changeData($event.detail)" />
+    <LinkPanel
+      :each="it in linkable.value" :key="it.key" :project="it.project" :source="it.source" :component="it.name" :node="it.node" :path="it.path" @change="change($event.detail)"
     />
     <VariantPanel
       :each="shown in !canRemove.value && selectedRow.value?.kind === 'element' && view.value ? [view.value] : []" :key="shown.component"
@@ -879,6 +1113,10 @@
       <button type="button" class="action" @click="enter(it.row.name)">Open {{ it.row.name }}</button>
     </section>
     <p :if="inspected.value.length > 0 && selectedRow.value?.kind === 'element' && onCanvas.value.length === 0" class="note">This example does not show it. Choose another one to edit its styles.</p>
+    <ViewPanel
+      :each="it in panelView.value" :key="it.view" :project="it.project" :source="it.source" :language="language.value" :view="it.view" :wanted="wantedAction?.view === it.view ? wantedAction : undefined"
+      @change="changeView(it.view, $event.detail)"
+    ><button :if="isMap.value" type="button" class="action" @click="open(it.view)">Open</button></ViewPanel>
     <DesignPanel
       :if="inspected.value.length === 0 && source.value" :values="designValues.value" :brand="brand.value"
       @save="saveValues($event.detail)" @name="setName($event.detail)" @preview="previewValue = $event.detail ?? undefined" @share="setBrand({ action: 'share', values: [$event.detail] })"
@@ -887,7 +1125,7 @@
         <div class="title"><h3><AppIcon name="brand" />{{ self.value.name }}</h3></div>
         <p class="hint">This is the brand: what changes here changes in all of its apps.</p>
       </section>
-      <BrandPanel :else :brand="brand.value" :component="component.value" :isBusy="isAdding" @act="setBrand($event.detail)" @logo="addLogo($event.detail)" />
+      <BrandPanel :else :brand="brand.value" :component="component.value && viewNames.value.includes(component.value) ? undefined : component.value" :isBusy="isAdding" @act="setBrand($event.detail)" @logo="addLogo($event.detail)" />
     </DesignPanel>
   </aside>
   <ImagePicker :if="picking" :current="picking.current" :isBusy="isAdding" @choose="useImage($event.detail)" @file="replaceImage($event.detail)" @close="picking = undefined" />

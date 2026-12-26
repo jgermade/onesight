@@ -1,0 +1,80 @@
+<!-- What an event of a view does. What is chosen is saved when it has everything that it needs. -->
+<script :setup="{ project, view, event, wanted }: Props" lang="ts">
+  import type { CompiledProject, Prop, ViewAction } from '@onesight/core'
+
+  interface Props {
+    project: CompiledProject
+    view: string
+    event: string
+    /** One that was started in the map, and needs something. */
+    wanted: ViewAction | undefined
+  }
+
+  const { EVENT_VALUE, firstValue, goTo, missingIn, paramsOf, settingsOf, takesValue, valueOf } = await import('./flow')
+
+  let draft: ViewAction | undefined
+  $: saved = $raw(settingsOf(project, view).on?.[event])
+  /** What is started and not saved is over when something is saved. */
+  const forget = (..._: readonly unknown[]): void => { draft = undefined }
+  $: forget(JSON.stringify(saved ?? null))
+  $: action = $raw(draft ?? wanted ?? saved)
+  $: argument = $raw(project.components.get(view)?.events.get(event))
+  $: views = $raw([...project.components.values()].filter((model) => model.isView).map(({ name }) => name).sort())
+  const stateOf = (from: CompiledProject): Prop[] => {
+    const names = Object.keys(settingsOf(from, view).state ?? {})
+    // A yes or no that is still data begins to be state when an event changes it.
+    const isGiven = (name: string): boolean => settingsOf(from, view).params?.includes(name) ?? false
+    return from.components.get(view)?.props.filter(({ name, type }) => names.includes(name) || (type.kind === 'boolean' && !isGiven(name))) ?? []
+  }
+  $: state = $raw(stateOf(project))
+  $: chosen = !action ? '' : 'go' in action ? `go ${action.go}` : 'toggle' in action ? `toggle ${action.toggle}` : `set ${action.set}`
+  /** What the action gives a value to. */
+  $: fields = $raw(!action || 'toggle' in action ? [] : 'go' in action ? paramsOf(project, action.go) : state.filter(({ name }) => name === (action as { set: string }).set))
+  const now = (name: string): unknown => (!action || 'toggle' in action ? undefined : 'go' in action ? action.with?.[name] : action.to)
+
+  const save = (next: ViewAction | undefined): void => {
+    draft = next && $raw(next)
+    if (!next || missingIn(project, next).length === 0) $emit('change', next)
+  }
+  const choose = (value: string): void => {
+    const [kind, name] = value.split(' ')
+    if (kind === '' || name === undefined) return save(undefined)
+    if (kind === 'go') return save(goTo(project, name, argument))
+    if (kind === 'toggle') return save({ toggle: name })
+    const prop = state.find((other) => other.name === name)!
+    save({ set: name, to: takesValue(prop, argument) ? EVENT_VALUE : firstValue(prop.type) ?? '' })
+  }
+  const give = (prop: Prop, typed: string): void => {
+    if (!action || 'toggle' in action) return
+    const value = typed === EVENT_VALUE && takesValue(prop, argument) ? typed : valueOf(prop.type, typed)
+    if ('go' in action) {
+      const { [prop.name]: _, ...others } = action.with ?? {}
+      const isGiven = value !== undefined && !(value === '' && prop.optional)
+      save({ go: action.go, with: { ...others, ...(isGiven && { [prop.name]: value }) } })
+    } else if (value !== undefined) {
+      save({ set: action.set, to: value })
+    }
+  }
+</script>
+
+<div class="action-field">
+  <label class="value"><span>{{ event }}</span>
+    <select :value="chosen" :aria-label="`What ${event} does`" @change="choose($event.target.value)">
+      <option value="">Your code</option>
+      <optgroup label="Go to">
+        <option :each="name in views" :key="name" :value="`go ${name}`">{{ name }}</option>
+      </optgroup>
+      <optgroup :if="state.length > 0" label="Change">
+        <option :each="prop in state.filter((other) => other.type.kind === 'boolean')" :key="prop.name" :value="`toggle ${prop.name}`">{{ prop.name }}: yes or no</option>
+        <option :each="prop in state" :key="prop.name" :value="`set ${prop.name}`">{{ prop.name }}: a value</option>
+      </optgroup>
+    </select>
+  </label>
+  <label :each="prop in fields" :key="prop.name" class="value given" :class="{ missing: now(prop.name) === undefined && !prop.optional }"><span>{{ prop.name }}</span>
+    <input
+      :value="now(prop.name) === undefined ? '' : String(now(prop.name))" :aria-label="`${prop.name} for ${event}`" autocomplete="off" spellcheck="false"
+      :placeholder="takesValue(prop, argument) ? EVENT_VALUE : prop.type.kind" @change="give(prop, $event.target.value)"
+    >
+  </label>
+  <p :if="fields.some((prop) => takesValue(prop, argument))" class="hint">$value is what the event tells.</p>
+</div>

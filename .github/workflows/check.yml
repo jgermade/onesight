@@ -1,0 +1,90 @@
+name: Check
+
+# Everything that a change has to pass, in each pull request, in main and before a release.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_call:
+    inputs:
+      keep_web:
+        description: "Keep the built editor for the jobs that come after"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the checks of the last one, and nothing else is ever stopped.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target wasm32-unknown-unknown
+          rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+      - name: Install wasm-bindgen
+        run: |
+          VERSION="$(sed -n '/^name = "wasm-bindgen"$/{n;s/version = "\(.*\)"/\1/p}' rust/Cargo.lock)"
+          cargo install --locked wasm-bindgen-cli --version "${VERSION}"
+      - run: npm ci
+      - run: npm run core
+      - run: npm run check
+      - run: npm run build
+      - name: Check the Rust code
+        working-directory: rust
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --examples
+      # The runner has a helm. The one that publishes is a known one.
+      - name: Check the chart
+        run: |
+          for values in minimal full; do
+            helm lint --strict deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml"
+            helm template onesight deploy/helm/onesight -f "deploy/helm/onesight/ci/${values}-values.yaml" > /dev/null
+          done
+      - name: Collect the licenses of what the program has inside
+        run: node rust/notices.mjs THIRD-PARTY.txt
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: parity-differences
+          path: .tmp/parity-differences
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+      # The editor, with the core in WebAssembly: the same for every system.
+      - uses: actions/upload-artifact@v4
+        if: inputs.keep_web
+        with:
+          name: web
+          path: |
+            packages/editor/dist
+            packages/render/dist
+            THIRD-PARTY.txt
+          if-no-files-found: error
+          retention-days: 1

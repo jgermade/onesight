@@ -231,10 +231,10 @@ describe('editing', () => {
     await open('user-list')
     const before = await file('user-list/user-list.html')
     await row('0.0.0').click()
-    await fill('Content', '{nope}')
+    await fill('Content', '{users.nope}')
     await expect.poll(() => page.getByRole('alert').textContent()).toContain('nope')
     expect(await file('user-list/user-list.html')).toBe(before)
-    expect(await field('Content').inputValue()).toBe('{nope}')
+    expect(await field('Content').inputValue()).toBe('{users.nope}')
   })
 
   it('changes the space in the drawing of the box', async () => {
@@ -430,11 +430,12 @@ describe('structure', () => {
     expect(await preview('h2').count()).toBe(1)
   })
 
-  it('keeps blocks out of paragraphs and says why a component cannot be used', async () => {
+  it('keeps blocks out of paragraphs, and brings the data that a component needs', async () => {
     await open('tab-bar')
-    await page.getByText('need other data').click()
-    expect(await palette('user-list').isDisabled()).toBe(true)
-    expect(await palette('user-list').getAttribute('title')).toContain('"users"')
+    await row('0').click()
+    await palette('user-list').click()
+    await expect.poll(() => file('tab-bar/tab-bar.html')).toContain('users="{users}"')
+    expect(await file('tab-bar/tab-bar.html')).toContain('users: User[]')
     await open('user-list')
     await preview('.list').waitFor()
     await row('0.0.0').click()

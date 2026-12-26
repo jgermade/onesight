@@ -1,0 +1,15 @@
+{
+  "name": "Landing",
+  "public": "../public",
+  "styles": [
+    "../src/styles/global.css"
+  ],
+  "margin": 0,
+  "export": {
+    "astro": {
+      "to": "../src/design",
+      "as": "web",
+      "pages": "../src/pages"
+    }
+  }
+}

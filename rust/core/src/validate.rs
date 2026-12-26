@@ -9,6 +9,7 @@ use crate::content::{ProjectContent, has_content, resolve_content};
 use crate::css::check_css;
 use crate::diagnostics::{Diagnostic, FormatError};
 use crate::expression::{Condition, EventArgument, parse_handler, print_condition, print_path};
+use crate::operations::is_view;
 use crate::parser::parse;
 use crate::project::{ComponentSource, ProjectSource};
 use crate::rich_text::{BLOCK_HOLDERS, RichKind, rich_text_problem};
@@ -16,6 +17,7 @@ use crate::semantics::{DEFAULT_SLOT, Meaning, meaning_of, static_value};
 use crate::types::{
     Member, Members, Prop, Type, TypeTable, is_assignable, matches_type, number_length, parse_props, parse_types, print_type, resolve_path, unknown_type,
 };
+use crate::views::{VIEWS, is_in_address, is_required, parse_views, views_problems};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProjectDiagnostic {
@@ -28,6 +30,9 @@ pub struct ProjectDiagnostic {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Signature {
     pub name: String,
+    /// Whether it is a screen, which nothing contains.
+    #[serde(rename = "isView")]
+    pub is_view: bool,
     pub props: IndexMap<String, Prop>,
     pub slots: IndexSet<String>,
     /// Type of the argument of each event, or `None` when it has none.
@@ -49,8 +54,16 @@ fn serialize_signatures<S: serde::Serializer>(signatures: &IndexMap<String, Rc<S
 
 /// Whether a name is kebab-case with a hyphen, as `user-card`.
 pub fn is_component_name(name: &str) -> bool {
+    name.contains('-') && is_view_name(name)
+}
+
+/// They are directories of an app, or what a framework calls something else.
+pub const RESERVED_VIEWS: [&str; 3] = ["fragment", "images", "public"];
+
+/// Whether a name is kebab-case, as `checkout`.
+pub fn is_view_name(name: &str) -> bool {
     let is_part = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-    name.contains('-') && name.starts_with(|c: char| c.is_ascii_lowercase()) && name.split('-').all(is_part)
+    !RESERVED_VIEWS.contains(&name) && name.starts_with(|c: char| c.is_ascii_lowercase()) && name.split('-').all(is_part)
 }
 
 pub const BOOLEAN_ATTRIBUTES: [&str; 25] = [
@@ -81,7 +94,7 @@ pub const BOOLEAN_ATTRIBUTES: [&str; 25] = [
     "selected",
 ];
 
-const TEMPLATE_ATTRIBUTES: [&str; 6] = ["component", "props", "if", "each", "key", "slot"];
+const TEMPLATE_ATTRIBUTES: [&str; 7] = ["component", "view", "props", "if", "each", "key", "slot"];
 
 /// Names that a framework or JavaScript keeps for itself.
 const RESERVED_NAMES: [&str; 53] = [
@@ -154,12 +167,36 @@ pub fn validate_project(project: &ProjectSource) -> ProjectAnalysis {
             return result;
         }
     }
-    let mut checker = ProjectChecker { project, result, state: IndexMap::new() };
+    let mut checker = ProjectChecker { project, result, state: IndexMap::new(), links: Vec::new() };
     checker.check_css("tokens.css".into(), &project.tokens);
     for name in project.components.keys() {
         checker.lookup(name);
     }
+    if !project.views.is_empty() {
+        let ProjectAnalysis { signatures, types, .. } = &checker.result;
+        let problems = views_problems(&project.views, signatures, types, project.content.as_ref());
+        checker.report_all(VIEWS, problems.into_iter().map(|message| Diagnostic { code: "invalid-views", message, span: None }));
+    }
+    checker.check_links();
     checker.result
+}
+
+/// The attribute of an `<a>` that goes to a view.
+pub const LINK: &str = "view";
+/// Starts the ones that give a param to it.
+pub const LINK_PARAM: &str = "with-";
+
+/// An `<a view>`. The view can contain the component that has it, so it is checked at the end.
+struct Link {
+    file: String,
+    span: Option<Span>,
+    view: String,
+    params: Vec<(String, LinkValue)>,
+}
+
+enum LinkValue {
+    Text(String),
+    Data(Member),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,6 +216,7 @@ struct ProjectChecker<'a> {
     project: &'a ProjectSource,
     result: ProjectAnalysis,
     state: IndexMap<&'a str, State>,
+    links: Vec<Link>,
 }
 
 impl<'a> ProjectChecker<'a> {
@@ -200,7 +238,7 @@ impl<'a> ProjectChecker<'a> {
             project: self,
             types: &types,
             diagnostics: Vec::new(),
-            signature: Signature { name: name.into(), props: IndexMap::new(), slots: IndexSet::new(), events: IndexMap::new() },
+            signature: Signature { name: name.into(), is_view: false, props: IndexMap::new(), slots: IndexSet::new(), events: IndexMap::new() },
         };
         let is_readable = checker.check(&source.html);
         let ComponentChecker { diagnostics, signature, .. } = checker;
@@ -213,6 +251,37 @@ impl<'a> ProjectChecker<'a> {
             self.result.signatures.insert(name.into(), Rc::new(signature));
         }
         self.state.insert(name, State::Done);
+    }
+
+    fn check_links(&mut self) {
+        let views = parse_views(&self.project.views).unwrap_or_default().views;
+        for Link { file, span, view, params } in std::mem::take(&mut self.links) {
+            let mut problems = Vec::new();
+            if let Some(target) = self.result.signatures.get(&view).filter(|signature| signature.is_view) {
+                let known = views.get(&view).map(|settings| settings.params.as_slice()).unwrap_or_default();
+                for (name, value) in &params {
+                    let Some(prop) = target.props.get(name).filter(|_| known.contains(name)) else {
+                        problems.push(format!("\"{name}\" is not a param of \"{view}\"."));
+                        continue;
+                    };
+                    let expected = describe(&prop.kind);
+                    match value {
+                        _ if !is_in_address(&prop.kind) => problems.push(format!("\"{name}\" is {expected}, which cannot be in an address.")),
+                        LinkValue::Text(text) if !accepts_text(&prop.kind, Some(text)) => problems.push(format!("\"{name}\" is {expected}.")),
+                        LinkValue::Data(member) if !is_assignable(&member.kind, &prop.kind) => {
+                            problems.push(format!("\"{name}\" is {expected}, not {}.", describe(&member.kind)));
+                        }
+                        LinkValue::Data(Member { optional: true, .. }) => problems.push(format!("\"{name}\" is in an address, and its value may be missing.")),
+                        _ => {}
+                    }
+                }
+                let missing = known.iter().filter(|name| target.props.get(*name).is_some_and(is_required) && !params.iter().any(|(given, _)| given == *name));
+                problems.extend(missing.map(|name| format!("\"{view}\" needs its param \"{name}\": write {LINK_PARAM}{name}.")));
+            } else if !self.project.components.get(&view).is_some_and(|source| is_view(&source.html)) {
+                problems.push(format!("There is no view \"{view}\"."));
+            }
+            self.report_all(&file, problems.into_iter().map(|message| Diagnostic { code: "invalid-link", message, span }));
+        }
     }
 
     fn report_all(&mut self, file: &str, diagnostics: impl IntoIterator<Item = Diagnostic>) {
@@ -270,10 +339,10 @@ impl ComponentChecker<'_, '_> {
         let Some(nodes) = self.attempt(parse(html)) else { return false };
         let content: Vec<&Node> = nodes.iter().filter(|node| !node.is_blank()).collect();
         let root = match content[..] {
-            [node @ Node::Element(root)] if is_template_with(node, "component") => root,
+            [node @ Node::Element(root)] if is_template_with(node, "component") || is_template_with(node, "view") => root,
             _ => {
                 let span = content.get(1).and_then(|node| node.span()).or_else(|| content.first().and_then(|node| node.span()));
-                self.report("invalid-document", "A file holds exactly one <template component=\"…\">.", span);
+                self.report("invalid-document", "A file holds exactly one <template component=\"…\"> or <template view=\"…\">.", span);
                 return false;
             }
         };
@@ -291,11 +360,17 @@ impl ComponentChecker<'_, '_> {
         }
 
         let root_content: Vec<&Node> = root.children.iter().filter(|node| !node.is_blank()).collect();
-        let is_valid =
-            matches!(root_content[..], [Node::Element(element)] if !matches!(element.name.as_str(), "template" | "slot") && !element.name.contains('-'));
+        let is_view = self.signature.is_view;
+        let is_root = |element: &ElementNode| !matches!(element.name.as_str(), "template" | "slot") && (is_view || !element.name.contains('-'));
+        let is_valid = matches!(root_content[..], [Node::Element(element)] if is_root(element));
         if !is_valid {
             let span = root_content.get(1).and_then(|node| node.span()).or_else(|| root_content.first().and_then(|node| node.span())).or(root.span);
-            self.report("invalid-root", "A component has exactly one root, and it is an HTML element.", span);
+            let message = if is_view {
+                "A view has exactly one root: an element or a component."
+            } else {
+                "A component has exactly one root, and it is an HTML element."
+            };
+            self.report("invalid-root", message, span);
         }
 
         // A prop with a default is never missing inside the component.
@@ -303,6 +378,9 @@ impl ComponentChecker<'_, '_> {
         self.signature.props = props.into_iter().map(|prop| (prop.name.clone(), prop)).collect();
         self.visit_all(&root.children, &Context { scope: Rc::new(scope), inside_each: false, inside_drawing: false });
 
+        if is_view && !self.signature.slots.is_empty() {
+            self.report("slot-in-view", "A view has no slots: nothing contains it.", root.span);
+        }
         let Signature { props, slots, events, .. } = &self.signature;
         let mut collisions: Vec<String> =
             slots.iter().filter(|slot| props.contains_key(*slot)).map(|slot| format!("\"{slot}\" is both a prop and a slot.")).collect();
@@ -326,6 +404,16 @@ impl ComponentChecker<'_, '_> {
             } else if declared != name {
                 let message = format!("The component is \"{declared}\" but its file is \"{name}\".");
                 self.report("component-name-mismatch", message, attribute.span);
+            }
+        }
+        if let Some(attribute) = root.attribute("view") {
+            self.signature.is_view = true;
+            let declared = static_value(attribute)?;
+            let name = &self.signature.name;
+            if !is_view_name(declared) {
+                self.report("invalid-component-name", format!("\"{declared}\" must be kebab-case, as user-detail."), attribute.span);
+            } else if declared != name {
+                self.report("component-name-mismatch", format!("The view is \"{declared}\" but its file is \"{name}\"."), attribute.span);
             }
         }
         let Some(attribute) = root.attribute("props") else { return Ok(Vec::new()) };
@@ -437,16 +525,47 @@ impl ComponentChecker<'_, '_> {
         }
     }
 
+    /// `<a view="user-detail" with-id="{user.id}">`.
+    fn check_link(&mut self, element: &ElementNode, view: &Attribute, context: &Context) -> Result<(), FormatError> {
+        if let Some(href) = element.attribute("href") {
+            self.report("invalid-link", "A link to a view has no \"href\": it is the address of the view.", href.span);
+        }
+        let mut params = Vec::new();
+        for attribute in &element.attributes {
+            let Some(name) = attribute.name.strip_prefix(LINK_PARAM) else { continue };
+            let value = match &attribute.value {
+                AttributeValue::Expression { condition } => match self.type_of_condition(condition, context, attribute.span) {
+                    Some(member) => LinkValue::Data(member),
+                    None => continue,
+                },
+                _ => LinkValue::Text(static_value(attribute)?.into()),
+            };
+            params.push((name.into(), value));
+        }
+        let file = format!("{0}/{0}.html", self.signature.name);
+        self.project.links.push(Link { file, span: view.span, view: static_value(view)?.into(), params });
+        Ok(())
+    }
+
     fn check_attribute(&mut self, element: &ElementNode, attribute: &Attribute, context: &Context) -> Result<(), FormatError> {
         let Attribute { name, value, span, .. } = attribute;
         if let Some(event) = name.strip_prefix("on-") {
             return self.check_handler(attribute, context, event, &element_event(element));
+        }
+        let is_link = element.name == "a" && element.attribute(LINK).is_some();
+        if is_link && name == LINK {
+            return self.check_link(element, attribute, context);
+        }
+        if is_link && name.starts_with(LINK_PARAM) {
+            return Ok(());
         }
         let lower = name.to_ascii_lowercase();
         let problem = if lower.starts_with("on") {
             Some(("native-handler", format!("Write events as on-<event>, not \"{name}\".")))
         } else if lower == "style" {
             Some(("inline-style", "Styles belong in the component CSS.".into()))
+        } else if name == LINK {
+            Some(("unexpected-attribute", "\"view\" is only for a <template> or an <a>.".into()))
         } else if TEMPLATE_ATTRIBUTES.contains(&name.as_str()) {
             Some(("unexpected-attribute", format!("\"{name}\" is only allowed on <template>.")))
         } else if name == "ref" || name.starts_with("v-") || name.starts_with("data-c-") {
@@ -519,6 +638,10 @@ impl ComponentChecker<'_, '_> {
     fn visit_instance(&mut self, element: &ElementNode, context: &Context) {
         let name = &element.name;
         let target = match self.project.lookup(name) {
+            Lookup::Found(signature) if signature.is_view => {
+                self.report("view-inside", format!("\"{name}\" is a view, and nothing contains a view."), element.span);
+                None
+            }
             Lookup::Found(signature) => Some(signature),
             Lookup::Unknown => {
                 self.report("unknown-component", format!("There is no component \"{name}\"."), element.span);

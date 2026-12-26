@@ -1,8 +1,8 @@
-<script :setup="{ rows, chosen, hovered, place, holds }: Props" lang="ts">
+<script :setup="{ rows, chosen, hovered, place, holds, nestable }: Props" lang="ts">
   import type { Place } from './place'
   import type { Row } from './tree'
 
-  interface Props { rows: readonly Row[]; chosen: string | undefined; hovered: string | undefined; place: Place | undefined; holds: (row: Row) => boolean }
+  interface Props { rows: readonly Row[]; chosen: string | undefined; hovered: string | undefined; place: Place | undefined; holds: (row: Row) => boolean; nestable: ReadonlySet<string> }
 
   const AppIcon = await import('./AppIcon.html')
   const { iconOfRow } = await import('./icons')
@@ -78,5 +78,5 @@
     @dragover="onDragover($event, row)"
     @click="$emit('select', row.id)"
     @pointerenter="$emit('hover', row.id)"
-  ><AppIcon :name="iconOfRow(row)" /><span class="name">{{ row.name }}</span><span :if="row.detail" class="detail">{{ row.detail }}</span></li>
+  ><AppIcon :name="iconOfRow(row, nestable.has(row.name))" /><span class="name">{{ row.name }}</span><span :if="row.detail" class="detail">{{ row.detail }}</span></li>
 </ul>

@@ -1,4 +1,4 @@
-<script :setup="{ components, thumbs }: { components: readonly PaletteItem[]; thumbs: Thumbs | undefined }" lang="ts">
+<script :setup="{ components, thumbs, isNarrow }: { components: readonly PaletteItem[]; thumbs: Thumbs | undefined; isNarrow?: boolean }" lang="ts">
   import type { PaletteItem } from './palette'
   import type { Thumbs } from './thumbs'
 
@@ -14,14 +14,14 @@
 
 <div class="palette" role="group" aria-label="Insert">
   <button
-    :each="item in elements" :key="item.label" type="button" draggable="true"
+    :each="item in elements" :key="item.label" type="button" draggable="true" :title="isNarrow ? item.label : undefined" :aria-label="item.label"
     @click="$emit('insert', item)" @dragstart="startDrag($event, item)" @dragend="endDrag()"
-  ><AppIcon :name="iconOfTag(item.tag)" /><span>{{ item.label }}</span></button>
-  <div :each="item in usable" :key="item.label" class="card">
+  ><AppIcon :name="iconOfTag(item.tag)" /><span :if="!isNarrow">{{ item.label }}</span></button>
+  <div :each="item in isNarrow ? [] : usable" :key="item.label" class="card">
     <ComponentThumb :name="item.tag" :thumbs="thumbs" />
-    <button type="button" draggable="true" @click="$emit('insert', item)" @dragstart="startDrag($event, item)" @dragend="endDrag()"><span>{{ item.label }}</span></button>
+    <button type="button" draggable="true" :title="item.isNestable ? 'Others go inside it' : undefined" @click="$emit('insert', item)" @dragstart="startDrag($event, item)" @dragend="endDrag()"><span><AppIcon :if="item.isNestable" name="nestable" />{{ item.label }}</span></button>
   </div>
-  <details :if="others.length > 0">
+  <details :if="others.length > 0 && !isNarrow">
     <summary>{{ others.length }} need other data</summary>
     <button :each="item in others" :key="item.label" type="button" disabled :title="item.problem">{{ item.label }}</button>
   </details>

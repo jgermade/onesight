@@ -1,0 +1,15 @@
+.canvas { --round: 36; --space: 32; display: grid; gap: 28px; margin: 0; padding: clamp(44px, 5vw, 72px) clamp(16px, 4vw, 56px) 28px; border-radius: 20px; background: radial-gradient(var(--color-line) 1.2px, transparent 1.3px) 0 0 / 20px 20px var(--color-page); justify-items: center; }
+.piece { --card-corner: calc(var(--round) * 1px); --card-space: calc(var(--space) * 1px); position: relative; width: min(100%, 400px); }
+.content { position: absolute; inset: calc(var(--space) * 1px); border: 1.5px dashed rgb(31 45 69 / 0.35); pointer-events: none; }
+.handle { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 50%; cursor: grab; touch-action: none; }
+.handle::before { position: absolute; inset: 14px; border: 2px solid #5b5bd6; border-radius: 50%; background: #ffffff; content: ''; }
+.handle:hover::before, .handle:active::before { inset: 11px; }
+.handle:active { cursor: grabbing; }
+.handle:focus-visible { outline: 3px solid var(--color-accent); outline-offset: -4px; }
+.round { top: calc(var(--round) * 0.2929px); left: calc(var(--round) * 0.2929px); }
+.space { top: 50%; left: calc(var(--space) * 1px); cursor: ew-resize; }
+.space::before { border-radius: 4px; }
+.hint { position: absolute; top: -36px; left: 0; padding: 3px 10px; border-radius: 6px; background: #5b5bd6; color: #ffffff; font-size: 14px; font-weight: 600; white-space: nowrap; }
+.canvas[data-used] .hint { visibility: hidden; }
+.values { display: flex; flex-wrap: wrap; gap: 4px 26px; color: var(--color-soft); font-size: 16px; font-weight: 600; }
+.number { display: inline-block; min-width: 1.6em; color: var(--color-text); font-weight: 700; font-variant-numeric: tabular-nums; }
