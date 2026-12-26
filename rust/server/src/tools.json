@@ -67,6 +67,10 @@
           "type": "string",
           "description": "Name. With \"create\", the name of the new component."
         },
+        "brand": {
+          "description": "With \"create\", true makes the component in the brand of the app, for all of its apps.",
+          "type": "boolean"
+        },
         "revision": {
           "description": "From read_component or the last apply_ops. Omit it only with \"create\".",
           "type": "string"
@@ -355,6 +359,24 @@
                 "properties": {
                   "op": {
                     "type": "string",
+                    "const": "removeProp"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "op",
+                  "name"
+                ],
+                "additionalProperties": false,
+                "description": "Takes away a prop that the markup no longer uses, with its values here and in the components that give it."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
                     "const": "addProp"
                   },
                   "name": {
@@ -494,17 +516,13 @@
                     "additionalProperties": false,
                     "properties": {
                       "title": {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
+                        "description": "Of the page: a text, or one of the texts of the site, as { \"$content\": \"pages/team.yml#title\" }."
+                      },
+                      "description": {
+                        "description": "What the page says of itself to a search engine. As the title."
                       },
                       "path": {
-                        "type": [
-                          "string",
-                          "null"
-                        ],
-                        "description": "Its address, as \"/team/{id}\", with its params in braces. Leave it out if the app has no addresses."
+                        "description": "Its address, as \"/team/{id}\", with its params in braces, or one for each language, as { \"es\": \"/equipo\", \"en\": \"/team\" }. Leave it out if the app has no addresses."
                       },
                       "params": {
                         "type": [

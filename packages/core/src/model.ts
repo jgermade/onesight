@@ -149,9 +149,15 @@ export type ViewAction =
   | { readonly set: string; readonly to: unknown }
 
 /** What a view does, from `views.json`. */
+/** A text, or one of the texts of the site. */
+export type Words = string | { readonly $content: string }
+
 export interface ViewSettings {
-  readonly title?: string
-  readonly path?: string
+  readonly title?: Words
+  /** What a web says of the page to others. */
+  readonly description?: Words
+  /** The same one in every language, or one for each. */
+  readonly path?: string | Readonly<Record<string, string>>
   readonly params?: readonly string[]
   readonly state?: Readonly<Record<string, unknown>>
   readonly on?: Readonly<Record<string, ViewAction>>

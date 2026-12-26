@@ -174,7 +174,7 @@ pub fn validate_project(project: &ProjectSource) -> ProjectAnalysis {
     }
     if !project.views.is_empty() {
         let ProjectAnalysis { signatures, types, .. } = &checker.result;
-        let problems = views_problems(&project.views, signatures, types);
+        let problems = views_problems(&project.views, signatures, types, project.content.as_ref());
         checker.report_all(VIEWS, problems.into_iter().map(|message| Diagnostic { code: "invalid-views", message, span: None }));
     }
     checker.check_links();

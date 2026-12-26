@@ -3,13 +3,15 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use indexmap::IndexSet;
 use onesight_core::model::{CompiledProject, compile_project};
 use onesight_core::validate::is_view_name;
 use onesight_export::export;
+use onesight_export::web::{self, WebOptions};
 
 use crate::files::{load_layers, save_files};
-use crate::paths::{children, resolve, within};
-use crate::settings::{SETTINGS, load_settings};
+use crate::paths::{children, relative, resolve, within};
+use crate::settings::{SETTINGS, Shape, load_settings};
 
 #[derive(Clone, Debug, Default)]
 pub struct Exported {
@@ -38,7 +40,8 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
         }
     };
     let mut result = Exported::default();
-    for (target, path) in &loaded.settings.export {
+    for (target, settings) in &loaded.settings.export {
+        let path = &settings.to;
         let output = resolve(directory, path);
         let mut problem = problem_with(&output, directory, &loaded.root)?;
         if let (None, Some(brand)) = (&problem, &layers.brand) {
@@ -48,16 +51,53 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
             result.problems.push(format!("{SETTINGS}: \"{path}\" {problem}."));
             continue;
         }
-        match export(*target, &project) {
+        let code = match settings.shape {
+            Shape::Components => export(*target, &project),
+            Shape::Web => {
+                let with_code = views_with_code(&output, &project);
+                let options = WebOptions { prefix_first: settings.prefix_first, end_slash: settings.end_slash, with_code: &with_code };
+                web::export(&project, &layers.project, options)
+            }
+        };
+        match code {
             Err(error) => result.problems.push(error.to_string()),
             Ok(code) => {
                 result.changed.extend(save_files(&output, &code.files)?.into_iter().map(|file| output.join(file)));
                 result.changed.extend(remove_gone(&output, &project)?);
                 result.warnings.extend(code.warnings);
+                if let Some(pages) = &settings.pages {
+                    match write_page(&resolve(directory, pages), &output, directory, &loaded.root)? {
+                        Ok(written) => result.changed.extend(written),
+                        Err(problem) => result.problems.push(format!("{SETTINGS}: \"{pages}\" {problem}.")),
+                    }
+                }
             }
         }
     }
     Ok(result)
+}
+
+const PAGE: &str = "[...path].astro";
+
+fn views_with_code(output: &Path, project: &CompiledProject) -> IndexSet<String> {
+    let has_code = |name: &String| output.join(name).join(format!("{name}.code.ts")).exists();
+    project.components.values().filter(|model| model.is_view).map(|model| model.name.clone()).filter(has_code).collect()
+}
+
+/// Writes the page that shows all the views, only if there is none.
+fn write_page(pages: &Path, output: &Path, directory: &Path, root: &Path) -> io::Result<Result<Option<PathBuf>, String>> {
+    if let Some(problem) = problem_with(pages, directory, root)? {
+        return Ok(Err(problem));
+    }
+    let page = pages.join(PAGE);
+    if page.exists() {
+        return Ok(Ok(None));
+    }
+    std::fs::create_dir_all(pages)?;
+    let design = relative(&pages.canonicalize()?, &output.canonicalize()?);
+    let design = if design.starts_with('.') { design } else { format!("./{design}") };
+    std::fs::write(&page, web::print_page(&design))?;
+    Ok(Ok(Some(page)))
 }
 
 fn problem_with(output: &Path, directory: &Path, root: &Path) -> io::Result<Option<String>> {

@@ -81,6 +81,9 @@ pub async fn start_http(directory: &Path, listener: TcpListener, options: Option
 #[derive(Deserialize)]
 struct ChangeBody {
     component: String,
+    /// Creates it in the brand.
+    #[serde(default)]
+    brand: bool,
     #[serde(default)]
     revision: Option<String>,
     ops: Value,
@@ -302,9 +305,9 @@ impl Editor {
             }
             "/api/check" => self.check(&read_json(request)?),
             "/api/ops" => {
-                let ChangeBody { component, revision, ops } = read_json(request)?;
+                let ChangeBody { component, brand, revision, ops } = read_json(request)?;
                 let operations = read_operations(ops).map_err(|error| refused(400, &error))?;
-                self.save(&component, |session| session.apply_change(&component, revision.as_deref(), &operations))
+                self.save(&component, |session| session.apply_change(&component, revision.as_deref(), &operations, brand))
             }
             "/api/text" => {
                 let TextsBody { component, mut changes } = read_json(request)?;

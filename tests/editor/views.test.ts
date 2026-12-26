@@ -56,6 +56,46 @@ it('makes the views of an app, inside a layout, and shows them apart', async () 
   await expect.poll(title).toBe('sign-in')
 })
 
+it('gives a page its title and its address in each language', async () => {
+  for (const [language, title] of [['es', 'El equipo'], ['en', 'The team']] as const) {
+    await mkdir(join(directory, 'texts', language), { recursive: true })
+    await writeFile(join(directory, 'texts', language, 'team.yml'), `page:\n  title: ${title}\n`)
+  }
+  await writeFile(join(directory, 'onesight.json'), '{ "content": { "path": "texts/{language}", "languages": ["es", "en"] } }')
+  await mkdir(join(directory, 'team'))
+  await writeFile(join(directory, 'team/team.html'), '<template view="team"><main></main></template>\n')
+  await writeFile(join(directory, 'team/team.fixtures.json'), '{ "default": { "props": {} } }\n')
+  await open('team')
+  const settings = async () => JSON.parse(await file('views.json').catch(() => '{}')).views?.team ?? {}
+  const inspector = page.getByLabel('Inspector', { exact: true })
+  await inspector.getByRole('heading', { name: 'team' }).waitFor()
+  await inspector.getByRole('button', { name: 'Connect Title' }).click()
+  await page.keyboard.type('equipo')
+  await page.keyboard.press('Enter')
+  await expect.poll(settings).toEqual({ title: { $content: 'team.yml#page.title' } })
+  expect(await inspector.getByRole('button', { name: 'Connect Title' }).innerText()).toBe('El equipo')
+  await inspector.getByRole('textbox', { name: 'Description' }).fill('Who we are')
+  await inspector.getByRole('textbox', { name: 'Description' }).press('Enter')
+  await expect.poll(async () => (await settings()).description).toBe('Who we are')
+
+  await inspector.getByRole('button', { name: 'Add', exact: true }).click()
+  await inspector.getByLabel('Name', { exact: true }).fill('page id')
+  await inspector.getByRole('form', { name: 'New property' }).getByRole('button', { name: 'Add' }).click()
+  await expect.poll(async () => (await settings()).params).toEqual(['pageId'])
+  await inspector.getByRole('button', { name: 'Remove pageId' }).click()
+  await expect.poll(async () => (await settings()).params).toBeUndefined()
+  expect(await file('team/team.html')).toBe('<template view="team"><main></main></template>\n')
+
+  await inspector.getByRole('button', { name: 'One address for each language' }).click()
+  await inspector.getByLabel('Address, es').fill('/equipo')
+  await inspector.getByLabel('Address, es').press('Enter')
+  await expect.poll(async () => (await settings()).path).toEqual({ es: '/equipo', en: '/team' })
+  await inspector.getByRole('button', { name: 'The same address in all' }).click()
+  await expect.poll(async () => (await settings()).path).toBe('/equipo')
+  await inspector.getByRole('button', { name: 'Write the title here' }).click()
+  await expect.poll(async () => (await settings()).title).toBeUndefined()
+})
+
 it('stays in the mode while going into a component of a view, and says it in the address', async () => {
   await mkdir(join(directory, 'users'))
   await writeFile(join(directory, 'users/users.html'), '<template view="users">\n  <app-layout title="Team"><p>Hello</p></app-layout>\n</template>\n')

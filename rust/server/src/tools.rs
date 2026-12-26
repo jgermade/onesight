@@ -112,6 +112,8 @@ struct ComponentArguments {
 struct ChangeArguments {
     component: String,
     #[serde(default)]
+    brand: bool,
+    #[serde(default)]
     revision: Option<String>,
     ops: Value,
 }
@@ -295,9 +297,9 @@ impl Tools {
         }
     }
 
-    fn apply_ops(&self, ChangeArguments { component, revision, ops }: ChangeArguments) -> Answer {
+    fn apply_ops(&self, ChangeArguments { component, brand, revision, ops }: ChangeArguments) -> Answer {
         let operations = read_operations(ops).map_err(|error| invalid("apply_ops", &error))?;
-        match self.workspace.enter().apply_change(&component, revision.as_deref(), &operations) {
+        match self.workspace.enter().apply_change(&component, revision.as_deref(), &operations, brand) {
             Ok(Saved { project, files }) => {
                 let saved = if files.is_empty() { "The operations changed nothing.".into() } else { format!("Saved: {}", files.join(", ")) };
                 let source = project.components.get(&component).map(|source| describe(&project, &component, source)).unwrap_or_default();

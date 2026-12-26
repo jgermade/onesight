@@ -184,9 +184,9 @@ export function useProject() {
   }
 
   /** With a function, the operations start from what the changes before them left. */
-  function apply(component: string, ops: readonly Operation[] | ((project: ProjectSource) => Operation[])): Promise<string | undefined> {
+  function apply(component: string, ops: readonly Operation[] | ((project: ProjectSource) => Operation[]), isForBrand = false): Promise<string | undefined> {
     return send('api/ops', () => ({
-      component, revision: state.value?.revisions[component],
+      component, ...(isForBrand && { brand: true }), revision: state.value?.revisions[component],
       ops: typeof ops === 'function' ? ops(state.value!.project) : ops,
     }))
   }

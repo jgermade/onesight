@@ -455,7 +455,7 @@ impl Builder<'_> {
                 Literal::Flag(flag) => flag.to_string(),
             })),
         };
-        let path = self.views.address(view);
+        let path = self.views.address(view, None);
         let parts = parse_address(&path).unwrap_or_default();
         if parts.is_empty() {
             add(AddressPart::Text("/".into()));

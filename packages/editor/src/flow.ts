@@ -5,6 +5,8 @@ import { isAssignable } from '@onesight/core'
 export const EVENT_VALUE = '$value'
 
 export const settingsOf = (project: CompiledProject, view: string): ViewSettings => project.views.views[view] ?? {}
+/** Whether the markup says the name of a prop, besides its declaration. */
+export const usesProp = (html: string, name: string): boolean => new RegExp(`(?:[{("!]| of )${name}(?![\\w-])`).test(html.replace(/ props="[^"]*"/, ''))
 export const isRequired = (prop: Prop): boolean => !prop.optional && prop.default === undefined
 
 export function printType(type: Type): string {

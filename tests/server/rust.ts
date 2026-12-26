@@ -238,7 +238,7 @@ export const saveBrandImage = (site: Site, name: string, content: Buffer): Promi
 
 export const revisionOf = (source: ComponentSource): string => callNow('revisionOf', source)
 export const knownValues = (layers: Layers, sources: Site['sources']): KnownValue[] => callNow('knownValues', layers, sources)
-export const applyChange = (directory: string, component: string, revision: string | undefined, operations: readonly Operation[]): Promise<Change> => callRust('applyChange', directory, component, revision, operations)
+export const applyChange = (directory: string, component: string, revision: string | undefined, operations: readonly Operation[], isForBrand = false): Promise<Change> => callRust('applyChange', directory, component, revision, operations, isForBrand)
 export const applyValues = (directory: string, sources: Site['sources'], changes: readonly ValueChange[]): Promise<Change> => callRust('applyValues', directory, sources, changes)
 export const shareWithBrand = (directory: string, sources: Site['sources'], wanted: { readonly component?: string; readonly values?: readonly string[] }): Promise<Change> => callRust('shareWithBrand', directory, sources, wanted)
 export const copyFromBrand = (directory: string, component: string): Promise<Change> => callRust('copyFromBrand', directory, component)

@@ -97,9 +97,9 @@ examples, and an app can be designed whole before choosing. It is TypeScript, in
 Next to each exported view that needs it, a file that is created once and never written again. The types next to it are written each time:
 
 ```ts
-import type { Data, Handlers, Params } from './user-detail.types'
+import type { Handlers, Load } from './user-detail.types'
 
-export const load = async ({ id }: Params): Promise<Data> => ({ user: await getUser(id) })
+export const load: Load = async ({ params }) => ({ user: await getUser(params.id) })
 export const on: Handlers = { save: async (user, { go }) => { await saveUser(user); go('users') } }
 ```
 
@@ -121,6 +121,8 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 
 - `export` in `onesight.json` takes `{ "vue": { "to": "../src/design", "as": "application" } }`. A text alone is still only the components.
 - Always the same: the views, and a neutral list with the name, props, component and address of each one. On top, a thin layer for each case. Only the cases that somebody uses are made.
+- In a web, each language has its addresses: `/equipo/` and `/en/team/`. The first one can have its code too.
+- An address with params needs `pages`, in the user's code, to say which pages there are.
 - Without an address, the one of a view in a web is its name: `checkout` → `/checkout`, and `start` is `/`.
 - It writes in a project that exists. It does not create one, or its settings.
 - In Astro without JavaScript there are links, and no `state` or `on`: the export says which ones are lost.
@@ -133,7 +135,7 @@ hook of React, a store) goes in a third function, `use`, which is of that framew
 | 11a. Views | `view` in the format, `views.json` in the core, and views in the editor, apart from the components; which components have slots. The modes Components and Structure, this one with a list | A view with a layout looks the same in the canvas and in every exporter |
 | 11b. Map | The drawing, connecting views, links, "Try", and the MCP tools | An app of four views is connected and gone through without writing a file |
 | 11c. Application without router | State, params and the user's code, in Vue. The mode Integration, which also chooses the exports of today | That app works in a browser, with its data |
-| 11d. Static web | Addresses, titles and links, in Astro | The web of the test bench is built with its views made in onesight |
+| 11d. Static web (**done**) | Addresses, titles and links, in Astro | The web of the test bench is built with its views made in onesight |
 | 11e. Routers and frameworks | Vue Router, and then React and Svelte | The app of 11c works in the three, with and without addresses |
 | 11f. SSR | The check of rendering in a server, and one framework | A view with data comes complete from the server and starts without changing |
 
@@ -149,7 +151,7 @@ gantt
     SSR                        :f, after d e, 5d
 ```
 
-The days are indicative. 11c and 11d do not depend on each other.
+11a, 11b and 11d are done. The days are indicative. 11c and 11d do not depend on each other.
 
 ## Open questions
 
@@ -157,8 +159,6 @@ The days are indicative. 11c and 11d do not depend on each other.
 |---|---|---|
 | Nothing can be compared, so "the chosen tab" cannot be state: the data has to say `tab.active` | 11c | Begin with booleans and the text of fields. Decide then whether a condition can be `{tab.id == chosen}` |
 | What is shown while `load` works, and if it fails | 11c | An example of the view with that name, `loading` or `error`, if it has one |
-| Languages in the addresses of a web | 11d | `/es/…`, with the languages of `content`, and the first one without prefix |
-| Which pages there are of an address with params, when building | 11d | Another function in the user's code, `pages` |
 | Which framework is the first one with SSR | 11f | The one that the user needs then |
 | Vue Router and the others are dependencies of the tests | 11e | Ask then |
 

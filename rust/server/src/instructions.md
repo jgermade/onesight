@@ -19,7 +19,9 @@ The format:
   <template slot="footer"> inside it fills a named slot.
 - A view is a screen of the app, and nothing contains it: <template view="users" props="…">. It is as a component, but its name needs no hyphen, it
   has no slots and its root may be a component, such as a layout with a slot. What its events do is in views.json: change it with
-  setView. Do not write state in the markup.
+  setView. Do not write state in the markup. Its title, its description and its address, which can be one for each language, are there too.
+- In an app with a brand, a component for all of its apps is created with "brand": true in apply_ops.
+- A prop that is no longer used is taken away with removeProp.
 - A link to a view has its name and its params, and no href: <a view="user-detail" with-id="{user.id}">. A component of a brand cannot have one.
 - Tags close explicitly, except void elements: <slot></slot>, not <slot />.
 - Write markup as people do: one element per line, indented two spaces, unless it is short.

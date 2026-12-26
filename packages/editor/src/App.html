@@ -468,14 +468,14 @@
     open(name)
     select(around ? '0.0' : '0')
   }
-  const create = async (name: string): Promise<void> => {
+  const create = async ({ name, isForBrand }: { name: string; isForBrand: boolean }): Promise<void> => {
     // With the font and the color of the design, if it has them, and not the ones of the browser.
-    const known = designValues.value.map((value) => value.name)
+    const known = designValues.value.filter(({ place }) => !isForBrand || place === 'brand').map((value) => value.name)
     const pick = (property: string, pattern: RegExp): [string, string][] => known.filter((value) => pattern.test(value)).slice(0, 1).map((value) => [property, `var(${value})`])
     const declarations = Object.fromEntries([...pick('font-family', /^--font(?:-(?:body|sans|text|base))?$/), ...pick('color', /^--color-text$/)])
     const isStyled = siteStyles.value === '' && Object.keys(declarations).length > 0
     const styled: Operation[] = isStyled ? [{ op: 'setStyle', selector: `.${name.split('-').at(-1)}`, declarations }] : []
-    if (!(await apply(name, [{ op: 'create', html: startOf(name) }, ...styled]))) return
+    if (!(await apply(name, [{ op: 'create', html: startOf(name) }, ...styled], isForBrand))) return
     isNaming = false
     open(name)
     select('0')
@@ -837,7 +837,7 @@
     const [row, node] = [selectedRow.value, selectedNode.value]
     return row && node && files.value ? [{ key: `${component.value} ${row.id}`, row, node, css: files.value.css }] : []
   })
-  const panelView = derived(() => (inspected.value.length === 0 && shownView.value && compiled.value ? [{ view: shownView.value, project: compiled.value.project }] : []))
+  const panelView = derived(() => (inspected.value.length === 0 && shownView.value && compiled.value ? [{ view: shownView.value, project: compiled.value.project, source: compiled.value.source }] : []))
   const dataPlace = derived(() => {
     const [shown, it] = [view.value, inspected.value[0]]
     if (!shown || it?.node.type !== 'element' || it.node.name === 'template' || it.node.name === 'slot') return []
@@ -876,7 +876,7 @@
           </span>
         </div>
         <NameForm :if="isNaming && mode.value === 'structure'" kind="view" :layouts="layouts.value.map(({ tag }) => tag)" @create="createView($event.detail)" />
-        <NameForm :if="isNaming && mode.value === 'components'" kind="component" @create="create($event.detail.name)" />
+        <NameForm :if="isNaming && mode.value === 'components'" kind="component" :brand="brand.value?.name" @create="create($event.detail)" />
         <input :if="listed.value.length > 12" type="search" class="search" :aria-label="mode.value === 'structure' ? 'Find a view' : 'Find a component'" placeholder="Find" :value="search" @input="search = $event.target.value">
       </div>
       <div :each="group in groups.value" :key="group.title" style="display: contents">
@@ -1049,7 +1049,7 @@
       <div :if="source.value && mode.value === 'components' && names.value.length === 0" class="welcome">
         <h2>What do you want to design first?</h2>
         <p>A component can be a small thing, such as a button, or a whole section or page made of others.</p>
-        <NameForm kind="component" :suggestions="['Hero', 'Header', 'Card', 'Page']" @create="create($event.detail.name)" />
+        <NameForm kind="component" :suggestions="['Hero', 'Header', 'Card', 'Page']" :brand="brand.value?.name" @create="create($event.detail)" />
       </div>
     </div>
 
@@ -1107,7 +1107,7 @@
     </section>
     <p :if="inspected.value.length > 0 && selectedRow.value?.kind === 'element' && onCanvas.value.length === 0" class="note">This example does not show it. Choose another one to edit its styles.</p>
     <ViewPanel
-      :each="it in panelView.value" :key="it.view" :project="it.project" :view="it.view" :wanted="wantedAction?.view === it.view ? wantedAction : undefined"
+      :each="it in panelView.value" :key="it.view" :project="it.project" :source="it.source" :language="language.value" :view="it.view" :wanted="wantedAction?.view === it.view ? wantedAction : undefined"
       @change="changeView(it.view, $event.detail)"
     ><button :if="isMap.value" type="button" class="action" @click="open(it.view)">Open</button></ViewPanel>
     <DesignPanel

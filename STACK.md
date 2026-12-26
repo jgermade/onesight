@@ -146,6 +146,32 @@ directory. All of it is optional, and nothing in it is exported:
   dev server. While the project has errors, the last code stays. The code of a deleted
   component is deleted too, and other files there are left alone.
 
+The export of Astro can be a whole web, with a page for each view and language:
+
+```json
+{ "export": { "astro": { "to": "../src/design", "as": "web", "pages": "../src/pages" } } }
+```
+
+- Next to the components go `addresses.ts`, with `address('team', 'en')`, and `web.ts`, with the list of pages for `getStaticPaths`. A link to a view
+  finds its address when the page is made, because it depends on the language.
+- Languages are the ones of `content`. The first one has no code in its addresses, `/equipo/` and `/en/team/`, and with `"prefixFirst": true` it does.
+  With `"endSlash": false` there is no slash at the end.
+- `pages` writes `[...path].astro` there if there is none: the head, with the title, the description and the same page in other languages, and the view. From then on it is of the user.
+- A page shows the default example of its view, with its texts in each language. What is not of the site is data of the user's code, in
+  `team/team.code.ts` in the exported directory. onesight neither writes nor deletes that file, and its types are next to it, in `team.types.ts`:
+
+```ts
+import type { Load, Pages } from './person.types'
+
+/** Which pages there are, for an address with params. None: `() => []`. */
+export const pages: Pages = async () => (await allPeople()).map(({ id }) => ({ id }))
+/** The data that is not in the texts, when the site is built. `address` gives the one of any view. */
+export const load: Load = async ({ params, language, address }) => ({ person: await personWith(params.id) })
+```
+
+- `head`, in the same file, gives a title and a description that depend on the data.
+- The export says which pages show an example, which ones have no addresses yet, and what Astro loses: events and state.
+
 To write that code once, for example before the build of the site in CI:
 
 ```sh
@@ -189,7 +215,7 @@ as a components directory, plus `images/`. An app names it in `onesight.json` (`
 "../../brands/acme"`), or creates one or chooses one of its project in the "Design" panel. The
 app goes over its brand: a value or a component with the same name wins, only there. What is of
 the brand is written in the brand, so it changes in all of its apps. Sharing a component takes
-with it the values and components that it needs. The exported code of each app has everything,
+with it the values and components that it needs. A new one can be made for the brand from the start, if it needs nothing of the app. The exported code of each app has everything,
 and an image of the brand is copied to the site when it is used.
 
 The editor has two modes, at the top. "Components" is for the pieces, and "Structure" for the views: whole screens, made of them (see
@@ -197,7 +223,7 @@ The editor has two modes, at the top. "Components" is for the pieces, and "Struc
 marks those components. The flag is the first view that the app shows. Going into a component from a view does not change the mode.
 
 "Structure" opens the map of the views. Pulling from the point of an event to a view connects them, and to an empty place makes a new view. From the point of a view,
-it asks which event. What nothing takes to from the first view is marked, and counted at the top. The panel of a view has its title and address, what its events do and
+it asks which event. What nothing takes to from the first view is marked, and counted at the top. The panel of a view has its title, its description and its address, which can be one for each language, what its events do and
 where its props come from. "Go to", in the panel of an element, connects it: a link gets `view`, and a button an event of the view. A component inserted in a view brings the
 props that it needs, with its example, and its events. "Try" goes through the app with the examples as data: the user's code does not run, and nothing is saved.
 

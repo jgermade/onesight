@@ -12,6 +12,7 @@ use crate::expression::{is_camel_case, parse_condition};
 use crate::json::print_json;
 use crate::parser::{is_attribute_name, parse};
 use crate::project::{ComponentSource, Edit, ProjectSource, diff_projects};
+use crate::rename::uses_component;
 use crate::serializer::{print_attribute, print_open_tag, serialize};
 use crate::stylesheet::{Block, CssError, CssNode, Kind, Stylesheet};
 use crate::text::{collapse, is_space, run, trim};
@@ -99,6 +100,10 @@ pub enum Operation {
         #[serde(default, deserialize_with = "present")]
         fixture: Option<Value>,
     },
+    /// Takes away a prop that the markup does not use, with its values here and where the component is used.
+    RemoveProp {
+        name: String,
+    },
     /// Adds a value to a string union prop, creating the prop (which then needs `default`)
     /// and its `data-*` attribute on `node`, the root by default.
     AddVariant {
@@ -141,6 +146,7 @@ impl Operation {
             Self::SetStyle { .. } => "setStyle",
             Self::SetKeyframes { .. } => "setKeyframes",
             Self::AddProp { .. } => "addProp",
+            Self::RemoveProp { .. } => "removeProp",
             Self::AddVariant { .. } => "addVariant",
             Self::SetFixture { .. } => "setFixture",
             Self::SetView { .. } => "setView",
@@ -269,6 +275,9 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
         project.components.insert(name.into(), ComponentSource { html: serialize(&nodes) + "\n", css: String::new(), fixtures });
         return Ok(());
     }
+    if let Operation::RemoveProp { name: prop } = operation {
+        return remove_prop(project, name, prop);
+    }
     let Some(source) = project.components.get_mut(name) else {
         return fail(format!("There is no component \"{name}\". Start with the operation \"create\"."));
     };
@@ -321,7 +330,7 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
                 cases.insert(name.clone(), case);
             })?;
         }
-        Operation::Create { .. } | Operation::SetView { .. } | Operation::SetStart | Operation::SetType { .. } => {
+        Operation::Create { .. } | Operation::RemoveProp { .. } | Operation::SetView { .. } | Operation::SetStart | Operation::SetType { .. } => {
             return fail("This operation is not of a component.");
         }
     }
@@ -629,6 +638,42 @@ fn add_prop(source: &mut ComponentSource, name: &str, kind: &str, optional: bool
     Ok(())
 }
 
+/// The markup that still uses the prop is a problem of the result.
+fn remove_prop(project: &mut ProjectSource, component: &str, name: &str) -> Result<(), Problem> {
+    let Some(source) = project.components.get_mut(component) else { return fail(format!("There is no component \"{component}\".")) };
+    source.html = update_props(&source.html, |props| {
+        let before = props.len();
+        props.retain(|prop| prop.name != name);
+        if props.len() == before { fail(format!("\"{component}\" has no prop \"{name}\".")) } else { Ok(()) }
+    })?;
+    source.fixtures = update_fixtures(&source.fixtures, |cases| {
+        for props in cases.values_mut().filter_map(|case| case.get_mut("props")).filter_map(Value::as_object_mut) {
+            props.shift_remove(name);
+        }
+    })?;
+    for source in project.components.values_mut().filter(|source| uses_component(source, component)) {
+        let mut nodes = parse(&source.html)?;
+        if remove_from_instances(&mut nodes, component, name) {
+            source.html = serialize(&nodes);
+        }
+    }
+    Ok(())
+}
+
+fn remove_from_instances(nodes: &mut [Node], component: &str, name: &str) -> bool {
+    let mut is_changed = false;
+    for node in nodes {
+        let Node::Element(element) = node else { continue };
+        if element.name == component {
+            let before = element.attributes.len();
+            element.attributes.retain(|attribute| attribute.name != name);
+            is_changed |= element.attributes.len() != before;
+        }
+        is_changed |= remove_from_instances(&mut element.children, component, name);
+    }
+    is_changed
+}
+
 fn add_variant(
     source: &mut ComponentSource,
     name: &str,
@@ -719,7 +764,7 @@ fn update_props(html: &str, update: impl FnOnce(&mut Vec<Prop>) -> Result<(), Pr
         update(&mut props)?;
         let text = props.iter().map(print_prop).collect::<Vec<_>>().join("; ");
         // As a text, also when it would read as an expression.
-        set_attribute(root, "props", Some(&NewValue::Text(text)))
+        set_attribute(root, "props", (!text.is_empty()).then_some(NewValue::Text(text)).as_ref())
     })
 }
 

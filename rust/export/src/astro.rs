@@ -4,8 +4,8 @@ use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::diagnostics::FormatError;
 use onesight_core::json::quote;
 use onesight_core::model::{
-    AttributeText, CompiledProject, ComponentModel, ModelAttribute, ModelElement, ModelInstance, ModelLink, ModelNode, ModelValue, ResolvedCondition,
-    pascal_case, print_access, print_resolved, print_rich_text, walk_model,
+    AttributeText, CompiledProject, ComponentModel, ModelAttribute, ModelElement, ModelInstance, ModelLink, ModelNode, ModelProp, ModelValue,
+    ResolvedCondition, pascal_case, print_access, print_resolved, print_rich_text, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
 use onesight_core::types::{Literal, Type};
@@ -20,10 +20,11 @@ use crate::code::{
 /// Boolean attributes that some version of Astro would write as "true".
 const UNKNOWN_TO_ASTRO: [&str; 4] = ["hidden", "inert", "ismap", "multiple"];
 
-pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
+/// In a web, links find their address when the page is made, because it depends on the language.
+pub fn export(project: &CompiledProject, is_web: bool) -> Result<ExportResult, FormatError> {
     let mut result = shared_files(project);
     for (name, model) in &project.components {
-        result.files.insert(format!("{name}/{name}.astro"), print_component(model));
+        result.files.insert(format!("{name}/{name}.astro"), print_component(model, is_web));
         result.files.insert(format!("{name}/{name}.css"), scoped_css(model)?);
         result.warnings.extend(warnings_for(model));
     }
@@ -54,23 +55,31 @@ fn warnings_for(model: &ComponentModel) -> Vec<String> {
     warnings
 }
 
-fn print_component(model: &ComponentModel) -> String {
+fn print_component(model: &ComponentModel, is_web: bool) -> String {
     let instances = code::instances(model);
     let names = Names::new(&["Props", "Astro", "Fragment"], &instances);
     let mut script = vec![format!("// Generated from {}.html. Do not edit.", model.name)];
     script.extend(names.import_types(model.props.iter().map(|prop| &prop.kind)));
     script.extend(instances.iter().map(|name| format!("import {} from '../{name}/{name}.astro'", pascal_case(name))));
     script.push(format!("import './{}.css'", model.name));
+    let has_links = is_web && elements(&model.root).iter().any(|element| element.link.is_some());
+    if has_links {
+        script.push("import { address as $address, languageOf as $languageOf } from '../addresses'".into());
+    }
     if !model.props.is_empty() {
         script.push(format!("\ninterface Props {{\n{}\n}}\n", names.print_props(model).join("\n")));
         script.push(format!("const {} = Astro.props", print_pattern(&prop_names(model), WIDTH - 24)));
     }
-    let markup = Printer { component: &model.name, chosen: None }.node(&model.root, 0);
+    if has_links {
+        script.push("const $language = $languageOf(Astro.url)".into());
+    }
+    let markup = Printer { component: &model.name, is_web, chosen: None }.node(&model.root, 0);
     format!("---\n{}\n---\n\n{markup}\n", script.join("\n"))
 }
 
 struct Printer<'a> {
     component: &'a str,
+    is_web: bool,
     /// The value of the <select> around, as code.
     chosen: Option<String>,
 }
@@ -108,8 +117,13 @@ impl Printer<'_> {
         let name = node.name.as_str();
         // The text of a <textarea> is its content, and a <select> has no value in HTML.
         let is_attribute = |attribute: &&ModelAttribute| attribute.name != "value" || !matches!(name, "textarea" | "select");
-        let mut attributes: Vec<String> = node.attributes.iter().filter(is_attribute).map(print_attribute).collect();
-        attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
+        let link = node.link.as_ref().filter(|_| self.is_web);
+        let is_own = |attribute: &&ModelAttribute| link.is_none() || attribute.name != "href";
+        let mut attributes: Vec<String> = node.attributes.iter().filter(is_attribute).filter(is_own).map(print_attribute).collect();
+        attributes.extend(match link {
+            Some(link) => Some(format!("href={{{}}}", print_address(link))),
+            None => node.link.as_ref().and_then(ModelLink::code).map(|code| format!("href={{{code}}}")),
+        });
         attributes.push(scope_mark(self.component, node));
         let value = value_of(node).map(print_value);
         if name == "option"
@@ -168,6 +182,18 @@ impl Printer<'_> {
         });
         format!("{}{}{close}", break_inside(open, indent + 1), lines.collect::<String>())
     }
+}
+
+/// `$address('team', $language, { id: user.id })`
+fn print_address(link: &ModelLink) -> String {
+    let value = |param: &ModelProp| match &param.value {
+        ModelValue::Expression { condition } => print_resolved(condition),
+        ModelValue::Static { value: Literal::Text(text) } => quote(text),
+        ModelValue::Static { value } => print_plain(value),
+    };
+    let params: Vec<String> = link.params.iter().map(|param| format!("{}: {}", param.name, value(param))).collect();
+    let params = if params.is_empty() { String::new() } else { format!(", {{ {} }}", params.join(", ")) };
+    format!("$address({}, $language{params})", quote(&link.view))
 }
 
 fn value_of(node: &ModelElement) -> Option<&ModelValue<AttributeText>> {

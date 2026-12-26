@@ -7,6 +7,7 @@ mod jq79;
 mod react;
 mod svelte;
 mod vue;
+pub mod web;
 
 use indexmap::IndexMap;
 use onesight_core::diagnostics::FormatError;
@@ -38,6 +39,6 @@ pub fn export(target: Target, project: &CompiledProject) -> Result<ExportResult,
         Target::React => react::export(project),
         Target::Svelte => svelte::export(project),
         Target::Jq79 => jq79::export(project),
-        Target::Astro => astro::export(project),
+        Target::Astro => astro::export(project, false),
     }
 }

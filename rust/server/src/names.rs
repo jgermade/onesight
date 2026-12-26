@@ -190,7 +190,7 @@ fn uses_outside(directory: &Path, members: &[Member], texts: &IndexMap<PathBuf, 
         if read_brand_name(&member.directory).is_none() {
             bases.insert(package_of(&member.directory, &root));
         }
-        search.skipped.extend(load_settings(&member.directory)?.settings.export.values().map(|path| resolve(&member.directory, path)));
+        search.skipped.extend(load_settings(&member.directory)?.settings.export.values().map(|settings| resolve(&member.directory, &settings.to)));
     }
     for base in &bases {
         search.look(base);

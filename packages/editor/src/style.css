@@ -191,13 +191,13 @@ ul { list-style: none; }
 .value.missing > input { border-color: var(--accent); }
 
 /* Where what is shown comes from. */
-.data .source { overflow: hidden; min-width: 0; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--surface); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+:is(.data, .words) .source { overflow: hidden; min-width: 0; padding: 5px 8px; border: 0; border-radius: 7px; background: var(--surface); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
 .data .line { display: grid; gap: 6px; }
 .data .wraps { display: flex; gap: 6px; }
 .data .wraps button { flex: 1; }
-.data .wrapped { display: flex; gap: 6px; align-items: center; min-width: 0; }
+:is(.data, .words) .wrapped { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .data .wrapped code { flex: 1; overflow: hidden; color: var(--accent); text-overflow: ellipsis; white-space: nowrap; }
-.data .wrapped button { border: 0; background: none; color: var(--muted); }
+:is(.data, .words) .wrapped button:not(.source) { border: 0; background: none; color: var(--muted); }
 .sources { display: grid; gap: 6px; padding: 6px; border-radius: 9px; background: var(--surface); }
 .sources input { width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: var(--panel); }
 .sources .found { max-height: 260px; overflow: auto; }
@@ -679,3 +679,10 @@ a.home-link:hover { box-shadow: 0 0 0 3px var(--accent-soft); }
 .person small { display: block; color: var(--muted); }
 .person select { width: 110px; padding: 6px 8px; font-size: 13px; }
 .window .command { display: block; margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: var(--surface); overflow-wrap: anywhere; user-select: all; }
+.new .for-brand { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; }
+.new .for-brand input { width: auto; }
+.origin .value .remove { border: 0; background: none; color: var(--muted); }
+.words { display: grid; gap: 4px; }
+.view-panel .more { justify-self: end; padding: 0; border: 0; background: none; color: var(--muted); font-size: 11px; }
+.view-panel .more:is(:hover, :focus-visible) { color: var(--accent); }
+.origin .value:has(.remove) { grid-template-columns: 84px minmax(0, 1fr) auto; }

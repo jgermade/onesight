@@ -1,13 +1,14 @@
-<!-- `suggestions` are for who starts from nothing, and `layouts` are the components that a view can be in. -->
-<script :setup="{ kind, suggestions, layouts }: { kind: 'component' | 'view'; suggestions?: readonly string[]; layouts?: readonly string[] }" lang="ts">
+<!-- `suggestions` are for who starts from nothing, and `layouts` are the components that a view can be in. With a `brand`, a component can be for all of its apps. -->
+<script :setup="{ kind, suggestions, layouts, brand }: { kind: 'component' | 'view'; suggestions?: readonly string[]; layouts?: readonly string[]; brand?: string }" lang="ts">
   const { componentName, viewName } = await import('./names')
   const nameOf = (text: string): string => (kind === 'view' ? viewName(text) : componentName(text))
   let typed = ''
   let layout = ''
+  let isForBrand = false
   $: name = nameOf(typed)
 
   const create = (wanted: string): void => {
-    if (wanted !== '') $emit('create', { name: wanted, layout: layout || undefined })
+    if (wanted !== '') $emit('create', { name: wanted, layout: layout || undefined, isForBrand })
   }
 
   await $mounted()
@@ -25,6 +26,7 @@
       <option :each="other in layouts" :key="other">{{ other }}</option>
     </select>
   </label>
+  <label :if="brand !== undefined" class="for-brand"><input type="checkbox" :checked="isForBrand" @change="isForBrand = $event.target.checked"> For all the apps of {{ brand }}</label>
   <div :if="suggestions" class="suggestions" role="group" aria-label="To start with">
     <button :each="suggestion in suggestions" :key="suggestion" type="button" @click="create(nameOf(suggestion))">{{ suggestion }}</button>
   </div>

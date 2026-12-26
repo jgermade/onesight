@@ -4,6 +4,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::content::{ProjectContent, resolve_content};
 use crate::json::print_json;
 use crate::model::{ComponentModel, ModelElement, ModelNode, walk_model};
 use crate::types::{Member, Prop, Type, TypeTable, is_assignable, matches_type, print_type};
@@ -27,10 +28,13 @@ pub struct Views {
 #[serde(deny_unknown_fields)]
 pub struct ViewSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
+    pub title: Option<Words>,
+    /// What a web says of the page to others, such as a search engine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Words>,
     /// Its address, as `/team/{id}`. An app may have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub path: Option<String>,
+    pub path: Option<Address>,
     /// Props that who goes to the view gives.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub params: Vec<String>,
@@ -40,6 +44,54 @@ pub struct ViewSettings {
     /// What each event of the view does.
     #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
     pub on: IndexMap<String, Action>,
+}
+
+/// A text, or one of the texts of the site: `{ "$content": "pages/team.yml#title" }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "a title or a description is a text, or { \"$content\": \"file.yml#some.key\" }")]
+pub enum Words {
+    Text(String),
+    Content(ContentWords),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContentWords {
+    #[serde(rename = "$content")]
+    pub content: String,
+}
+
+impl Words {
+    /// The text in a language.
+    pub fn read(&self, content: Option<&ProjectContent>, language: Option<&str>) -> Result<String, String> {
+        let Self::Content(ContentWords { content: reference }) = self else {
+            let Self::Text(text) = self else { unreachable!("it is one or the other") };
+            return Ok(text.clone());
+        };
+        match resolve_content(&json!({ "$content": reference }), content, language) {
+            Ok(Value::String(text)) => Ok(text),
+            Ok(_) => Err(format!("\"{reference}\" is not a text.")),
+            Err(error) => Err(error.0),
+        }
+    }
+}
+
+/// The same one in every language, or one for each: `{ "es": "/equipo", "en": "/team" }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, expecting = "an address is a text, or one text for each language")]
+pub enum Address {
+    One(String),
+    ByLanguage(IndexMap<String, String>),
+}
+
+impl Address {
+    /// The one of a language, or the first one.
+    pub fn path(&self, language: Option<&str>) -> Option<&str> {
+        match self {
+            Self::One(path) => Some(path),
+            Self::ByLanguage(paths) => language.and_then(|language| paths.get(language)).or_else(|| paths.values().next()).map(String::as_str),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,9 +125,9 @@ pub struct Set {
 
 impl Views {
     /// The address of a view, as `/team/{id}`. Without one of its own it is its name, or `/` if it is the first.
-    pub fn address(&self, view: &str) -> String {
-        match self.views.get(view).and_then(|settings| settings.path.clone()) {
-            Some(path) => path,
+    pub fn address(&self, view: &str, language: Option<&str>) -> String {
+        match self.views.get(view).and_then(|settings| settings.path.as_ref()?.path(language)) {
+            Some(path) => path.into(),
             None if self.start.as_deref() == Some(view) => "/".into(),
             None => format!("/{view}"),
         }
@@ -137,7 +189,7 @@ pub fn flow_of(components: &IndexMap<String, ComponentModel>, views: &Views) -> 
                 });
             }
             let free = model.events.keys().filter(|event| !on.contains_key(*event)).cloned().collect();
-            Flow { view: model.name.clone(), address: views.address(&model.name), to, free, is_reached: false }
+            Flow { view: model.name.clone(), address: views.address(&model.name, None), to, free, is_reached: false }
         })
         .collect();
     let first = views.start.clone().or_else(|| flow.iter().map(|flow| flow.view.clone()).min());
@@ -159,12 +211,12 @@ pub fn parse_views(text: &str) -> Result<Views, String> {
 }
 
 /// What is wrong in the file, for the views that there are.
-pub fn views_problems(text: &str, signatures: &IndexMap<String, std::rc::Rc<Signature>>, types: &TypeTable) -> Vec<String> {
+pub fn views_problems(text: &str, signatures: &IndexMap<String, std::rc::Rc<Signature>>, types: &TypeTable, content: Option<&ProjectContent>) -> Vec<String> {
     let views = match parse_views(text) {
         Ok(views) => views,
         Err(problem) => return vec![problem],
     };
-    let mut checker = Checker { signatures, types, views: &views, problems: Vec::new() };
+    let mut checker = Checker { signatures, types, content, views: &views, problems: Vec::new() };
     if let Some(start) = &views.start
         && checker.view(start).is_none()
     {
@@ -180,6 +232,7 @@ pub fn views_problems(text: &str, signatures: &IndexMap<String, std::rc::Rc<Sign
 struct Checker<'a> {
     signatures: &'a IndexMap<String, std::rc::Rc<Signature>>,
     types: &'a TypeTable,
+    content: Option<&'a ProjectContent>,
     views: &'a Views,
     problems: Vec<String>,
 }
@@ -195,6 +248,26 @@ impl<'a> Checker<'a> {
             self.problems.push(format!("There is no view \"{name}\", or it has errors."));
             return;
         };
+        let languages = self.languages();
+        for (what, words) in [("title", &settings.title), ("description", &settings.description)] {
+            let wrong = words.iter().flat_map(|words| languages.iter().filter_map(|language| words.read(self.content, *language).err()));
+            let wrong: IndexSet<String> = wrong.collect();
+            self.problems.extend(wrong.into_iter().map(|problem| format!("\"{name}\": its {what} has no text. {problem}")));
+        }
+        if let Some(Address::ByLanguage(paths)) = &settings.path {
+            let known: Vec<&str> = languages.iter().flatten().copied().collect();
+            let missing: Vec<&str> = known.iter().filter(|language| !paths.contains_key(**language)).copied().collect();
+            if known.is_empty() {
+                self.problems.push(format!(
+                    "\"{name}\": its address is one for each language, and the project has no languages: they are in \"content\", in onesight.json."
+                ));
+            } else if !missing.is_empty() {
+                self.problems.push(format!("\"{name}\": it has no address in {}.", missing.join(", ")));
+            }
+            for language in paths.keys().filter(|language| !known.is_empty() && !known.contains(&language.as_str())) {
+                self.problems.push(format!("\"{name}\": \"{language}\" is not a language of the project."));
+            }
+        }
         let mut report = |message: String| self.problems.push(format!("\"{name}\": {message}"));
 
         for param in &settings.params {
@@ -267,12 +340,26 @@ impl<'a> Checker<'a> {
         (argument.optional && is_required(prop)).then(|| format!("\"{}\" is required, and $value may be missing.", prop.name))
     }
 
+    fn languages(&self) -> Vec<Option<&'a str>> {
+        let known = self.content.map(|content| content.languages.iter().map(|language| Some(language.as_str())).collect::<Vec<_>>());
+        known.filter(|languages| !languages.is_empty()).unwrap_or_else(|| vec![None])
+    }
+
     fn check_addresses(&mut self) {
+        let before = self.problems.len();
+        for language in self.languages() {
+            self.check_addresses_in(language);
+        }
+        let found: IndexSet<String> = self.problems.drain(before..).collect();
+        self.problems.extend(found);
+    }
+
+    fn check_addresses_in(&mut self, language: Option<&str>) {
         let mut taken: IndexMap<String, &str> = IndexMap::new();
         for name in self.signatures.values().filter(|signature| signature.is_view).map(|signature| signature.name.as_str()) {
             let empty = ViewSettings::default();
             let settings = self.views.views.get(name).unwrap_or(&empty);
-            let path = &settings.path.clone().unwrap_or_else(|| self.views.address(name));
+            let path = &self.views.address(name, language);
             let Some(parts) = parse_address(path) else {
                 self.problems.push(format!("\"{name}\": \"{path}\" is not an address, as /team/{{id}}."));
                 continue;
@@ -314,6 +401,11 @@ pub(crate) fn parse_address(path: &str) -> Option<Vec<&str>> {
     let is_plain = |part: &str| !part.is_empty() && part != "." && part != ".." && part.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b));
     let parts: Vec<&str> = rest.split('/').collect();
     parts.iter().all(|part| is_plain(param_of(part).unwrap_or(part))).then_some(parts)
+}
+
+/// The params that an address has.
+pub fn params_in(path: &str) -> Vec<&str> {
+    parse_address(path).unwrap_or_default().into_iter().filter_map(param_of).collect()
 }
 
 pub(crate) fn param_of(part: &str) -> Option<&str> {

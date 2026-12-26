@@ -133,3 +133,18 @@ it('tells which layer changed in a text of both', () => {
   expect(splitLayers('x\ny', 'a', 'b')).toBeUndefined()
   expect(splitLayers('a\n\nc', 'a\n', '')).toEqual({ under: 'a\n', over: 'c' })
 })
+
+it('takes a new component that needs nothing of the app', async () => {
+  const make = (html: string, style = 'blue') => applyChange(design, 'x-new', undefined, [
+    { op: 'create', html }, { op: 'setStyle', selector: 'p', declarations: { color: style } },
+  ], true)
+  expect(await make('<p>a</p>')).toMatchObject({ ok: false, message: 'This app has no brand yet.' })
+  await createBrand(design, 'Acme')
+  expect(await make('<p><app-badge></app-badge></p>')).toMatchObject({ ok: false, message: 'It needs something that the brand does not have.' })
+  expect(await make('<p>a</p>', 'var(--ink)')).toMatchObject({ ok: false, message: expect.stringContaining('--ink') })
+  expect(await make('<p>a</p>')).toMatchObject({ ok: true })
+  expect(await read('one/design/x-new/x-new.html')).toBeUndefined()
+  expect(await read('brands/acme/x-new/x-new.css')).toContain('blue')
+  await takeStep(design, 'undo')
+  expect(await read('brands/acme/x-new/x-new.html')).toBeUndefined()
+})

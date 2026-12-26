@@ -177,3 +177,53 @@ it('gives the argument of an event to a param that the view needs now, only if i
   // Without an argument, nothing can be given, and that is said.
   expect(applyOperations(project('toggleMenu'), 'user-detail', needed).introduced.map(({ message }) => message).join()).toContain('id')
 })
+
+describe('a page of a web', () => {
+  const site = (settings: object, languages = ['es', 'en']): ProjectSource => ({
+    ...project(having('user-detail', settings)),
+    ...(languages.length > 0 && { content: { languages, files: { es: { 'a.yml': { title: 'Equipo', list: [], only: 'x' } }, en: { 'a.yml': { title: 'Team', list: [] } } } } }),
+  })
+
+  it('has its texts and its address in each language', () => {
+    const settings = { title: { $content: 'a.yml#title' }, description: 'Who we are', path: { es: '/equipo/{id}', en: '/team/{id}' } }
+    expect(messages(site(settings))).toEqual([])
+    const compiled = compileProject(site(settings))
+    // Where there is no language, the first one.
+    expect(compiled.ok && compiled.project.flow.find(({ view }) => view === 'user-detail')?.address).toBe('/equipo/{id}')
+  })
+
+  it.each([
+    [{ title: { $content: 'a.yml#only' } }, 'its title has no text. There is no "only"'],
+    [{ description: { $content: 'a.yml#list' } }, 'its description has no text. "a.yml#list" is not a text'],
+    [{ path: { es: '/equipo/{id}' } }, 'it has no address in en'],
+    [{ path: { es: '/equipo/{id}', en: '/team/{id}', it: '/squadra/{id}' } }, '"it" is not a language'],
+    [{ path: { es: '/{id}', en: '/team/{id}/{other}' } }, 'other'],
+    [{ path: { es: '/x/{id}', en: '/' } }, 'needs {id}'],
+    [{ title: { $content: 'a.yml#title', other: 1 } }, 'a title or a description is a text'],
+  ])('refuses %j', (settings, message) => {
+    expect(messages(site(settings)).join('\n')).toContain(message)
+  })
+
+  it('has no address for each language without languages', () => {
+    expect(messages(site({ path: { es: '/a/{id}' } }, [])).join('\n')).toContain('the project has no languages')
+  })
+})
+
+describe('removeProp', () => {
+  it('takes the values of a prop away, also where the component is used', () => {
+    const result = applyOperations(project(having('users', { state: { isMenuOpen: false, text: '' } })), 'app-layout', [
+      { op: 'addProp', name: 'title', type: 'string', fixture: 'x' },
+      { op: 'removeProp', name: 'title' },
+      { op: 'removeProp', name: 'isOpen' },
+    ])
+    expect(result.introduced).toEqual([])
+    expect(result.project.components['app-layout']!.html).toMatch(/^<template component="app-layout"><div>/)
+    expect(JSON.parse(result.project.components['app-layout']!.fixtures)).toEqual({ default: { props: {} } })
+    expect(result.project.components.users!.html).toContain('<app-layout on-menu="toggleMenu()">')
+  })
+
+  it('refuses one that the markup uses, or that is not there', () => {
+    expect(applyOperations(project(), 'user-detail', [{ op: 'removeProp', name: 'id' }]).introduced.map(({ message }) => message).join()).toContain('"id"')
+    expect(() => applyOperations(project(), 'users', [{ op: 'removeProp', name: 'other' }])).toThrow('has no prop')
+  })
+})

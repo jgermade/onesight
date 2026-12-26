@@ -38,6 +38,8 @@ export type Operation =
       readonly default?: Literal | undefined
       readonly fixture?: unknown
     }
+  /** Takes away a prop that the markup does not use, with its values here and where the component is used. */
+  | { readonly op: 'removeProp'; readonly name: string }
   /**
    * Adds a value to a string union prop, creating the prop (which then needs
    * `default`) and its `data-*` attribute on `node`, the root by default.

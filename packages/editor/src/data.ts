@@ -129,17 +129,21 @@ const taken = ({ source, component }: Place): Map<string, string> => new Map(Obj
   return typeof reference === 'string' ? [[reference, name] as const] : []
 }))
 
+/** Every text of the site, in a language. */
+export function textsOf({ content }: ProjectSource, language = content?.languages[0]): Source[] {
+  const files = content && language !== undefined ? content.files[language] ?? {} : {}
+  return Object.entries(files).flatMap(([file, value]) => [...everyText(value, file)])
+}
+
 /** What the node can show, first what the component has. */
 export function sourcesFor(place: Place, use: Use): { here: Source[]; texts: Source[] } {
-  const { source: { content }, project, component, path, example, source } = place
+  const { project, component, path, example, source } = place
   const known = [...everyKnown(scopeAt(project, source.components[component]!.html, component, path, example), membersOf(project.types))]
   const here = known.map(({ path: label, type, optional, value }): Source => ({ key: label, label, kind: kindOfType(type), sample: shorten(value), optional })).filter(fits[use])
-  const language = place.language ?? content?.languages[0]
-  const files = content && language !== undefined ? content.files[language] ?? {} : {}
   const had = [...taken(place).keys()]
   const isHad = (key: string): boolean => had.some((reference) => key === reference || key.startsWith(reference.includes('#') ? `${reference}.` : `${reference}#`))
   // A condition of a text that is always there says nothing.
-  const texts = use === 'condition' ? [] : Object.entries(files).flatMap(([file, value]) => [...everyText(value, file)]).filter((text) => fits[use](text) && !isHad(text.key))
+  const texts = use === 'condition' ? [] : textsOf(source, place.language).filter((text) => fits[use](text) && !isHad(text.key))
   return { here, texts }
 }
 
