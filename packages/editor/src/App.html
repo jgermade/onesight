@@ -208,12 +208,22 @@
     chosenRule = undefined
   }
   /** Gives the selected element a class that no other has, and changes go there. */
-  const styleAlone = (): void => {
+  /** While a node gets its own class: a change of its styles would still go to every node like it. */
+  let isSeparating = false
+  const styleAlone = async (): Promise<void> => {
     const [node, row] = [selectedNode.value, selectedRow.value]
     if (node?.type !== 'element' || !row || !files.value) return
     const name = freeClass(node.name, files.value.html, files.value.css)
     chosenRule = keyOf({ selector: `.${name}`, ...(media.value !== undefined && { media: media.value }) })
-    change([{ op: 'setAttr', node: row.path, name: 'class', value: [...classesOf(node), name].join(' ') }])
+    if (!component.value) return
+    isSeparating = true
+    const changed = await apply(component.value, [{ op: 'setAttr', node: row.path, name: 'class', value: [...classesOf(node), name].join(' ') }])
+    // Until the canvas has it, for a second at most.
+    for (let frame = 0; changed && frame < 60 && !selectedElement.value?.classList.contains(name); frame++) {
+      await new Promise((resolve) => requestAnimationFrame(resolve))
+    }
+    await $tick()
+    isSeparating = false
   }
   const saveStyle = async (change: Operation | readonly Operation[]): Promise<void> => {
     const shown = previewCss
@@ -670,7 +680,7 @@
   })
 </script>
 
-<div class="app" @keydown="$event.key === 'Escape' && onEscape()">
+<div class="app" :inert="isSeparating" @keydown="$event.key === 'Escape' && onEscape()">
   <aside class="side">
     <section class="components">
       <div class="fixed">

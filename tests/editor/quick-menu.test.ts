@@ -316,8 +316,13 @@ describe('quick menu', () => {
     await pick('b:nth-child(2)')
     await menu().getByRole('button', { name: 'Color', exact: true }).click()
     await menu().getByText('.tab · changes 2 nodes').waitFor()
+    // The color is chosen before the answer.
+    await page.route('**/api/ops', async (route) => {
+      const response = await route.fetch()
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      await route.fulfill({ response })
+    })
     await menu().getByRole('button', { name: 'Only this one' }).click()
-    await expect.poll(() => file('tab-bar/tab-bar.html')).toContain('<b class="tab b">Two</b>')
     await menu().getByRole('button', { name: '--color-danger' }).click()
     await expect.poll(() => css('tab-bar')).toMatch(/\.tab \{\s+color: red;\s+\}\s+\.b \{\s+color: var\(--color-danger\);/)
     await expect.poll(() => style('b:nth-child(2)', 'color')).toBe('rgb(179, 38, 30)')
