@@ -51,7 +51,7 @@ export interface Integration {
 /** What each framework can take, from less to more. */
 export const SHAPES: readonly { shape: Shape; name: string; what: string; targets: readonly Target[] }[] = [
   { shape: 'components', name: 'Components', what: 'The pieces, and your code puts them together.', targets: ['vue', 'react', 'svelte', 'astro', 'jq79'] },
-  { shape: 'web', name: 'Web', what: 'A page for each view, with its address in each language.', targets: ['astro'] },
+  { shape: 'web', name: 'Web', what: 'A page for each state, with its address in each language.', targets: ['astro'] },
   { shape: 'application', name: 'Application', what: 'It goes from one state to another, with what each one keeps and its data.', targets: ['vue', 'react', 'svelte'] },
 ]
 export const shapesOf = (target: Target): typeof SHAPES => SHAPES.filter(({ targets }) => targets.includes(target))
