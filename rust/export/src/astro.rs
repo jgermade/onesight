@@ -31,13 +31,20 @@ pub fn export(project: &CompiledProject, web: Option<&ProjectSource>) -> Result<
     let live = is_web.then(|| Live::of(project)).filter(|live| live.is_used);
     for (name, model) in &project.components {
         let settings = project.views.views.get(name).cloned().unwrap_or_default();
+        // The view has the script of what its components do. In each component it would be one more element between the others, and some CSS counts them.
+        let asked = match &live {
+            _ if !is_web || !model.is_view => None,
+            Some(_) if contains(project, model, &|inside| !inside.remembers.is_empty()) => Some("live.client"),
+            _ if contains(project, model, &|inside| !code::mask_functions(inside).is_empty()) => Some("mask"),
+            _ => None,
+        };
         let code = code_in(name).filter(|_| model.is_view);
-        result.files.insert(format!("{name}/{name}.astro"), print_component(model, is_web, live.as_ref(), &settings, code.is_some()));
+        result.files.insert(format!("{name}/{name}.astro"), print_component(model, is_web, live.as_ref(), &settings, code.is_some(), asked));
         if let Some(code) = code {
             result.files.insert(client_file(name), format!("// Generated from {name}.client.ts. Do not edit.\n{code}"));
         }
         result.files.insert(format!("{name}/{name}.css"), scoped_css(model)?);
-        result.warnings.extend(warnings_for(model, live.is_some()));
+        result.warnings.extend(warnings_for(model, is_web, live.is_some()));
     }
     let hears_away = result.files.contains_key("away.ts");
     if live.is_none() {
@@ -50,6 +57,15 @@ pub fn export(project: &CompiledProject, web: Option<&ProjectSource>) -> Result<
             ("Shown.astro", include_str!("web/Shown.astro")),
         ];
         result.files.extend(files.map(|(name, text)| (name.to_owned(), text.to_owned())));
+        if result.files.contains_key("mask.ts")
+            && let Some(client) = result.files.get_mut("live.client.ts")
+        {
+            *client = client
+                .replacen("import type", "import { masked, unmasked } from './mask'\nimport type", 1)
+                .replacen("const value = given\n", "const value = inMask(element, name, given)\n", 1)
+                .replacen("return found\n", "return outOfMask(target, read.event, found)\n", 1)
+                + MASKS_IN_PAGE;
+        }
         if hears_away && let Some(client) = result.files.get_mut("live.client.ts") {
             *client = client.replacen("import type", "import './away'\nimport type", 1);
         }
@@ -57,9 +73,21 @@ pub fn export(project: &CompiledProject, web: Option<&ProjectSource>) -> Result<
     Ok(result)
 }
 
+/// Whether a component, or one that is inside at any depth, is like that. No component contains itself.
+fn contains(project: &CompiledProject, model: &ComponentModel, is_wanted: &impl Fn(&ComponentModel) -> bool) -> bool {
+    is_wanted(model) || code::instances(model).iter().any(|name| contains(project, &project.components[*name], is_wanted))
+}
+
 /// What needs JavaScript in the page.
-fn warnings_for(model: &ComponentModel, is_live: bool) -> Vec<String> {
+fn warnings_for(model: &ComponentModel, is_web: bool, is_live: bool) -> Vec<String> {
     let mut warnings = Vec::new();
+    if !is_live && !model.remembers.is_empty() {
+        let names: Vec<String> = model.remembers.iter().map(|memory| format!("\"{}\"", memory.name)).collect();
+        warnings.push(format!("{}: without JavaScript, what it remembers ({}) stays as it starts. In a whole web it changes.", model.name, names.join(", ")));
+    }
+    if !is_web && !code::mask_functions(model).is_empty() {
+        warnings.push(format!("{}: its mask arranges what is written only if a script of the page imports \"mask.ts\".", model.name));
+    }
     if !is_live && !model.events.is_empty() {
         let events: Vec<String> = model.events.keys().map(|event| format!("\"{event}\"")).collect();
         warnings.push(format!("{}: Astro has no events; {} needs a script of the page.", model.name, events.join(", ")));
@@ -81,7 +109,7 @@ fn warnings_for(model: &ComponentModel, is_live: bool) -> Vec<String> {
     warnings
 }
 
-fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, settings: &ViewSettings, has_code: bool) -> String {
+fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, settings: &ViewSettings, has_code: bool, asked: Option<&str>) -> String {
     let instances = code::instances(model);
     let names = Names::new(&["Props", "Astro", "Fragment", "Live", "On", "Shown"], &instances);
     let mut script = vec![format!("// Generated from {}.html. Do not edit.", model.name)];
@@ -89,6 +117,11 @@ fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, se
     script.extend(instances.iter().map(|name| format!("import {} from '../{name}/{name}.astro'", pascal_case(name))));
     if code::has_chart(model) {
         script.push(code::import_chart(model));
+    }
+    let mask = code::mask_functions(model);
+    // What is told is read in the page.
+    if mask.split(", ").any(|name| name == "masked") {
+        script.push("import { masked } from '../mask'".into());
     }
     script.push(format!("import './{}.css'", model.name));
     let goes = settings.on.values().any(|action| matches!(action, Action::Go(_)));
@@ -98,15 +131,16 @@ fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, se
     if has_language {
         script.push("import { address as $address, currentIn as $currentIn, languageOf as $languageOf } from '../addresses'".into());
     }
+    let has_memory = live.is_some() && !model.remembers.is_empty();
     let (mut members, mut own) = (names.print_props(model), prop_names(model));
     if live.is_some() {
         script.push(
-            "import { data as $data, go as $go, inComment as $inComment, inScript as $inScript, read as $read, type Live, type On } from '../live'".into(),
+            "import { all as $all, data as $data, go as $go, inComment as $inComment, inScript as $inScript, read as $read, remember as $remember, type Live, type On } from '../live'".into(),
         );
         script.push("import Shown from '../Shown.astro'".into());
         if !model.is_view {
             members.extend(["  $live?: Live".into(), "  $on?: On".into()]);
-            own.extend(["$live".into(), "$on".into()]);
+            own.extend([if has_memory { "$live: $given".into() } else { "$live".into() }, "$on".into()]);
         }
     }
     if !own.is_empty() {
@@ -116,7 +150,22 @@ fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, se
     if has_language {
         script.push("const $language = $languageOf(Astro.url)".into());
     }
-    let mut markup = Printer { component: &model.name, is_web, chosen: None, live }.node(&model.root, 0);
+    script.extend(model.remembers.iter().map(|memory| {
+        let start = memory.default.as_ref().map(code::print_literal).unwrap_or_default();
+        format!("const {} = {start} as {}", memory.name, names.print_type(&memory.kind))
+    }));
+    let remembered: Vec<&str> = model.remembers.iter().map(|memory| memory.name.as_str()).collect();
+    if has_memory {
+        // Each one in the page remembers on its own.
+        let names: Vec<String> = remembered.iter().map(|name| quote(name)).collect();
+        script.push(format!("const $own = $remember(Astro.request, [{}])", names.join(", ")));
+        script.push("const $live: Live = { ...$given, ...$own }".into());
+    }
+    let memory = has_memory.then(|| {
+        let all: Vec<String> = remembered.iter().map(|name| format!("[$own.{name}.state]: {name}")).collect();
+        format!("data-onesight-remembers={{$data({{ {} }})}}", all.join(", "))
+    });
+    let mut markup = Printer { component: &model.name, is_web, chosen: None, live, memory }.node(&model.root, 0);
     let name = &model.name;
     if is_live_view {
         let state: Vec<&str> = settings.state.keys().map(String::as_str).collect();
@@ -134,8 +183,13 @@ fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, se
                 "import '../live.client'".into()
             }
         );
-    } else if has_code {
-        markup += &format!("\n<script>import './{name}.client'</script>");
+    } else {
+        if let Some(asked) = asked {
+            markup += &format!("\n<script>import '../{asked}'</script>");
+        }
+        if has_code {
+            markup += &format!("\n<script>import './{name}.client'</script>");
+        }
     }
     format!("---\n{}\n---\n\n{markup}\n", script.join("\n"))
 }
@@ -146,6 +200,8 @@ struct Printer<'a> {
     /// The value of the <select> around, as code.
     chosen: Option<String>,
     live: Option<&'a Live<'a>>,
+    /// What the root says of what the component remembers, until it is written.
+    memory: Option<String>,
 }
 
 impl Printer<'_> {
@@ -199,7 +255,8 @@ impl Printer<'_> {
         let is_attribute = |attribute: &&ModelAttribute| attribute.name != "value" || !matches!(name, "textarea" | "select");
         let link = node.link.as_ref().filter(|_| self.is_web);
         let is_own = |attribute: &&ModelAttribute| link.is_none() || attribute.name != "href";
-        let mut attributes: Vec<String> = node.attributes.iter().filter(is_attribute).filter(is_own).map(print_attribute).collect();
+        let mut attributes: Vec<String> =
+            node.attributes.iter().filter(is_attribute).filter(is_own).map(|attribute| print_attribute(node, attribute)).collect();
         let own = match link {
             Some(link) => {
                 let address = print_address(link);
@@ -211,6 +268,7 @@ impl Printer<'_> {
         };
         attributes.extend(own.into_iter().flatten());
         attributes.push(scope_mark(self.component, node));
+        attributes.extend(self.memory.take());
         if let Some(live) = self.live {
             let changing = node.attributes.iter().filter_map(|ModelAttribute { name, value }| match value {
                 ModelValue::Expression { condition } if self.is_live(&condition.path) => {
@@ -336,11 +394,11 @@ fn print_value(value: &ModelValue<AttributeText>) -> String {
     }
 }
 
-fn print_attribute(ModelAttribute { name, value }: &ModelAttribute) -> String {
+fn print_attribute(element: &ModelElement, ModelAttribute { name, value }: &ModelAttribute) -> String {
     match value {
         ModelValue::Static { value: AttributeText::Present } => name.clone(),
         ModelValue::Static { value: AttributeText::Text(text) } => print_static(name, text),
-        ModelValue::Expression { condition } => format!("{name}={{{}}}", print_dynamic(name, condition)),
+        ModelValue::Expression { condition } => format!("{name}={{{}}}", code::in_mask(element, name, print_dynamic(name, condition))),
     }
 }
 
@@ -372,3 +430,13 @@ fn print_text(value: &str) -> String {
     let (text, end) = text.strip_suffix(' ').map_or((text, ""), |text| (text, "{' '}"));
     format!("{start}{}{end}", text.replace('&', "&amp;").replace('<', "&lt;"))
 }
+
+/// What the script of a web has only if there is a field with a mask.
+const MASKS_IN_PAGE: &str = "
+const maskOf = (field: unknown, name: string): string | null => (field instanceof HTMLInputElement && name === 'value' ? field.getAttribute('data-onesight-mask') : null)
+const inMask = (field: unknown, name: string, value: unknown): unknown => {
+  const mask = maskOf(field, name)
+  return mask === null || value === undefined || value === null ? value : masked(String(value), mask)
+}
+const outOfMask = (field: unknown, name: string, value: unknown): unknown => (maskOf(field, name) === null ? value : unmasked(String(value)))
+";

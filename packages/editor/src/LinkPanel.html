@@ -9,14 +9,14 @@
   const PickOne = await import('./PickOne.html')
   const { getAttribute, serialize } = await import('@onesight/core')
   const { aroundOf } = await import('./data')
-  const { closeAway, closesAway, connect, EVENT_VALUE, openedBy, freeName, isRequired, paramsOf, settingsOf, valueOf } = await import('./flow')
+  const { closeAway, closesAway, changesOf, connect, partsOf, EVENT_VALUE, openedBy, freeName, isRequired, paramsOf, settingsOf, valueOf } = await import('./flow')
 
   $: model = $raw(project.components.get(component))
   $: views = $raw([...project.components.values()].filter((other) => other.isView).map(({ name }) => name).sort())
   $: isLink = node.name === 'a'
   /** The events of the view that this element emits. */
   const eventsOf = (from: ElementNode): string[] => from.attributes.flatMap(({ name, value }) =>
-    (name.startsWith('on-') && value.kind === 'static' ? [/^[^(]*/.exec(value.value)![0].trim()] : []))
+    (name.startsWith('on-') && value.kind === 'static' && partsOf(value.value).event !== '' ? [/^[^(]*/.exec(partsOf(value.value).event)![0].trim()] : []))
   $: events = $raw(model?.isView ? [...new Set(eventsOf(node))] : [])
   const linkOf = (from: ElementNode): string => {
     const value = from.name === 'a' ? getAttribute(from, 'view')?.value : undefined
@@ -46,6 +46,14 @@
   }
   $: hasClick = getAttribute(node, 'on-click') !== undefined
   $: canClick = isLink || (model?.isView === true && !isInstance && !hasClick)
+
+  /** What a click changes of what the component remembers. */
+  $: click = $raw(((value) => partsOf(value?.kind === 'static' ? value.value : ''))(getAttribute(node, 'on-click')?.value))
+  $: changes = $raw(model && !model.isView && !isInstance ? changesOf(model) : [])
+  /** What is written in another way is one more, so that it is not lost by looking at it. */
+  $: known = $raw(click.changes === '' || changes.some(({ value }) => value === click.changes) ? changes : [...changes, { value: click.changes, label: click.changes }])
+  const changeTo = (value: string): void =>
+    emit([{ op: 'setAttr', node: path, name: 'on-click', value: [value, click.event].filter(Boolean).join('; ') || null }])
 
   const finish = (view: string, needed: readonly Prop[]): void => {
     started = view
@@ -99,6 +107,13 @@
   </div>
   <ActionField :each="event in events" :key="event" :project="project" :view="component" :event="event" :wanted="undefined" @change="$emit('change', [connect(project, component, event, $event.detail ?? undefined)])" />
   <button :each="it in unheard" :key="it[0]" type="button" class="action" @click="hear(it[0], it[1] !== undefined)">Use its event “{{ it[0] }}”</button>
+</section>
+
+<section :if="changes.length > 0" class="group" aria-label="What a click changes">
+  <h3>When it is clicked</h3>
+  <label class="value"><span>Changes</span>
+    <PickOne :now="click.changes" label="What a click changes" :options="[{ value: '', label: 'Nothing' }, ...known]" @pick="changeTo($event.detail)" />
+  </label>
 </section>
 
 <section :if="opened !== undefined" class="group" aria-label="How it closes">

@@ -79,7 +79,33 @@ pub type TypeTable = IndexMap<String, Members>;
 
 /// Parses the value of a `props` attribute.
 pub fn parse_props(source: &str) -> Result<Vec<Prop>, FormatError> {
-    let mut scanner = Scanner::new(source, "invalid-props");
+    parse_members(source, "invalid-props")
+}
+
+/// Parses the value of a `remembers` attribute: as the props, but each one is something simple that starts with a value.
+pub fn parse_memory(source: &str) -> Result<Vec<Prop>, FormatError> {
+    let memory = parse_members(source, "invalid-memory")?;
+    for Prop { name, kind, default, .. } in &memory {
+        if !matches!(kind, Type::String | Type::Number | Type::Boolean | Type::Union { .. }) {
+            let message = format!("\"{name}\" is {}, and a component only remembers a text, a number, a yes or no, or one of several words.", print_type(kind));
+            return Err(FormatError::new("invalid-memory", message, None));
+        }
+        if default.is_none() {
+            return Err(FormatError::new("invalid-memory", format!("\"{name}\" needs the value that it starts with, as isOpen: boolean = false."), None));
+        }
+    }
+    Ok(memory)
+}
+
+/// Parses a text between quotes, a number, `true` or `false`.
+pub fn parse_literal(source: &str) -> Option<Literal> {
+    let mut scanner = Scanner::new(source, "invalid-literal");
+    let value = (!scanner.done()).then(|| scanner.literal().ok())??;
+    scanner.done().then_some(value)
+}
+
+fn parse_members(source: &str, code: &'static str) -> Result<Vec<Prop>, FormatError> {
+    let mut scanner = Scanner::new(source, code);
     let mut props: Vec<Prop> = Vec::new();
     while !scanner.done() {
         let name = scanner.identifier("a prop name")?.to_owned();
@@ -111,7 +137,7 @@ pub fn parse_props(source: &str) -> Result<Vec<Prop>, FormatError> {
     Ok(props)
 }
 
-fn literal_matches(value: &Literal, kind: &Type) -> bool {
+pub fn literal_matches(value: &Literal, kind: &Type) -> bool {
     match value {
         Literal::Text(text) => matches_type(&Value::String(text.clone()), kind, &TypeTable::new()),
         Literal::Number(_) => *kind == Type::Number,

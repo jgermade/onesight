@@ -3,15 +3,22 @@ import type {
   ModelChart, ModelValue, NodePath, ResolvedCondition, ResolvedPath,
 } from '@onesight/core'
 import { watchAway } from './away.js'
+import { masked, unmasked, watchMask } from './mask.js'
 import { drawChart, drawLabels, drawTicks } from './chart.js'
 import { compileStatic, scopeAttribute, scopeCss, scopeValue } from '@onesight/core'
 
-export { watchAway }
+export { watchAway, watchMask }
 
 export interface RenderOptions {
   readonly props: Readonly<Record<string, unknown>>
   /** Static HTML by slot name, as fixtures give it. */
   readonly slots?: Readonly<Record<string, string>>
+  /** What the component remembers, if it is not what it starts with. */
+  readonly remembers?: Readonly<Record<string, unknown>> | undefined
+  /** What every component inside remembers. Who draws again something that people use gives the same one. */
+  readonly memory?: Memory
+  /** Called for the root of a component that is drawn again because of what it remembers, before it is seen. */
+  readonly onRedraw?: (root: Element) => void
   readonly onEvent?: (event: string, argument: unknown) => void
   /**
    * Called for every element and text that the component writes, with its place in the
@@ -24,6 +31,9 @@ export interface RenderOptions {
   /** Called when the user follows a link to a view, at any depth, instead of what the browser does. */
   readonly onLink?: (view: string, params: Readonly<Record<string, unknown>>) => void
 }
+
+/** By the place of each component, which is the same in each drawing. */
+export type Memory = Map<string, { readonly values: Map<string, unknown>; redraw: () => void }>
 
 export type Items = ReadonlyMap<string, DataPath>
 
@@ -39,6 +49,11 @@ interface Frame {
   readonly places: ReadonlyMap<string, DataPath | undefined>
   readonly slots: ReadonlyMap<string, (namespace: string) => Node[]>
   readonly emit: (event: string, argument: unknown) => void
+  /** Where the component is, and the keys of the lists around. */
+  readonly key: string
+  readonly row: string
+  readonly memory: ReadonlyMap<string, unknown>
+  readonly remember: (changes: ReadonlyMap<string, unknown>) => void
   readonly onNode?: RenderOptions['onNode']
 }
 
@@ -52,23 +67,26 @@ export function renderStyles(project: CompiledProject): string {
   return [project.tokens, ...styles].join('\n')
 }
 
-/** Renders a component once. To show other props, render it again. */
+/** Renders a component. To show other props, render it again. What it remembers changes by itself. */
 export function renderComponent(
   project: CompiledProject,
   name: string,
-  { props, slots = {}, onEvent = () => {}, onNode, onValue, onLink }: RenderOptions,
+  { props, slots = {}, remembers, memory = new Map(), onEvent = () => {}, onNode, onValue, onLink, onRedraw }: RenderOptions,
   document: Document,
 ): Element {
   const model = componentOf(project, name)
   watchAway(document)
-  const none = { component: undefined, scope: new Map(), items: new Map(), places: new Map(), slots: new Map(), emit: () => {} }
+  watchMask(document)
+  const none = { component: undefined, scope: new Map(), items: new Map(), places: new Map(), slots: new Map(), emit: () => {}, key: '', row: '', memory: new Map(), remember: () => {} }
   const content = Object.entries(slots).map(([slot, html]) => {
     const nodes = compileStatic(html)
     return [slot, (namespace: string) => renderer.nodes(nodes, none, namespace)] as const
   })
-  const renderer = new Renderer(project, document, onValue, onLink)
+  const renderer = new Renderer(project, document, memory, onValue, onLink, onRedraw)
   const places = new Map(model.props.map(({ name }) => [name, [name]]))
-  return renderer.component(model, props, places, new Map(content), onEvent, HTML, onNode)
+  const drawn = renderer.component(model, props, places, new Map(content), onEvent, HTML, '', remembers, onNode)
+  renderer.forgetOthers()
+  return drawn
 }
 
 function componentOf(project: CompiledProject, name: string): ComponentModel {
@@ -79,9 +97,22 @@ function componentOf(project: CompiledProject, name: string): ComponentModel {
 
 class Renderer {
   constructor(
-    private readonly project: CompiledProject, private readonly document: Document,
+    private readonly project: CompiledProject, private readonly document: Document, private readonly memory: Memory,
     private readonly onValue: RenderOptions['onValue'], private readonly onLink: RenderOptions['onLink'],
+    private readonly onRedraw: RenderOptions['onRedraw'],
   ) {}
+
+  /** The components that each one drew inside, and the ones that are being drawn. */
+  private readonly drawn = new Map<string, Set<string>>()
+  private readonly drawing: string[] = []
+
+  private inside(key: string): string[] {
+    return [...this.drawn.get(key) ?? []].flatMap((inner) => [inner, ...this.inside(inner)])
+  }
+  /** What is no longer there forgets. */
+  forgetOthers(): void {
+    for (const key of this.memory.keys()) if (!this.drawn.has(key)) this.memory.delete(key)
+  }
 
   component(
     model: ComponentModel,
@@ -90,12 +121,39 @@ class Renderer {
     slots: Frame['slots'],
     emit: Frame['emit'],
     namespace: string,
+    key: string,
+    start?: RenderOptions['remembers'],
     onNode?: RenderOptions['onNode'],
   ): Element {
-    const scope = new Map(model.props.map((prop) => [prop.name, props[prop.name] ?? prop.default]))
-    const frame: Frame = { component: model.name, scope, items: new Map(), places, slots, emit, ...(onNode && { onNode }) }
-    const root = model.root.kind === 'instance' ? this.instance(model.root, frame, namespace) : this.element(model.root, frame, namespace)
-    onNode?.(root, model.root.at, new Map())
+    const memory = this.memory.get(key)?.values ?? new Map(model.remembers.map(({ name, default: first }) => [name, start?.[name] ?? first]))
+    this.drawn.get(this.drawing.at(-1) ?? '')?.add(key)
+    const draw = (): Element => {
+      const scope = new Map([...model.props.map((prop) => [prop.name, props[prop.name] ?? prop.default] as const), ...memory])
+      const frame: Frame = { component: model.name, scope, items: new Map(), places, slots, emit, key, row: '', memory, remember, ...(onNode && { onNode }) }
+      this.drawn.set(key, new Set())
+      this.drawing.push(key)
+      const root = model.root.kind === 'instance' ? this.instance(model.root, frame, namespace) : this.element(model.root, frame, namespace)
+      this.drawing.pop()
+      onNode?.(root, model.root.at, new Map())
+      return root
+    }
+    const remember = (changes: ReadonlyMap<string, unknown>): void => {
+      if ([...changes].every(([name, value]) => memory.get(name) === value)) return
+      for (const [name, value] of changes) memory.set(name, value)
+      // Who contains it may have drawn it again since then.
+      this.memory.get(key)?.redraw()
+    }
+    const redraw = (): void => {
+      const before = this.inside(key)
+      const next = draw()
+      const now = new Set(this.inside(key))
+      for (const inner of before) if (!now.has(inner)) this.memory.delete(inner)
+      this.onRedraw?.(next)
+      takePlace(root, next)
+      root = next
+    }
+    if (memory.size > 0) this.memory.set(key, { values: memory, redraw })
+    let root = draw()
     return root
   }
 
@@ -135,7 +193,8 @@ class Renderer {
           const scope = new Map(frame.scope).set(node.variable, item)
           const items = new Map(frame.items).set(node.variable, [...path, String(index)])
           const places = new Map(frame.places).set(node.variable, place && [...place, String(index)])
-          return this.nodes(node.children, { ...frame, scope, items, places }, namespace)
+          const row = node.chart ? frame.row : `${frame.row}[${String(read(node.key, scope))}]`
+          return this.nodes(node.children, { ...frame, scope, items, places, row }, namespace)
         })
       }
       case 'slot':
@@ -163,9 +222,10 @@ class Renderer {
     const slots = node.fills.map((fill) => [fill.slot, (inner: string) => this.nodes(fill.children, frame, inner)] as const)
     const emit = (event: string, argument: unknown): void => {
       const handler = node.handlers.find(({ on }) => on === event)
-      if (handler) frame.emit(handler.emit, argumentOf(handler.argument, frame.scope, () => argument))
+      if (handler) act(handler, frame, () => argument)
     }
-    return this.component(componentOf(this.project, node.component), props, places, new Map(slots), emit, namespace)
+    const key = `${frame.key}/${node.at.join('.')}${frame.row}`
+    return this.component(componentOf(this.project, node.component), props, places, new Map(slots), emit, namespace, key)
   }
 
   private element(node: ModelElement, frame: Frame, parentNamespace: string): Element {
@@ -174,8 +234,12 @@ class Renderer {
     if (frame.component) element.setAttribute(scopeAttribute(frame.component), scopeValue(node))
     const childNamespace = node.name === 'foreignObject' ? HTML : namespace
     element.append(...this.nodes(node.children, frame, childNamespace))
+    const shape = node.attributes.find(({ name }) => name === MASK)?.value
+    const mask = shape?.kind === 'static' ? String(shape.value) : undefined
     for (const { name, value } of node.attributes) {
-      setAttribute(element, name, value.kind === 'static' ? value.value : evaluate(value.condition, frame.scope), value.kind)
+      const given = value.kind === 'static' ? value.value : evaluate(value.condition, frame.scope)
+      const isMasked = mask !== undefined && name === 'value' && value.kind === 'expression'
+      setAttribute(element, name, isMasked ? masked(given as string | undefined, mask) : given, value.kind)
     }
     if (node.link) this.link(element, node.link, frame.scope)
     for (const handler of node.handlers) this.listen(element, handler, frame)
@@ -200,11 +264,42 @@ class Renderer {
     element.addEventListener(handler.on, (event) => {
       if (handler.on === 'submit') event.preventDefault()
       const field = element as HTMLInputElement
-      const current = (kind: 'value' | 'checked'): unknown => field[kind]
-      frame.emit(handler.emit, argumentOf(handler.argument, frame.scope, current))
+      act(handler, frame, (kind) => (kind === 'value' && field.hasAttribute(MASK) ? unmasked(field.value) : field[kind]))
     })
   }
 }
+
+/** Tells the event, and then the component remembers something else. */
+function act({ emit, argument, changes = [] }: ModelHandler, frame: Frame, current: (kind: 'value' | 'checked') => unknown): void {
+  // The element that hears may be of before the last change.
+  const scope = new Map([...frame.scope, ...frame.memory])
+  if (emit !== undefined) frame.emit(emit, argumentOf(argument, scope, current))
+  if (changes.length === 0) return
+  frame.remember(new Map(changes.map(({ name, to }) =>
+    [name, to.kind === 'static' ? to.value : to.kind === 'opposite' ? frame.memory.get(name) !== true : current(to.kind)])))
+}
+
+/** Where an element is, as the indexes of it and what is around it. */
+function placeInside(element: Element, root: Element): number[] {
+  const place: number[] = []
+  for (let at = element; at !== root && at.parentElement; at = at.parentElement) place.unshift([...at.parentElement.children].indexOf(at))
+  return place
+}
+/** Changes an element for another one. If the one that is being used is in it, the focus and the cursor go to the new one. */
+export function takePlace(before: Element, next: Element): void {
+  const { activeElement } = before.ownerDocument
+  const focused = activeElement && before.contains(activeElement) ? activeElement as HTMLInputElement : undefined
+  const place = focused && placeInside(focused, before)
+  const cursor = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] as const : undefined
+  before.replaceWith(next)
+  const now = place?.reduce<Element | undefined>((element, index) => element?.children[index], next) as HTMLInputElement | undefined
+  if (!now || now.localName !== focused?.localName) return
+  now.focus()
+  // Not every kind of field has a cursor.
+  if (cursor && cursor[0] !== null) now.setSelectionRange(cursor[0], cursor[1])
+}
+
+const MASK = 'data-onesight-mask'
 
 function setAttribute(element: Element, name: string, value: unknown, kind: 'static' | 'expression'): void {
   // The current value and state of a field are properties; the attributes are only initial.

@@ -1,0 +1,27 @@
+---
+// Generated from x-memory.html. Do not edit.
+import './x-memory.css'
+
+interface Props {
+  label: string
+  setIsOpen?: string
+}
+
+const { label, setIsOpen } = Astro.props
+const isOpen = false as boolean
+const text = 'a; b' as string
+const size = 's' as 's' | 'l'
+---
+
+<div data-size={size} data-c-x-memory=""
+  ><button type="button" aria-expanded={String(isOpen)} data-c-x-memory="">{label}</button
+  >{isOpen ? (
+    <Fragment
+      ><input value={text} data-c-x-memory=""
+      /><p data-c-x-memory="">{text}{setIsOpen}</p
+    ></Fragment>
+  ) : null
+  }<form data-c-x-memory=""
+    ><button data-c-x-memory="">Send</button
+  ></form
+></div>

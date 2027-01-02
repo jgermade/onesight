@@ -45,6 +45,7 @@ fn print_component(model: &ComponentModel, is_application: bool, has_marks: bool
     if code::has_chart(model) {
         script.push(code::import_chart(model));
     }
+    script.extend(code::import_mask(model));
     if code::hears_away(model) {
         script.push("import '../away'".into());
     }
@@ -67,6 +68,15 @@ fn print_component(model: &ComponentModel, is_application: bool, has_marks: bool
         let members = model.events.iter().map(|(name, argument)| format!("  {name}: [{}]\n", names.print_value(argument.as_ref())));
         separate(&mut script);
         script.push(format!("defineEmits<{{\n{}}}>()", members.collect::<String>()));
+    }
+
+    if !model.remembers.is_empty() {
+        script.insert(0, "import { ref } from 'vue'".into());
+        separate(&mut script);
+        script.extend(model.remembers.iter().map(|memory| {
+            let start = memory.default.as_ref().map(print_literal).unwrap_or_default();
+            format!("const {} = ref<{}>({start})", memory.name, names.print_type(&memory.kind))
+        }));
     }
 
     let name = &model.name;
@@ -126,11 +136,12 @@ impl Printer<'_> {
         let link = node.link.as_ref().filter(|_| self.is_application);
         // Before the others, so that the ones of the user go over it.
         attributes.extend(link.map(|link| format!("v-bind=\"linkTo({})\"", escape_attribute(&print_target(link)))));
-        attributes.extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(print_attribute));
+        attributes
+            .extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(|attribute| print_attribute(node, attribute)));
         attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
         attributes.extend(node.handlers.iter().map(|handler| {
             let on = if handler.on == "submit" { "submit.prevent" } else { &handler.on };
-            print_handler(handler, on, Some(field_type(node)))
+            print_handler(handler, on, Some(node))
         }));
         attributes.extend(code::away_mark(node));
         if let Some(rich) = node.rich_text() {
@@ -198,25 +209,29 @@ impl Printer<'_> {
 }
 
 /// `'team', { id: user.id }`, inside an attribute.
-fn print_attribute(ModelAttribute { name, value }: &ModelAttribute) -> String {
+fn print_attribute(element: &ModelElement, ModelAttribute { name, value }: &ModelAttribute) -> String {
     match value {
         ModelValue::Static { value: AttributeText::Present } => name.clone(),
         ModelValue::Static { value: AttributeText::Text(text) } => format!("{name}=\"{}\"", escape_attribute(text)),
         // Vue does not know that this one is boolean and would write "false".
         ModelValue::Expression { condition } if name == "playsinline" => format!(":{name}=\"{} ? '' : undefined\"", print_resolved(condition)),
-        ModelValue::Expression { condition } => format!(":{name}=\"{}\"", print_resolved(condition)),
+        ModelValue::Expression { condition } => format!(":{name}=\"{}\"", code::in_mask(element, name, print_resolved(condition))),
     }
 }
 
-fn print_handler(handler: &ModelHandler, on: &str, field: Option<&str>) -> String {
-    let property = |name: &str| field.map_or_else(|| "$event".into(), |field| format!("($event.currentTarget as {field}).{name}"));
+fn print_handler(handler: &ModelHandler, on: &str, field: Option<&ModelElement>) -> String {
+    let property = |name: &str| {
+        field.map_or_else(|| "$event".into(), |field| code::out_of_mask(field, name, format!("($event.currentTarget as {}).{name}", field_type(field))))
+    };
     let argument = match &handler.argument {
         None => String::new(),
         Some(ModelArgument::Path { path }) => format!(", {}", print_access(path)),
         Some(ModelArgument::Value) => format!(", {}", property("value")),
         Some(ModelArgument::Checked) => format!(", {}", property("checked")),
     };
-    format!("@{on}=\"$emit('{}'{argument})\"", handler.emit)
+    let told = handler.emit.iter().map(|emit| format!("$emit('{emit}'{argument})"));
+    let changed = handler.changes.iter().map(|change| format!("{} = {}", change.name, escape_attribute(&code::print_new_value(change, property))));
+    format!("@{on}=\"{}\"", told.chain(changed).collect::<Vec<_>>().join("; "))
 }
 
 fn field_type(node: &ModelElement) -> &'static str {

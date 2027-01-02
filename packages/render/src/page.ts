@@ -7,10 +7,11 @@ export interface Shot {
   readonly component: string
   readonly props: Readonly<Record<string, unknown>>
   readonly slots: Readonly<Record<string, string>>
+  readonly remembers?: Readonly<Record<string, unknown>> | null
 }
 
 /** Puts a component in the page, and returns where each rendered node comes from. */
-export function mount(source: ProjectSource, siteStyles: string, { component, props, slots }: Shot): Map<Node, NodePath> {
+export function mount(source: ProjectSource, siteStyles: string, { component, props, slots, remembers }: Shot): Map<Node, NodePath> {
   const result = compileProject(source)
   if (!result.ok) throw new Error('The project has errors.')
   const origins = new Map<Node, NodePath>()
@@ -22,7 +23,7 @@ export function mount(source: ProjectSource, siteStyles: string, { component, pr
   document.head.querySelectorAll('style').forEach((style) => style.remove())
   document.head.append(...styles)
   document.body.replaceChildren(renderComponent(result.project, component, {
-    props, slots, onNode: (node, at) => origins.set(node, at),
+    props, slots, remembers: remembers ?? undefined, onNode: (node, at) => origins.set(node, at),
   }, document))
   return origins
 }

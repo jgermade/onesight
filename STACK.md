@@ -212,6 +212,7 @@ export const load: Load = async ({ params, language, address }) => ({ person: aw
 - `state` and `on` of the views work in the page: a menu that opens, what is written in a field, or going to another page with it. The HTML says what depends on the state, and a small script,
   `live.client.ts`, does it. Only the pages with events have it, and there is no framework in them. What it cannot do: a list, a link to another view or the text of a `RichText` stay as they began.
 - `on-escape` and `on-outside` are told by `away.ts`, which every export writes only if a component has them. It is the same file as `packages/render/src/away.ts`, and a test compares them.
+- `mask.ts` is as `away.ts`: written only if a field has a `mask`, and the same file in `packages/render/src`. It arranges what is written before anybody hears of it, with the setter of the browser, because React would not see the change.
 - A view can have code of its own in the design, `contact/contact.client.ts`, for the browser. It is exported with a mark, and it is the design that has it: a change in the site is lost.
   Its types are next to it. A handler takes the value of the event, if it has one, and what the page was showing (`state`), `set`, `language`, `element`, `form` and `event`:
 

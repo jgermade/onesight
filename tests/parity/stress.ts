@@ -26,6 +26,42 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
     css: `.faint { visibility: hidden }`,
     fixtures: JSON.stringify({ default: { props: { id: 'one', isOff: true } } }),
   },
+  // Each one remembers on its own, also in a list and in the content that another one hides.
+  'x-memory': {
+    html: `<template component="x-memory" props="label: string; setIsOpen?: string; note?: string" remembers="isOpen: boolean = false; isOn: boolean = false; text: string = 'a; b'; size: 's' | 'l' = 's'; count: number = 0">
+      <div class="memory" data-size="{size}" data-open="{isOpen}"><button type="button" on-click="isOpen = !isOpen; told(isOpen)" aria-expanded="{isOpen}">{label}</button>
+        <template if="isOpen"><p>{text} {setIsOpen}{note}</p><slot>none</slot></template>
+        <template if="!isOpen"><i>closed</i></template>
+        <input value="{text}" on-input="text = $value; typed($value)"><input type="checkbox" checked="{isOn}" on-change="isOn = $checked; size = 'l'; count = 3">
+        <nav hidden="{!count}" on-escape="count = 0; size = 's'">{count}</nav></div>
+    </template>`,
+    css: `.memory[data-size='l'] { color: red } .memory[data-open='true'] { background: yellow }`,
+    fixtures: JSON.stringify({
+      default: { props: { label: 'one' } },
+      named: { props: { label: 'two', setIsOpen: 'x', note: 'y' }, slots: { default: '<b>in</b>' } },
+    }),
+  },
+  'x-memories': {
+    html: `<template component="x-memories" props="people: Person[]" remembers="last: string = ''; header: boolean = true">
+      <div><template each="person of people" key="person.id"><x-memory label="{person.name}" on-typed="last = $value" on-told="header = $value; told(person.id)"><x-memory label="{last}"></x-memory></x-memory></template>
+        <b>{last}</b><x-slots><template slot="header"><template if="header"><u>header</u></template></template></x-slots></div>
+    </template>`,
+    css: '',
+    fixtures: JSON.stringify({ default: { props: { people: [person, { id: 'p9', name: 'Cy' }] } } }),
+  },
+  'x-mask': {
+    html: `<template component="x-mask" remembers="text: string = '12'; card: string = '349'; code: string = '12345'">
+      <div><input mask="0-0 0" value="{text}" on-input="text = $value; typed($value)"><output>{text}</output>
+        <input type="tel" mask="+00 (0)" value="{card}" on-input="card = $value"><input mask="00/00" value="{code}" on-input="code = $value; told(code)"><input value="a1" mask="0.0"></div>
+    </template>`,
+    css: '',
+    fixtures: JSON.stringify({ default: { props: {} } }),
+  },
+  'x-slots': {
+    html: `<template component="x-slots"><section><slot name="header">none</slot></section></template>`,
+    css: '',
+    fixtures: JSON.stringify({ default: { props: {} } }),
+  },
   'x-box': {
     html: `<template component="x-box" props="tone: 'a' | 'b' = 'a'; open?: boolean; count: number = 0">
       <span class="box" data-tone="{tone}" data-open="{open}" data-count="{count}">

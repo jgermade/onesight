@@ -4,10 +4,11 @@ use std::collections::{BTreeSet, HashSet};
 
 use onesight_core::css::{scope_attribute, scope_css};
 use onesight_core::diagnostics::FormatError;
+use onesight_core::expression::{Change, NewMemory};
 use onesight_core::json::print_number;
 use onesight_core::model::{
-    AttributeText, ChartDraws, CompiledProject, ComponentModel, ModelElement, ModelLink, ModelNode, ModelValue, named_types, pascal_case, print_resolved,
-    walk_model,
+    AttributeText, ChartDraws, CompiledProject, ComponentModel, ModelAttribute, ModelElement, ModelHandler, ModelLink, ModelNode, ModelValue, named_types,
+    pascal_case, print_resolved, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
 use onesight_core::text::{is_space, utf16_len};
@@ -29,6 +30,7 @@ pub fn shared_files(project: &CompiledProject) -> ExportResult {
     let mut result = ExportResult { files: files.into(), warnings: Vec::new() };
     add_away(&mut result, project);
     add_chart(&mut result, project);
+    add_mask(&mut result, project);
     result
 }
 
@@ -62,6 +64,51 @@ pub fn chart_functions(model: &ComponentModel) -> String {
 
 pub fn import_chart(model: &ComponentModel) -> String {
     format!("import {{ {} }} from '../chart'", chart_functions(model))
+}
+
+/// What the masks of the fields need, if there is any.
+pub fn add_mask(result: &mut ExportResult, project: &CompiledProject) {
+    if project.components.values().any(|model| !mask_functions(model).is_empty()) {
+        result.files.insert("mask.ts".into(), include_str!("mask.ts").into());
+    }
+}
+
+/// The functions of `mask.ts` that a component calls. With a mask there is at least one, which also brings what arranges the field.
+pub fn mask_functions(model: &ComponentModel) -> String {
+    let fields: Vec<&ModelElement> = elements(&model.root).into_iter().filter(|element| element.mask().is_some()).collect();
+    let shows = |element: &ModelElement| {
+        element.attributes.iter().any(|ModelAttribute { name, value }| name == "value" && matches!(value, ModelValue::Expression { .. }))
+    };
+    let tells = |element: &ModelElement| {
+        element.handlers.iter().any(|handler| {
+            handler.argument == Some(onesight_core::model::ModelArgument::Value) || handler.changes.iter().any(|change| change.to == NewMemory::Value)
+        })
+    };
+    let found = [(fields.iter().copied().any(shows), "masked"), (fields.iter().copied().any(tells), "unmasked")];
+    let found: Vec<&str> = found.into_iter().filter(|(is_used, _)| *is_used).map(|(_, name)| name).collect();
+    // One that nothing uses still has to arrange what is written.
+    if found.is_empty() && !fields.is_empty() { "watchMask".into() } else { found.join(", ") }
+}
+
+pub fn import_mask(model: &ComponentModel) -> Option<String> {
+    match mask_functions(model).as_str() {
+        "" => None,
+        "watchMask" => Some("import '../mask'".into()),
+        names => Some(format!("import {{ {names} }} from '../mask'")),
+    }
+}
+
+/// The value of a field, as it is shown.
+pub fn in_mask(element: &ModelElement, name: &str, code: String) -> String {
+    match element.mask() {
+        Some(mask) if name == "value" => format!("masked({code}, '{mask}')"),
+        _ => code,
+    }
+}
+
+/// The value of a field, as it is told.
+pub fn out_of_mask(element: &ModelElement, property: &str, code: String) -> String {
+    if property == "value" && element.mask().is_some() { format!("unmasked({code})") } else { code }
 }
 
 /// What tells `escape` and `outside`, if something hears them.
@@ -182,6 +229,31 @@ impl Names {
             format!("  {}{mark}: {}", prop.name, self.print_type(&prop.kind))
         };
         model.props.iter().map(print).collect()
+    }
+}
+
+/// What a handler does, as code: one call alone, or several in a block.
+pub fn print_calls(calls: &[String]) -> String {
+    match calls {
+        [only] => only.clone(),
+        _ => format!("{{ {} }}", calls.join("; ")),
+    }
+}
+
+/// Whether a handler needs what the event carries: the value of its field, or what a component tells.
+pub fn takes_value(handler: &ModelHandler) -> bool {
+    use onesight_core::model::ModelArgument;
+    matches!(handler.argument, Some(ModelArgument::Value | ModelArgument::Checked))
+        || handler.changes.iter().any(|change| matches!(change.to, NewMemory::Value | NewMemory::Checked))
+}
+
+/// The value that something remembered takes, as code. `given` is what the event carries.
+pub fn print_new_value(Change { name, to }: &Change, given: impl Fn(&str) -> String) -> String {
+    match to {
+        NewMemory::Opposite => format!("!{name}"),
+        NewMemory::Static { value } => print_literal(value),
+        NewMemory::Value => given("value"),
+        NewMemory::Checked => given("checked"),
     }
 }
 

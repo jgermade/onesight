@@ -186,6 +186,7 @@ ul { list-style: none; }
 .inspector > header .icon { color: var(--accent); }
 .inspector > header button .icon { color: inherit; }
 .inspector h2 { flex: 1; overflow: hidden; font-size: 15px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.memory { display: grid; grid-template-columns: minmax(0, 1fr) auto 24px; gap: 8px; align-items: center; }
 .union span { color: var(--muted); }
 .variant { display: grid; gap: 6px; }
 .variant label { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; align-items: center; color: var(--muted); }
@@ -419,8 +420,8 @@ ul { list-style: none; }
 .value textarea { min-height: 0; max-height: 40dvh; resize: vertical; field-sizing: content; }
 .inspector ::placeholder { color: var(--muted); opacity: 0.8; }
 .removable { display: grid; grid-template-columns: minmax(0, 1fr) 24px; gap: 4px; align-items: center; }
-.removable > button { height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
-.removable > button:hover { background: var(--accent-soft); color: var(--accent); }
+:is(.removable, .memory) > button { height: 24px; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); }
+:is(.removable, .memory) > button:hover { background: var(--accent-soft); color: var(--accent); }
 .add { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; gap: 8px; }
 .hint { color: var(--muted); font-size: 12px; }
 .problem { padding: 6px 8px; border-radius: 7px; background: var(--alert); }

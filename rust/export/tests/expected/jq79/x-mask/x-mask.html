@@ -1,0 +1,15 @@
+<!-- Generated from x-mask.html. Do not edit. -->
+
+<script :setup="{ phone }">
+  const { masked, unmasked } = await import('../mask')
+  let text = '12'
+</script>
+
+<p data-c-x-mask=""
+  ><input
+    data-onesight-mask="0000 0000"
+    :value="masked(text, '0000 0000')"
+    @input="$emit('typed', unmasked($event.currentTarget.value)); text = unmasked($event.currentTarget.value)"
+    data-c-x-mask=""
+  ><input type="tel" data-onesight-mask="+00 000" :value="masked(phone, '+00 000')" data-c-x-mask=""
+></p>

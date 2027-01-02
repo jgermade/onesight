@@ -1,0 +1,17 @@
+---
+// Generated from x-mask.html. Do not edit.
+import { masked } from '../mask'
+import './x-mask.css'
+
+interface Props {
+  phone: string
+}
+
+const { phone } = Astro.props
+const text = '12' as string
+---
+
+<p data-c-x-mask=""
+  ><input data-onesight-mask="0000 0000" value={masked(text, '0000 0000')} data-c-x-mask=""
+  /><input type="tel" data-onesight-mask="+00 000" value={masked(phone, '+00 000')} data-c-x-mask=""
+/></p>

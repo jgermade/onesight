@@ -86,6 +86,16 @@
       "html": "<template component=\"x-names\" props=\"box: XBox; quote: 'it' | 'a b' = 'a b'\">\n      <p data-quote=\"{quote}\"><x-box>{box.id}</x-box></p>\n    </template>",
       "css": "@keyframes blink { from { opacity: 1 } to { opacity: 1 } } p { animation: blink 1s; color: teal } p:first-child::before { content: '>' }",
       "fixtures": "{\"default\":{\"props\":{\"box\":{\"id\":\"9\"}}}}"
+    },
+    "x-memory": {
+      "html": "<template component=\"x-memory\" props=\"label: string; setIsOpen?: string\" remembers=\"isOpen: boolean = false; text: string = 'a; b'; size: 's' | 'l' = 's'\">\n  <div data-size=\"{size}\" on-escape=\"isOpen = false\">\n    <button type=\"button\" aria-expanded=\"{isOpen}\" on-click=\"isOpen = !isOpen; told(label)\">{label}</button>\n    <template if=\"isOpen\"><input value=\"{text}\" on-input=\"text = $value; typed($value)\"><p>{text}{setIsOpen}</p></template>\n    <form on-submit=\"size = 'l'; text = ''\"><button>Send</button></form>\n  </div>\n</template>\n",
+      "css": "",
+      "fixtures": "{\n  \"default\": { \"props\": { \"label\": \"a\" } }\n}\n"
+    },
+    "x-mask": {
+      "html": "<template component=\"x-mask\" props=\"phone: string\" remembers=\"text: string = '12'\">\n  <p><input mask=\"0000 0000\" value=\"{text}\" on-input=\"text = $value; typed($value)\"><input type=\"tel\" mask=\"+00 000\" value=\"{phone}\"></p>\n</template>\n",
+      "css": "",
+      "fixtures": "{\n  \"default\": { \"props\": { \"phone\": \"34\" } }\n}\n"
     }
   }
 }

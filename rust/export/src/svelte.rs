@@ -47,6 +47,7 @@ fn print_component(model: &ComponentModel, is_application: bool) -> String {
     if code::has_chart(model) {
         script.push(code::import_chart(model));
     }
+    script.extend(code::import_mask(model));
     if code::hears_away(model) {
         script.push("import '../away'".into());
     }
@@ -67,7 +68,13 @@ fn print_component(model: &ComponentModel, is_application: bool) -> String {
         script.push(format!("let {}: Props = $props()", print_pattern(&parameters, WIDTH - 24)));
     }
 
-    let mut in_scope: HashSet<&str> = model.props.iter().map(|prop| prop.name.as_str()).chain(model.slots.iter().map(|slot| slot_prop(slot))).collect();
+    for memory in &model.remembers {
+        let start = memory.default.as_ref().map(code::print_literal).unwrap_or_default();
+        script.push(format!("let {} = $state<{}>({start})", memory.name, names.print_type(&memory.kind)));
+    }
+
+    let mut in_scope: HashSet<&str> =
+        model.props.iter().chain(&model.remembers).map(|prop| prop.name.as_str()).chain(model.slots.iter().map(|slot| slot_prop(slot))).collect();
     walk_model(std::slice::from_ref(&model.root), &mut |node| {
         if let ModelNode::Each { variable, .. } = node {
             in_scope.insert(variable);
@@ -120,7 +127,8 @@ impl Printer<'_> {
         let click = node.handlers.iter().find(|handler| handler.on == "click").map(|handler| self.dom_handler(node, handler));
         // Before the others, so that the ones of the design go over it.
         let mut attributes: Vec<String> = link.map(|link| print_link(link, click.as_deref())).into_iter().collect();
-        attributes.extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(print_attribute));
+        attributes
+            .extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(|attribute| print_attribute(node, attribute)));
         attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
         attributes.extend(node.handlers.iter().filter(|handler| link.is_none() || handler.on != "click").map(|handler| self.dom_handler(node, handler)));
         attributes.extend(code::away_mark(node));
@@ -145,12 +153,8 @@ impl Printer<'_> {
             ModelValue::Static { value } => format!("{}={{{}}}", prop.name, print_plain(value)),
         }));
         attributes.extend(node.handlers.iter().map(|handler| {
-            let (parameter, value) = match &handler.argument {
-                None => ("", String::new()),
-                Some(ModelArgument::Path { path }) => ("", print_access(path)),
-                Some(_) => ("value", "value".into()),
-            };
-            format!("{}={{({parameter}) => {}?.({value})}}", handler_name(&handler.on), handler_name(&handler.emit))
+            let parameter = if code::takes_value(handler) { "value" } else { "" };
+            format!("{}={{({parameter}) => {}}}", handler_name(&handler.on), code::print_calls(&print_calls(handler, |_| "value".into())))
         }));
 
         let name = pascal_case(&node.component);
@@ -201,15 +205,11 @@ impl Printer<'_> {
         format!("{open}\n{}{}\n{}{close}", pad(indent + 1), lines.collect::<String>(), pad(indent))
     }
 
-    fn dom_handler(&self, element: &ModelElement, ModelHandler { on, emit, argument }: &ModelHandler) -> String {
-        let event = self.event;
-        let (parameter, value) = match argument {
-            None => ("", String::new()),
-            Some(ModelArgument::Path { path }) => ("", print_access(path)),
-            Some(ModelArgument::Value) => (event, format!("{event}.currentTarget.value")),
-            Some(ModelArgument::Checked) => (event, format!("{event}.currentTarget.checked")),
-        };
-        let call = format!("{}?.({value})", handler_name(emit));
+    fn dom_handler(&self, element: &ModelElement, handler: &ModelHandler) -> String {
+        let (event, on) = (self.event, &handler.on);
+        let parameter = if code::takes_value(handler) { event } else { "" };
+        let calls = print_calls(handler, |what| code::out_of_mask(element, what, format!("{event}.currentTarget.{what}")));
+        let call = code::print_calls(&calls);
         if code::is_away(on) {
             // Its types only know the events of the browser.
             let kind = match element.name.as_str() {
@@ -220,8 +220,24 @@ impl Printer<'_> {
             let parameter = if parameter.is_empty() { String::new() } else { format!("{parameter}: Event & {{ currentTarget: {kind} }}") };
             return format!("{{...{{ on{on}: ({parameter}) => {call} }}}}");
         }
-        if on == "submit" { format!("on{on}={{({event}) => {{ {event}.preventDefault(); {call} }}}}") } else { format!("on{on}={{({parameter}) => {call}}}") }
+        if on == "submit" {
+            format!("on{on}={{({event}) => {{ {event}.preventDefault(); {} }}}}", calls.join("; "))
+        } else {
+            format!("on{on}={{({parameter}) => {call}}}")
+        }
     }
+}
+
+/// What a handler does: it tells its event, and then the component remembers something else.
+fn print_calls(handler: &ModelHandler, given: impl Fn(&str) -> String) -> Vec<String> {
+    let value = match &handler.argument {
+        None => String::new(),
+        Some(ModelArgument::Path { path }) => print_access(path),
+        Some(ModelArgument::Value) => given("value"),
+        Some(ModelArgument::Checked) => given("checked"),
+    };
+    let told = handler.emit.iter().map(|emit| format!("{}?.({value})", handler_name(emit)));
+    told.chain(handler.changes.iter().map(|change| format!("{} = {}", change.name, code::print_new_value(change, &given)))).collect()
 }
 
 /// First names of the paths, and the slots, that a component and its content use.
@@ -233,6 +249,7 @@ fn names_in(instance: &ModelInstance) -> HashSet<&str> {
     }
     fn add_handlers<'a>(names: &mut HashSet<&'a str>, handlers: &'a [ModelHandler]) {
         for handler in handlers {
+            names.extend(handler.changes.iter().map(|change| change.name.as_str()));
             if let Some(ModelArgument::Path { path }) = &handler.argument {
                 names.insert(&path.path[0]);
             }
@@ -271,9 +288,9 @@ fn names_in(instance: &ModelInstance) -> HashSet<&str> {
     names
 }
 
-fn print_attribute(ModelAttribute { name, value }: &ModelAttribute) -> String {
+fn print_attribute(element: &ModelElement, ModelAttribute { name, value }: &ModelAttribute) -> String {
     match value {
-        ModelValue::Expression { condition } => format!("{name}={{{}}}", print_resolved(condition)),
+        ModelValue::Expression { condition } => format!("{name}={{{}}}", code::in_mask(element, name, print_resolved(condition))),
         ModelValue::Static { value: AttributeText::Present } => name.clone(),
         ModelValue::Static { value: AttributeText::Text(text) } => format!("{name}=\"{}\"", escape_attribute(text)),
     }

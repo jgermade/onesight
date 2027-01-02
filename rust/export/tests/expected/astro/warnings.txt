@@ -9,3 +9,8 @@ x-form: Astro has no events; "save", "typed", "enter", "exit", "check", "choose"
 x-compose: Astro has no events; "toggled", "stepped", "picked" needs a script of the page.
 x-field: Astro has no events; "pageChange" needs a script of the page.
 x-forward: Astro has no events; "open", "typed" needs a script of the page.
+x-memory: without JavaScript, what it remembers ("isOpen", "text", "size") stays as it starts. In a whole web it changes.
+x-memory: Astro has no events; "told", "typed" needs a script of the page.
+x-mask: without JavaScript, what it remembers ("text") stays as it starts. In a whole web it changes.
+x-mask: its mask arranges what is written only if a script of the page imports "mask.ts".
+x-mask: Astro has no events; "typed" needs a script of the page.

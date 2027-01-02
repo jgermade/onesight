@@ -7,11 +7,11 @@ use serde::{Serialize, Serializer};
 
 use crate::ast::{AttributeValue, ElementNode, Node};
 use crate::diagnostics::FormatError;
-use crate::expression::{Condition, EventArgument, Path, parse_handler, parse_path, print_path};
+use crate::expression::{Change, Condition, EventArgument, Path, parse_handler, parse_path, print_path};
 use crate::parser::parse;
 use crate::project::ProjectSource;
 use crate::rich_text::RichKind;
-use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, Meaning, meaning_of, static_value};
+use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, MASK, MASK_IN_PAGE, Meaning, meaning_of, static_value};
 use crate::text::{self, encode_uri_component, is_blank, is_markup_space};
 use crate::tree::{NodePath, is_space};
 use crate::types::{Literal, Member, Members, Prop, Type, TypeTable, print_type, resolve_path};
@@ -46,9 +46,14 @@ pub enum ModelArgument {
 pub struct ModelHandler {
     /// DOM event, or event of the instance.
     pub on: String,
-    pub emit: String,
+    /// The event of the component that it tells, before it changes anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub argument: Option<ModelArgument>,
+    /// What the component remembers from then on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -218,6 +223,8 @@ pub struct ComponentModel {
     #[serde(rename = "isView")]
     pub is_view: bool,
     pub props: Vec<Prop>,
+    /// What it remembers by itself, each one with the value that it starts with.
+    pub remembers: Vec<Prop>,
     pub slots: Vec<String>,
     pub events: IndexMap<String, Option<Member>>,
     /// An element, or also a component in a view.
@@ -319,7 +326,7 @@ impl Builder<'_> {
         let nodes = parse(html)?;
         let template = nodes.iter().find_map(Node::as_element).ok_or_else(|| broken("no template"))?;
         let member = |prop: &Prop| (prop.name.clone(), Member { kind: prop.kind.clone(), optional: prop.optional });
-        let scope: Members = signature.props.values().map(member).collect();
+        let scope: Members = signature.props.values().chain(signature.remembers.values()).map(member).collect();
         let children = self.nodes(&self.locate(&template.children, &[]), &scope, false)?;
         let Some(root) = children.into_iter().next() else { return Err(broken("no root")) };
         let mut rich = IndexSet::new();
@@ -333,6 +340,7 @@ impl Builder<'_> {
             name: signature.name.clone(),
             is_view: signature.is_view,
             props: signature.props.values().cloned().collect(),
+            remembers: signature.remembers.values().cloned().collect(),
             slots: signature.slots.iter().cloned().collect(),
             events: signature.events.clone(),
             root,
@@ -443,7 +451,8 @@ impl Builder<'_> {
                 _ if is_boolean => ModelValue::Static { value: AttributeText::Present },
                 _ => ModelValue::Static { value: AttributeText::Text(static_value(attribute)?.into()) },
             };
-            attributes.push(ModelAttribute { name: attribute.name.clone(), value });
+            let name = if node.name == "input" && attribute.name == MASK { MASK_IN_PAGE } else { &attribute.name };
+            attributes.push(ModelAttribute { name: name.into(), value });
         }
         let is_pre = node.name == "pre";
         let mut children = self.nodes(&self.locate(&node.children, &at), scope, preserve || is_pre)?;
@@ -691,7 +700,7 @@ impl Builder<'_> {
                 Some(EventArgument::Value) => Some(ModelArgument::Value),
                 Some(EventArgument::Checked) => Some(ModelArgument::Checked),
             };
-            handlers.push(ModelHandler { on: on.into(), emit: handler.event, argument });
+            handlers.push(ModelHandler { on: on.into(), emit: handler.event, argument, changes: handler.changes });
         }
         Ok(handlers)
     }
@@ -817,6 +826,13 @@ impl ModelElement {
     /// The rich text that an element shows, if that is its content.
     pub fn rich_text(&self) -> Option<&ResolvedPath> {
         if let Some(ModelNode::Rich { path, .. }) = self.children.first() { Some(path) } else { None }
+    }
+    /// How it shows its value, if it is a field with a mask.
+    pub fn mask(&self) -> Option<&str> {
+        self.attributes.iter().find(|attribute| attribute.name == MASK_IN_PAGE).and_then(|attribute| match &attribute.value {
+            ModelValue::Static { value: AttributeText::Text(mask) } => Some(mask.as_str()),
+            _ => None,
+        })
     }
 
     /// Value of the scope attribute. The CSS needs to know where there is rich text.

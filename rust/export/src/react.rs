@@ -2,12 +2,15 @@
 
 mod names;
 
+use std::collections::{HashMap, HashSet};
+
 use onesight_core::ast::VOID_ELEMENTS;
 use onesight_core::diagnostics::FormatError;
+use onesight_core::expression::NewMemory;
 use onesight_core::json::quote;
 use onesight_core::model::{
     AttributeText, CompiledProject, ComponentModel, ModelArgument, ModelAttribute, ModelElement, ModelHandler, ModelInstance, ModelLink, ModelNode, ModelValue,
-    pascal_case, print_access, print_list, print_resolved, print_rich_text,
+    pascal_case, print_access, print_list, print_resolved, print_rich_text, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
 use onesight_core::text::run;
@@ -16,8 +19,8 @@ use onesight_core::types::Literal;
 use self::names::{NUMERIC_ATTRIBUTES, attribute_name, event_name};
 use crate::ExportResult;
 use crate::code::{
-    self, Names, RICH_IS_OF_ITS_ELEMENT, WIDTH, all_types, handler_name, link_helpers, only_tag, pad, print_attribute_lines, print_link, print_pattern,
-    print_plain, prop_names, scope_mark, scoped_css, shared_files, slot_prop,
+    self, Names, RICH_IS_OF_ITS_ELEMENT, WIDTH, all_types, handler_name, link_helpers, only_tag, pad, print_attribute_lines, print_link, print_literal,
+    print_pattern, print_plain, prop_names, scope_mark, scoped_css, shared_files, slot_prop,
 };
 
 /// In an application, a link goes to its view without leaving the page.
@@ -27,7 +30,7 @@ pub fn export(project: &CompiledProject, is_application: bool) -> Result<ExportR
         result.files.insert("hears.ts".into(), include_str!("react/hears.ts").into());
     }
     for (name, model) in &project.components {
-        let mut printer = Printer { component: name, is_application, warnings: &mut result.warnings, uses_fragment: false };
+        let mut printer = Printer { component: name, is_application, warnings: &mut result.warnings, uses_fragment: false, setters: setters_of(model) };
         let component = print_component(model, &mut printer);
         result.files.insert(format!("{name}/{name}.tsx"), component);
         result.files.insert(format!("{name}/{name}.css"), scoped_css(model)?);
@@ -55,11 +58,12 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> String {
         parameters.push(handler_name(event));
     }
 
-    let mut imports: Vec<String> = match (printer.uses_fragment, model.slots.is_empty()) {
-        (true, true) => vec!["import { Fragment } from 'react'".into()],
-        (true, false) => vec!["import { Fragment, type ReactNode } from 'react'".into()],
-        (false, false) => vec!["import type { ReactNode } from 'react'".into()],
-        (false, true) => Vec::new(),
+    let own = [(printer.uses_fragment, "Fragment"), (!model.remembers.is_empty(), "useState"), (!model.slots.is_empty(), "type ReactNode")];
+    let own: Vec<&str> = own.into_iter().filter(|(is_used, _)| *is_used).map(|(_, name)| name).collect();
+    let mut imports: Vec<String> = match own[..] {
+        [] => Vec::new(),
+        ["type ReactNode"] => vec!["import type { ReactNode } from 'react'".into()],
+        _ => vec![format!("import {{ {} }} from 'react'", own.join(", "))],
     };
     imports.extend(names.import_types(all_types(model)));
     imports.extend(instances.iter().map(|name| format!("import {{ {} }} from '../{name}/{name}'", pascal_case(name))));
@@ -70,6 +74,7 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> String {
     if code::has_chart(model) {
         imports.push(code::import_chart(model));
     }
+    imports.extend(code::import_mask(model));
     if code::hears_away(model) {
         imports.push("import { hears } from '../hears'".into());
     }
@@ -77,8 +82,13 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> String {
 
     let signature = if parameters.is_empty() { String::new() } else { format!("{}: {name}Props", print_pattern(&parameters, WIDTH - 40)) };
     let props = if members.is_empty() { String::new() } else { format!("export interface {name}Props {{\n{}\n}}\n\n", members.join("\n")) };
+    let memory = model.remembers.iter().map(|one| {
+        let start = one.default.as_ref().map(print_literal).unwrap_or_default();
+        format!("  const [{}, {}] = useState<{}>({start})\n", one.name, printer.setters[&one.name], names.print_type(&one.kind))
+    });
+    let memory: String = memory.collect();
     format!(
-        "// Generated from {}.html. Do not edit.\n{}\n\n{props}export function {name}({signature}) {{\n{}  return (\n    {body}\n  )\n}}\n",
+        "// Generated from {}.html. Do not edit.\n{}\n\n{props}export function {name}({signature}) {{\n{}{memory}  return (\n    {body}\n  )\n}}\n",
         model.name,
         imports.join("\n"),
         if has_links { "  const linkTo = useLinks()\n" } else { "" }
@@ -90,9 +100,45 @@ struct Printer<'a> {
     is_application: bool,
     warnings: &'a mut Vec<String>,
     uses_fragment: bool,
+    /// The function that changes each thing that the component remembers.
+    setters: HashMap<String, String>,
+}
+
+/// `isOpen` → `setIsOpen`, unless the component has that name already.
+fn setters_of(model: &ComponentModel) -> HashMap<String, String> {
+    let mut taken: HashSet<String> = model.props.iter().chain(&model.remembers).map(|prop| prop.name.clone()).collect();
+    taken.extend(model.slots.iter().cloned());
+    walk_model(std::slice::from_ref(&model.root), &mut |node| {
+        if let ModelNode::Each { variable, .. } = node {
+            taken.insert(variable.clone());
+        }
+    });
+    let setter = |name: &String| {
+        let setter = format!("set{}{}", name[..1].to_ascii_uppercase(), &name[1..]);
+        // No name of the format has an underscore.
+        if taken.contains(&setter) { format!("{setter}_") } else { setter }
+    };
+    model.remembers.iter().map(|memory| (memory.name.clone(), setter(&memory.name))).collect()
 }
 
 impl Printer<'_> {
+    /// What a handler does: it tells its event, and then the component remembers something else.
+    fn calls(&self, handler: &ModelHandler, given: impl Fn(&str) -> String) -> Vec<String> {
+        let value = match &handler.argument {
+            None => String::new(),
+            Some(ModelArgument::Path { path }) => print_access(path),
+            Some(ModelArgument::Value) => given("value"),
+            Some(ModelArgument::Checked) => given("checked"),
+        };
+        let told = handler.emit.iter().map(|emit| format!("{}?.({value})", handler_name(emit)));
+        let changed = handler.changes.iter().map(|change| {
+            // Two events at once see the same value, so the opposite is the one of what is there then.
+            let value = if change.to == NewMemory::Opposite { "($now) => !$now".into() } else { code::print_new_value(change, &given) };
+            format!("{}({value})", self.setters[&change.name])
+        });
+        told.chain(changed).collect()
+    }
+
     fn element(&mut self, node: &ModelElement, indent: usize, extra: &[String], inline: bool) -> String {
         let mut attributes = extra.to_vec();
         let link = node.link.as_ref().filter(|_| self.is_application);
@@ -111,7 +157,7 @@ impl Printer<'_> {
                 .filter(|handler| (link.is_none() || handler.on != "click") && !code::is_away(&handler.on))
                 .filter_map(|handler| self.dom_handler(node, handler)),
         );
-        attributes.extend(print_hears(node));
+        attributes.extend(self.hears(node));
         // React warns about a controlled field that nobody listens to.
         if needs_handler(node) {
             attributes.push("onChange={() => {}}".into());
@@ -179,12 +225,8 @@ impl Printer<'_> {
             ModelValue::Static { value } => format!("{}={{{}}}", prop.name, print_plain(value)),
         }));
         attributes.extend(node.handlers.iter().map(|handler| {
-            let (parameter, value) = match &handler.argument {
-                None => ("", String::new()),
-                Some(ModelArgument::Path { path }) => ("", print_access(path)),
-                Some(_) => ("$value", "$value".into()),
-            };
-            format!("{}={{({parameter}) => {}?.({value})}}", handler_name(&handler.on), handler_name(&handler.emit))
+            let parameter = if code::takes_value(handler) { "$value" } else { "" };
+            format!("{}={{({parameter}) => {}}}", handler_name(&handler.on), code::print_calls(&self.calls(handler, |_| "$value".into())))
         }));
         let mut children: Option<&Vec<ModelNode>> = None;
         for fill in &node.fills {
@@ -219,50 +261,42 @@ impl Printer<'_> {
         format!("{start}>{}\n{}</{name}>", lines.collect::<String>(), pad(indent))
     }
 
-    fn dom_handler(&mut self, element: &ModelElement, ModelHandler { on, emit, argument }: &ModelHandler) -> Option<String> {
+    fn dom_handler(&mut self, element: &ModelElement, handler: &ModelHandler) -> Option<String> {
+        let on = &handler.on;
+        let what = handler.emit.as_ref().or_else(|| handler.changes.first().map(|change| &change.name)).cloned().unwrap_or_default();
         let Some(name) = event_name(on) else {
-            let warning = format!("{}: React has no \"{on}\" event; \"{emit}\" is never called from <{}>.", self.component, element.name);
+            let warning = format!("{}: React has no \"{on}\" event; \"{what}\" is never called from <{}>.", self.component, element.name);
             self.warnings.push(warning);
             return None;
         };
         if on == "change" && is_text_field(element) {
             self.warnings
-                .push(format!("{}: React fires \"change\" on <{}> with every keystroke; \"{emit}\" is called more often.", self.component, element.name));
+                .push(format!("{}: React fires \"change\" on <{}> with every keystroke; \"{what}\" is called more often.", self.component, element.name));
         }
-        let (parameter, value) = match argument {
-            None => ("", String::new()),
-            Some(ModelArgument::Path { path }) => ("", print_access(path)),
-            Some(ModelArgument::Value) => ("$event", "$event.currentTarget.value".into()),
-            Some(ModelArgument::Checked) => ("$event", "$event.currentTarget.checked".into()),
-        };
-        let call = format!("{}?.({value})", handler_name(emit));
+        let calls = self.calls(handler, |what| code::out_of_mask(element, what, format!("$event.currentTarget.{what}")));
+        let parameter = if code::takes_value(handler) { "$event" } else { "" };
         Some(if on == "submit" {
-            format!("{name}={{($event) => {{ $event.preventDefault(); {call} }}}}")
+            format!("{name}={{($event) => {{ $event.preventDefault(); {} }}}}", calls.join("; "))
         } else {
-            format!("{name}={{({parameter}) => {call}}}")
+            format!("{name}={{({parameter}) => {}}}", code::print_calls(&calls))
         })
     }
-}
 
-/// What the browser does not tell to an element, through `hears.ts`.
-fn print_hears(node: &ModelElement) -> Vec<String> {
-    let Some(mark) = code::away_mark(node) else { return Vec::new() };
-    let kind = match node.name.as_str() {
-        "select" => "HTMLSelectElement",
-        "textarea" => "HTMLTextAreaElement",
-        _ => "HTMLInputElement",
-    };
-    let print = |handler: &ModelHandler| {
-        let (parameter, value) = match &handler.argument {
-            None => ("", String::new()),
-            Some(ModelArgument::Path { path }) => ("", print_access(path)),
-            Some(ModelArgument::Value) => ("$event", format!("($event.currentTarget as {kind}).value")),
-            Some(ModelArgument::Checked) => ("$event", format!("($event.currentTarget as {kind}).checked")),
+    /// What the browser does not tell to an element, through `hears.ts`.
+    fn hears(&self, node: &ModelElement) -> Vec<String> {
+        let Some(mark) = code::away_mark(node) else { return Vec::new() };
+        let kind = match node.name.as_str() {
+            "select" => "HTMLSelectElement",
+            "textarea" => "HTMLTextAreaElement",
+            _ => "HTMLInputElement",
         };
-        format!("{}: ({parameter}) => {}?.({value})", handler.on, handler_name(&handler.emit))
-    };
-    let all: Vec<String> = node.handlers.iter().filter(|handler| code::is_away(&handler.on)).map(print).collect();
-    vec![mark, format!("ref={{hears({{ {} }})}}", all.join(", "))]
+        let print = |handler: &ModelHandler| {
+            let calls = self.calls(handler, |what| code::out_of_mask(node, what, format!("($event.currentTarget as {kind}).{what}")));
+            format!("{}: ({}) => {}", handler.on, if code::takes_value(handler) { "$event" } else { "" }, code::print_calls(&calls))
+        };
+        let all: Vec<String> = node.handlers.iter().filter(|handler| code::is_away(&handler.on)).map(print).collect();
+        vec![mark, format!("ref={{hears({{ {} }})}}", all.join(", "))]
+    }
 }
 
 /// A slot is an attribute, which may have several lines.
@@ -281,7 +315,7 @@ fn wrap(jsx: String, indent: usize) -> String {
 fn print_attribute(element: &ModelElement, ModelAttribute { name, value }: &ModelAttribute) -> String {
     let react_name = attribute_name(name);
     let value = match value {
-        ModelValue::Expression { condition } => return format!("{react_name}={{{}}}", print_resolved(condition)),
+        ModelValue::Expression { condition } => return format!("{react_name}={{{}}}", code::in_mask(element, name, print_resolved(condition))),
         ModelValue::Static { value } => value,
     };
     // A static value or state is only the initial one.

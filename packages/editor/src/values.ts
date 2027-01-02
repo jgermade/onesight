@@ -92,10 +92,10 @@ const memberAt = (data: unknown, path: DataPath): unknown =>
   path.reduce<unknown>((value, name) => (value as Record<string, unknown> | undefined)?.[name], data)
 
 /** The fixture with another value at a path of its props. `undefined` takes it away. */
-export function withFixtureValue(fixture: Fixture, path: DataPath, value: unknown): { props: Record<string, unknown>; slots?: Record<string, string> } {
+export function withFixtureValue(fixture: Fixture, path: DataPath, value: unknown): Fixture {
   const props = structuredClone(fixture.props) as Record<string, unknown>
   const parent = memberAt(props, path.slice(0, -1)) as Record<string, unknown>
   if (value === undefined) delete parent[path.at(-1)!]
   else parent[path.at(-1)!] = value
-  return { props, ...(fixture.slots && { slots: { ...fixture.slots } }) }
+  return { ...fixture, props }
 }

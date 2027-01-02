@@ -47,6 +47,8 @@ export type Operation =
   | { readonly op: 'setProp'; readonly name: string; readonly optional: boolean }
   /** Takes away a prop that the markup does not use, with its values here and where the component is used. */
   | { readonly op: 'removeProp'; readonly name: string }
+  /** Declares something that the component remembers by itself, or changes it. Without `type`, it forgets it. */
+  | { readonly op: 'setMemory'; readonly name: string; readonly type: string | null; readonly default?: Literal | undefined }
   /**
    * Adds a value to a string union prop, creating the prop (which then needs
    * `default`) and its `data-*` attribute on `node`, the root by default.
@@ -66,6 +68,7 @@ export type Operation =
       readonly fixture: {
         readonly props: Readonly<Record<string, unknown>>
         readonly slots?: Readonly<Record<string, string>> | undefined
+        readonly remembers?: Readonly<Record<string, Literal>> | undefined
       } | null
     }
   /** Changes what the view has in `views.json`. `null` takes one away. */

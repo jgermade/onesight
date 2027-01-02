@@ -1,3 +1,5 @@
+import type { Literal } from './types.js'
+
 /** Texts that live outside the components, as data: this package cannot read their files. */
 export interface ProjectContent {
   /** The first one is shown when none is asked for. */
@@ -34,4 +36,6 @@ export type ListChange =
 export interface Fixture {
   readonly props: Readonly<Record<string, unknown>>
   readonly slots?: Readonly<Record<string, string>>
+  /** What the component remembers in this case, if it is not what it starts with. */
+  readonly remembers?: Readonly<Record<string, Literal>>
 }

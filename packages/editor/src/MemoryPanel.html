@@ -1,0 +1,58 @@
+<!-- What a component remembers by itself, such as whether it is open. -->
+<script :setup="{ project, component, fixtures, current }: Props" lang="ts">
+  import type { CompiledProject, Fixture, Literal, Operation, Prop } from '@onesight/core'
+
+  interface Props {
+    project: CompiledProject
+    component: string
+    fixtures: Readonly<Record<string, Fixture>>
+    /** The name of the example that is shown. */
+    current: string
+  }
+
+  const PickOne = await import('./PickOne.html')
+  const { printType } = await import('./flow')
+
+  const KINDS = [{ value: 'boolean', label: 'Yes or no' }, { value: 'string', label: 'A text' }, { value: 'number', label: 'A number' }]
+  const FIRST: Readonly<Record<string, Literal>> = { boolean: false, string: '', number: 0 }
+
+  $: model = $raw(project.components.get(component))
+  $: remembered = $raw(model?.isView ? [] : model?.remembers ?? [])
+  let name = ''
+  let kind = 'boolean'
+  let isAdding = false
+
+  const show = ({ type, default: start }: Prop): string => (type.kind === 'boolean' ? (start ? 'yes' : 'no') : start === '' ? 'empty' : String(start))
+  const emit = (ops: Operation[]): void => { $emit('change', ops) }
+  const submit = (): void => {
+    if (name.trim() === '') return
+    emit([{ op: 'setMemory', name: name.trim(), type: kind, default: FIRST[kind]! }])
+    name = ''
+    isAdding = false
+  }
+  const isOn = (one: Prop): boolean => (fixtures[current]?.remembers?.[one.name] ?? one.default) === true
+  /** The example is seen as it is after that changes. */
+  const showWith = (one: Prop, value: boolean): void => {
+    const { remembers, ...fixture } = fixtures[current] ?? { props: {} }
+    const { [one.name]: _, ...others } = remembers ?? {}
+    const next = value === one.default ? others : { ...others, [one.name]: value }
+    emit([{ op: 'setFixture', name: current, fixture: { ...fixture, ...(Object.keys(next).length > 0 && { remembers: next }) } }])
+  }
+</script>
+
+<section :if="model && !model.isView" class="group" aria-label="What it remembers">
+  <h3>What it remembers</h3>
+  <p :if="remembered.length === 0" class="hint">Nothing. It can remember if it is open, or what is written in it.</p>
+  <div :each="one in remembered" :key="one.name" class="memory">
+    <span :title="printType(one.type)">{{ one.name }}</span>
+    <label :if="one.type.kind === 'boolean'" class="hint"><input type="checkbox" :checked="isOn(one)" :aria-label="`${one.name} in this example`" @change="showWith(one, $event.target.checked)"> In this example</label>
+    <span :else class="hint">starts as {{ show(one) }}</span>
+    <button type="button" :aria-label="`Forget ${one.name}`" title="Forget it" @click="emit([{ op: 'setMemory', name: one.name, type: null }])">×</button>
+  </div>
+  <form :if="isAdding" class="variant" aria-label="Add what it remembers" @submit.prevent="submit">
+    <label>Name <input :value="name" autocomplete="off" spellcheck="false" placeholder="isOpen" @input="name = $event.target.value"></label>
+    <label>It is <PickOne :now="kind" :options="KINDS" @pick="kind = $event.detail" /></label>
+    <button type="submit" class="action">Add</button>
+  </form>
+  <button :else type="button" class="action" @click="isAdding = true">Remember something</button>
+</section>

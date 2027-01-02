@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::text::{is_space, trim};
+use crate::types::{Literal, parse_literal};
 
 /// Names from the outside in. It always has at least one.
 pub type Path = Vec<String>;
@@ -19,9 +20,32 @@ pub enum EventArgument {
     Checked,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+/// What a component remembers from then on.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum NewMemory {
+    /// What it was not, for a yes or no.
+    Opposite,
+    Static {
+        value: Literal,
+    },
+    Value,
+    Checked,
+}
+
+/// `isOpen = false`.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Change {
+    pub name: String,
+    pub to: NewMemory,
+}
+
+/// What is done when something happens: it is told outside, or the component remembers something else, or both.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Handler {
-    pub event: String,
+    pub changes: Vec<Change>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub argument: Option<EventArgument>,
 }
@@ -59,7 +83,55 @@ pub fn parse_loop(source: &str) -> Option<Loop> {
     Some(Loop { variable: variable.into(), path: parse_path(path)? })
 }
 
+/// `isOpen = false; select(user.id)`: what changes, and then one event at most.
 pub fn parse_handler(source: &str) -> Option<Handler> {
+    let parts = split_parts(source);
+    let (last, before) = parts.split_last()?;
+    let mut changes: Vec<Change> = before.iter().map(|part| parse_change(part)).collect::<Option<_>>()?;
+    let (event, argument) = match parse_change(last) {
+        Some(change) => {
+            changes.push(change);
+            (None, None)
+        }
+        None => {
+            let (event, argument) = parse_event(last)?;
+            (Some(event), argument)
+        }
+    };
+    Some(Handler { changes, event, argument })
+}
+
+/// What is between semicolons, which can also be in a text.
+fn split_parts(source: &str) -> Vec<&str> {
+    let mut quote = None;
+    source
+        .split(|c: char| {
+            match quote {
+                Some(open) if open == c => quote = None,
+                None if matches!(c, '\'' | '"') => quote = Some(c),
+                _ => {}
+            }
+            c == ';' && quote.is_none()
+        })
+        .collect()
+}
+
+fn parse_change(source: &str) -> Option<Change> {
+    let (name, to) = source.split_once('=')?;
+    let (name, to) = (trim(name), trim(to));
+    if !is_camel_case(name) {
+        return None;
+    }
+    let to = match to {
+        "$value" => NewMemory::Value,
+        "$checked" => NewMemory::Checked,
+        _ if to.strip_prefix('!').is_some_and(|other| trim(other) == name) => NewMemory::Opposite,
+        _ => NewMemory::Static { value: parse_literal(to)? },
+    };
+    Some(Change { name: name.into(), to })
+}
+
+fn parse_event(source: &str) -> Option<(String, Option<EventArgument>)> {
     let (event, rest) = trim(source).split_once('(')?;
     let argument = rest.strip_suffix(')')?;
     if !is_camel_case(event) || argument.contains(['(', ')']) {
@@ -71,7 +143,7 @@ pub fn parse_handler(source: &str) -> Option<Handler> {
         "$checked" => Some(EventArgument::Checked),
         path => Some(EventArgument::Path { path: parse_path(path)? }),
     };
-    Some(Handler { event: event.into(), argument })
+    Some((event.into(), argument))
 }
 
 pub fn print_path(path: &[String]) -> String {

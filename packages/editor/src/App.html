@@ -45,6 +45,7 @@
   const QuickMenu = await import('./QuickMenu.html')
   const StylePanel = await import('./StylePanel.html')
   const ValuesPanel = await import('./ValuesPanel.html')
+  const MemoryPanel = await import('./MemoryPanel.html')
   const VariantPanel = await import('./VariantPanel.html')
   const { readFixtures, resolveFixture, serialize, setStyle, widthLimit } = await import('@onesight/core')
   const { placeIn, renderStyles } = await import('@onesight/render')
@@ -1305,6 +1306,10 @@
     <DataPanel :each="it in dataPlace.value" :key="it.key" :place="it.place" @change="changeData($event.detail)" />
     <LinkPanel
       :each="it in linkable.value" :key="it.key" :project="it.project" :source="it.source" :component="it.name" :node="it.node" :path="it.path" @change="change($event.detail)"
+    />
+    <MemoryPanel
+      :each="shown in !canRemove.value && selectedRow.value?.kind === 'element' && view.value ? [view.value] : []" :key="shown.component"
+      :project="shown.project" :component="shown.component" :fixtures="shown.fixtures" :current="shown.current" @change="change($event.detail)"
     />
     <VariantPanel
       :each="shown in !canRemove.value && selectedRow.value?.kind === 'element' && view.value ? [view.value] : []" :key="shown.component"
