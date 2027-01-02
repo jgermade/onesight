@@ -96,18 +96,31 @@ A phase of its own, after the apps. For each place where an app is used, what it
 - `api.json` is of the project, and not of an app: several apps ask the same one. The rest about it is in [`code-and-api.md`](./code-and-api.md), and does not change.
 - The code of a view, which exists since 0.3.3, is one more origin. It becomes the exception.
 
-## The four phases of the editor
+## The five phases of the editor
 
-**Components → Apps → Data → Export.** They take the place of Components, Structure and Export. It is an order and not a wizard, as today. The first screen of a project has its two catalogs.
+**Components → Apps → Data → Preview → Export.** They take the place of Components, Structure and Export. It is an order and not a wizard, as today. The first screen of a project has its two catalogs.
 
 | Phase | What is there | What is missing, with its number |
 |---|---|---|
 | Components | The canvas, what it receives, what it remembers, what it tells, and its examples | Examples that do not fit |
 | Apps | The map of one app, and its states in the same canvas. "Try", with the examples | States that nothing takes to, events that do nothing, cases that are not drawn |
 | Data | What each app needs and asks for, where it is used, and its origin | What has no origin |
+| Preview | The app working, with its data, as people will use it | Nothing of its own: it goes back to where each thing is |
 | Export | Which app, with what, how it is served, its addresses and where it goes | All of the above |
 
-The user has drawings of the four, with a shop and with `igermade`, and has to accept them before 16c.
+The user has drawings of the five, with a shop and with `igermade`, and has to accept them before 16c.
+
+## Preview
+
+"Try", in Apps, goes through the states of one app with its examples. Preview is the whole thing alive: the data of its origins, and the code of the user.
+
+- A whole web, or one app alone. In the size of a phone, a tablet or a computer, and in each language.
+- **Reading and sending are chosen apart.** Reading can be real. Sending starts simulated, and real is chosen each time that Preview is opened: nobody pays by trying.
+- It says in which state it is, app by app, and what has happened: events, requests and their answers. From there, one click opens that state in Apps.
+- A case can be forced: it is late, it fails, it comes empty.
+- **It runs apart from the editor**: in a frame of another origin, without the session of 1sight or its API. It is the only place where the code of a design runs. The canvas still runs none.
+- An API with a key is asked by the server of 1sight, with the rules of [`code-and-api.md`](./code-and-api.md) about which addresses are let in. The key never gets to the frame.
+- A link for somebody without an account would be useful, and is for later: it opens a design to who has it, so who can make one, and for how long, is asked before.
 
 ## What exists already
 
@@ -129,6 +142,7 @@ The user has drawings of the four, with a shop and with `igermade`, and has to a
 | 17a. Data | The phase, and the origins that are not an API | A cart is kept between two apps |
 | 17b. API that is read | What 14a says, as an origin | The products of the shop have no code |
 | 17c. API that is written to | What 14b says, as an origin | The order has no code |
+| 17d. Preview | The frame apart, the real data, the code, and what has happened. It takes the place of 13d | The shop and the form of `igermade` are used whole without publishing, and nothing is sent without choosing it |
 
 The test web, phase 15, goes with them: the shop starts in 16c and gets an API in 17b.
 
@@ -150,6 +164,7 @@ gantt
     API that is read               :g, after f, 5d
     Code of the server             :h, after g, 3d
     API that is written to         :i, after h, 3d
+    Preview                        :j, after i, 6d
 ```
 
 The days are indicative. The form of `igermade` (13b) does not wait: it works with what 0.3.3 has, and is turned in 16e.
@@ -165,6 +180,8 @@ The days are indicative. The form of `igermade` (13b) does not wait: it works wi
 
 ## Risks
 
+- Preview is not the code that is exported, so something could work in one and not in the other. The tests use the shop in both, and compare them.
+- The code of a design is of whoever can edit it, and Preview runs it in the browser of another person. The frame apart is what protects them, so it is made before anything else of 17d.
 - It is the largest change since the editor was written again: the format, the editor, five exporters and the MCP. So it goes in parts, and each one can be published.
 - The machine grows into a programming language. It has states, events and values to keep, and no conditions.
 - An app inside of a page of Astro needs code in the browser. It is the part that is known the least, so 16e starts with a trial.

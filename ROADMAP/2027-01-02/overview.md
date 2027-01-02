@@ -57,7 +57,7 @@ The format is specified in [`docs/format.md`](../../docs/format.md).
 | 15. Test web | Another web, only to try code and API: see [`code-and-api.md`](./code-and-api.md) | Every case of its table is built and tested |
 
 | 16. Components and apps | Components that remember, apps with their own map, and two catalogs: see [`apps.md`](./apps.md) | `igermade-web` is an app, its form is another one inside, and its pages do not repeat its menu |
-| 17. Data | An origin for what each app needs and asks for, with the API as one of them: see [`apps.md`](./apps.md) | The shop has no code, and its apps work with other data without changing |
+| 17. Data | An origin for what each app needs and asks for, with the API as one of them, and a preview of it alive: see [`apps.md`](./apps.md) | The shop has no code, and its apps work with other data without changing |
 
 The MCP comes before the editor because it is cheaper and exercises the operations.
 
@@ -122,7 +122,7 @@ gantt
     API that is read           :f14a, after f17a, 5d
     Code of the server         :f13c, after f14a, 3d
     API that is written to     :f14b, after f13c, 3d
-    Try with code              :f13d, after f14b, 4d
+    Preview                    :f17d, after f14b, 6d
 ```
 
 Durations are indicative and were not re-estimated after composition was added, which

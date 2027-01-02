@@ -84,7 +84,7 @@ A small shop with a public API, in this repository, next to `site`. It is only f
 | 15. Test web | The shop, with an API that the tests start | The table above is tested, as far as each phase gets |
 | 13c. Code of the server | `code.ts` in the design | A title that depends on the data is written in 1sight |
 | 14b. API that is written to | `send` in `views.json` | The order has no code |
-| 13d. Try with code | "Try" runs the code of the browser, in a frame without access to the editor | The form is tried without publishing |
+| 13d. Try with code. **It is Preview now**, 17d in [`apps.md`](./apps.md) | "Try" runs the code of the browser, in a frame without access to the editor | The form is tried without publishing |
 
 ```mermaid
 gantt
