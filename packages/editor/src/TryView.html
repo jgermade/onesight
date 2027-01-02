@@ -19,7 +19,7 @@
   const { picks } = await import('./choices')
   const { cssAt, moveFiles } = await import('./address')
   const { afterEvent, afterLink, propsOf, startVisit } = await import('./flow')
-  const { renderComponent, renderStyles, takePlace, watchAway } = await import('@onesight/render')
+  const { renderComponent, renderStyles, takePlace, watchAway, watchMask } = await import('@onesight/render')
 
   let visits: readonly Visit[] = $raw(startVisit(project, start))
   let note = ''
@@ -43,6 +43,7 @@
     const { body } = page
     // Each change draws the view again, so the element that hears may be the one of before.
     watchAway(page, () => true)
+    watchMask(page)
     const visit = visits.length
     page.head.replaceChildren(...[siteStyles, renderStyles(project)].map((css) => Object.assign(page.createElement('style'), { textContent: cssAt(css) })))
     body.style.margin = `${margin ?? 24}px`

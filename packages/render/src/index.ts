@@ -3,10 +3,11 @@ import type {
   ModelChart, ModelValue, NodePath, ResolvedCondition, ResolvedPath,
 } from '@onesight/core'
 import { watchAway } from './away.js'
+import { masked, unmasked, watchMask } from './mask.js'
 import { drawChart, drawLabels, drawTicks } from './chart.js'
 import { compileStatic, scopeAttribute, scopeCss, scopeValue } from '@onesight/core'
 
-export { watchAway }
+export { watchAway, watchMask }
 
 export interface RenderOptions {
   readonly props: Readonly<Record<string, unknown>>
@@ -75,6 +76,7 @@ export function renderComponent(
 ): Element {
   const model = componentOf(project, name)
   watchAway(document)
+  watchMask(document)
   const none = { component: undefined, scope: new Map(), items: new Map(), places: new Map(), slots: new Map(), emit: () => {}, key: '', row: '', memory: new Map(), remember: () => {} }
   const content = Object.entries(slots).map(([slot, html]) => {
     const nodes = compileStatic(html)
@@ -232,8 +234,12 @@ class Renderer {
     if (frame.component) element.setAttribute(scopeAttribute(frame.component), scopeValue(node))
     const childNamespace = node.name === 'foreignObject' ? HTML : namespace
     element.append(...this.nodes(node.children, frame, childNamespace))
+    const shape = node.attributes.find(({ name }) => name === MASK)?.value
+    const mask = shape?.kind === 'static' ? String(shape.value) : undefined
     for (const { name, value } of node.attributes) {
-      setAttribute(element, name, value.kind === 'static' ? value.value : evaluate(value.condition, frame.scope), value.kind)
+      const given = value.kind === 'static' ? value.value : evaluate(value.condition, frame.scope)
+      const isMasked = mask !== undefined && name === 'value' && value.kind === 'expression'
+      setAttribute(element, name, isMasked ? masked(given as string | undefined, mask) : given, value.kind)
     }
     if (node.link) this.link(element, node.link, frame.scope)
     for (const handler of node.handlers) this.listen(element, handler, frame)
@@ -258,7 +264,7 @@ class Renderer {
     element.addEventListener(handler.on, (event) => {
       if (handler.on === 'submit') event.preventDefault()
       const field = element as HTMLInputElement
-      act(handler, frame, (kind) => field[kind])
+      act(handler, frame, (kind) => (kind === 'value' && field.hasAttribute(MASK) ? unmasked(field.value) : field[kind]))
     })
   }
 }
@@ -292,6 +298,8 @@ export function takePlace(before: Element, next: Element): void {
   // Not every kind of field has a cursor.
   if (cursor && cursor[0] !== null) now.setSelectionRange(cursor[0], cursor[1])
 }
+
+const MASK = 'data-onesight-mask'
 
 function setAttribute(element: Element, name: string, value: unknown, kind: 'static' | 'expression'): void {
   // The current value and state of a field are properties; the attributes are only initial.

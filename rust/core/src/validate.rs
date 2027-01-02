@@ -13,7 +13,7 @@ use crate::operations::is_view;
 use crate::parser::parse;
 use crate::project::{ComponentSource, ProjectSource};
 use crate::rich_text::{BLOCK_HOLDERS, RichKind, rich_text_problem};
-use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, Meaning, meaning_of, static_value};
+use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, MASK, Meaning, meaning_of, static_value};
 use crate::types::{
     Member, Members, Prop, Type, TypeTable, is_assignable, literal_matches, matches_type, number_length, parse_memory, parse_props, parse_types, print_type,
     resolve_path, unknown_type,
@@ -99,6 +99,19 @@ pub const BOOLEAN_ATTRIBUTES: [&str; 25] = [
 ];
 
 const TEMPLATE_ATTRIBUTES: [&str; 8] = ["component", "view", "props", "remembers", "if", "each", "key", "slot"];
+
+/// Why a field cannot have a mask, or not that one.
+fn mask_problem(element: &ElementNode, value: &AttributeValue) -> Option<String> {
+    let kind = element.attribute("type").map(|attribute| &attribute.value);
+    if !matches!(kind, None | Some(AttributeValue::Static { .. }))
+        || matches!(kind, Some(AttributeValue::Static { value }) if !["text", "tel"].contains(&value.as_str()))
+    {
+        return Some("A mask is for a field of text or \"tel\".".into());
+    }
+    let is_mask = |mask: &str| mask.contains('0') && mask.chars().all(|c| c == '0' || " -/.:,()+".contains(c));
+    let is_valid = matches!(value, AttributeValue::Static { value } if is_mask(value));
+    (!is_valid).then(|| "A mask is written as it is seen, as 0000 0000: a 0 for each digit, and between them spaces or - / . : , ( ) +.".into())
+}
 
 const STATE: &str = "state";
 
@@ -749,6 +762,12 @@ impl ComponentChecker<'_, '_> {
             self.report(code, message, *span);
             return Ok(());
         }
+        if element.name == "input" && name == MASK {
+            if let Some(problem) = mask_problem(element, value) {
+                self.report("invalid-mask", problem, *span);
+            }
+            return Ok(());
+        }
         let is_boolean = BOOLEAN_ATTRIBUTES.contains(&name.as_str());
         match value {
             AttributeValue::Static { value } if is_boolean && !value.is_empty() && value != name => {
@@ -760,6 +779,10 @@ impl ComponentChecker<'_, '_> {
                 let is_data = name.starts_with("data-") || name.starts_with("aria-");
                 let is_flag = kind == Type::Boolean;
                 let is_valid = if is_boolean { is_flag } else { is_printable(&kind) || (is_data && is_flag) };
+                if name == "value" && kind != Type::String && element.name == "input" && element.attribute(MASK).is_some() {
+                    let message = format!("A field with a mask shows a text, and this is {}.", describe(&kind));
+                    self.report("invalid-mask", message, *span);
+                }
                 if !is_valid {
                     self.report("invalid-attribute", format!("\"{name}\" cannot take {}.", describe(&kind)), *span);
                 }

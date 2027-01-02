@@ -41,6 +41,10 @@ impl ChartKind {
 }
 
 /// The attributes of a `<chart>` that are not of its `<svg>`.
+/// How a field shows its value while it is written, and the name that it has in the page.
+pub const MASK: &str = "mask";
+pub const MASK_IN_PAGE: &str = "data-onesight-mask";
+
 pub const CHART_ATTRIBUTES: [&str; 8] = ["kind", "values", "of", "stacked", "min", "max", "labels", "ticks"];
 
 pub const DEFAULT_SLOT: &str = "default";

@@ -71,6 +71,10 @@ export const on: Handlers = {
     <template if="isOpen"><div class="inside" on-escape="isOpen = false"><input value="{text}" on-input="text = $value"><output>{text}</output><slot></slot></div></template></div>
 </template>`,
   'design/fold-box/fold-box.fixtures.json': JSON.stringify({ default: { props: { label: 'A' }, remembers: { isOpen: true } } }),
+  'design/card-field/card-field.html': `<template component="card-field" remembers="number: string = '1234567'"><p class="card"><input mask="0000 0000" value="{number}" on-input="number = $value"><output>{number}</output></p></template>`,
+  'design/card-field/card-field.fixtures.json': fixtures({}),
+  'design/pay/pay.html': '<template view="pay"><main><card-field></card-field></main></template>',
+  'design/pay/pay.fixtures.json': fixtures({}),
   // Nothing in this view changes: only what its components remember.
   'design/folds/folds.html': `<template view="folds"><main><fold-box label="One"><fold-box label="Inner">deep</fold-box></fold-box><fold-box label="Two">second</fold-box></main></template>`,
   'design/folds/folds.fixtures.json': fixtures({}),
@@ -255,5 +259,32 @@ it('lets each component remember on its own, without a state in the view', async
   await button('One').click()
   expect(await page.locator('.last').innerText()).toBe('One')
   expect(await button('One').getAttribute('aria-expanded')).toBe('true')
+  expect(errors).toEqual([])
+})
+
+it('writes in the places of a mask, and tells only the digits', async () => {
+  await page.goto(`${address}pay/`)
+  const field = page.locator('.card input')
+  expect(await field.inputValue()).toBe('1234 567')
+  expect(await page.locator('main > *').count()).toBe(1)
+  await field.fill('')
+  const seen: string[] = []
+  for (const key of '12a345') {
+    await field.press(key)
+    seen.push(await field.inputValue())
+  }
+  expect(seen).toEqual(['1', '12', '12', '123', '1234', '1234 5'])
+  expect(await page.locator('.card output').innerText()).toBe('12345')
+  // In the middle, the cursor stays after what was written.
+  await field.press('Home')
+  await field.press('ArrowRight')
+  await field.press('9')
+  await field.press('8')
+  expect(await field.inputValue()).toBe('1982 345')
+  await field.press('End')
+  for (let count = 0; count < 3; count++) await field.press('Backspace')
+  expect(await field.inputValue()).toBe('1982')
+  await field.fill('1111222233')
+  expect(await page.locator('.card output').innerText()).toBe('11112222')
   expect(errors).toEqual([])
 })

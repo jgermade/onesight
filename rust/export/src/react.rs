@@ -74,6 +74,7 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> String {
     if code::has_chart(model) {
         imports.push(code::import_chart(model));
     }
+    imports.extend(code::import_mask(model));
     if code::hears_away(model) {
         imports.push("import { hears } from '../hears'".into());
     }
@@ -272,7 +273,7 @@ impl Printer<'_> {
             self.warnings
                 .push(format!("{}: React fires \"change\" on <{}> with every keystroke; \"{what}\" is called more often.", self.component, element.name));
         }
-        let calls = self.calls(handler, |what| format!("$event.currentTarget.{what}"));
+        let calls = self.calls(handler, |what| code::out_of_mask(element, what, format!("$event.currentTarget.{what}")));
         let parameter = if code::takes_value(handler) { "$event" } else { "" };
         Some(if on == "submit" {
             format!("{name}={{($event) => {{ $event.preventDefault(); {} }}}}", calls.join("; "))
@@ -290,7 +291,7 @@ impl Printer<'_> {
             _ => "HTMLInputElement",
         };
         let print = |handler: &ModelHandler| {
-            let calls = self.calls(handler, |what| format!("($event.currentTarget as {kind}).{what}"));
+            let calls = self.calls(handler, |what| code::out_of_mask(node, what, format!("($event.currentTarget as {kind}).{what}")));
             format!("{}: ({}) => {}", handler.on, if code::takes_value(handler) { "$event" } else { "" }, code::print_calls(&calls))
         };
         let all: Vec<String> = node.handlers.iter().filter(|handler| code::is_away(&handler.on)).map(print).collect();
@@ -314,7 +315,7 @@ fn wrap(jsx: String, indent: usize) -> String {
 fn print_attribute(element: &ModelElement, ModelAttribute { name, value }: &ModelAttribute) -> String {
     let react_name = attribute_name(name);
     let value = match value {
-        ModelValue::Expression { condition } => return format!("{react_name}={{{}}}", print_resolved(condition)),
+        ModelValue::Expression { condition } => return format!("{react_name}={{{}}}", code::in_mask(element, name, print_resolved(condition))),
         ModelValue::Static { value } => value,
     };
     // A static value or state is only the initial one.

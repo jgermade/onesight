@@ -143,7 +143,7 @@ Apps has two views: **Hierarchy**, with all the apps of the project, and **State
 
 | Phase | Deliverable | Done when |
 |---|---|---|
-| 16a. Components that remember | `remembers` and masks, in the format, the canvas and every exporter | The header of `igermade` opens its menu, and no page says it |
+| 16a. Components that remember (done) | `remembers` and masks, in the format, the canvas and every exporter | The header of `igermade` opens its menu, and no page says it |
 | 16b. Apps in the core | The format, its checks, the operations, and turning a project of today | `igermade` and the site of 1sight are turned, and their webs come out the same |
 | 16c. The editor | The catalogs, the hierarchy, the map of each app, going into the ones inside, and "Try" | A checkout of six states is made and tried without writing a file |
 | 16d. Applications | The machine of each app in Vue, React and Svelte, without dependencies | The checkout works alone, and inside a dialog, in the three |
@@ -163,8 +163,8 @@ gantt
     Drawings accepted              :active, z, 2027-01-02, 2d
     Form of igermade, as it is now :y, 2027-01-02, 1d
     section Components and apps
-    Components that remember       :a, after z, 4d
-    Apps in the core               :b, after a, 8d
+    Components that remember       :done, a, 2027-01-02, 1d
+    Apps in the core               :b, after a z, 8d
     The editor                     :c, after b, 8d
     Applications                   :d, after b, 6d
     Webs                           :e, after d, 6d

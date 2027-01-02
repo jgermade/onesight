@@ -47,6 +47,7 @@ fn print_component(model: &ComponentModel, is_application: bool) -> String {
     if code::has_chart(model) {
         script.push(code::import_chart(model));
     }
+    script.extend(code::import_mask(model));
     if code::hears_away(model) {
         script.push("import '../away'".into());
     }
@@ -126,7 +127,8 @@ impl Printer<'_> {
         let click = node.handlers.iter().find(|handler| handler.on == "click").map(|handler| self.dom_handler(node, handler));
         // Before the others, so that the ones of the design go over it.
         let mut attributes: Vec<String> = link.map(|link| print_link(link, click.as_deref())).into_iter().collect();
-        attributes.extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(print_attribute));
+        attributes
+            .extend(node.attributes.iter().filter(|attribute| link.is_none() || attribute.name != "href").map(|attribute| print_attribute(node, attribute)));
         attributes.extend(node.link.as_ref().filter(|_| link.is_none()).and_then(ModelLink::code).map(|code| format!("href={{{code}}}")));
         attributes.extend(node.handlers.iter().filter(|handler| link.is_none() || handler.on != "click").map(|handler| self.dom_handler(node, handler)));
         attributes.extend(code::away_mark(node));
@@ -206,7 +208,7 @@ impl Printer<'_> {
     fn dom_handler(&self, element: &ModelElement, handler: &ModelHandler) -> String {
         let (event, on) = (self.event, &handler.on);
         let parameter = if code::takes_value(handler) { event } else { "" };
-        let calls = print_calls(handler, |what| format!("{event}.currentTarget.{what}"));
+        let calls = print_calls(handler, |what| code::out_of_mask(element, what, format!("{event}.currentTarget.{what}")));
         let call = code::print_calls(&calls);
         if code::is_away(on) {
             // Its types only know the events of the browser.
@@ -286,9 +288,9 @@ fn names_in(instance: &ModelInstance) -> HashSet<&str> {
     names
 }
 
-fn print_attribute(ModelAttribute { name, value }: &ModelAttribute) -> String {
+fn print_attribute(element: &ModelElement, ModelAttribute { name, value }: &ModelAttribute) -> String {
     match value {
-        ModelValue::Expression { condition } => format!("{name}={{{}}}", print_resolved(condition)),
+        ModelValue::Expression { condition } => format!("{name}={{{}}}", code::in_mask(element, name, print_resolved(condition))),
         ModelValue::Static { value: AttributeText::Present } => name.clone(),
         ModelValue::Static { value: AttributeText::Text(text) } => format!("{name}=\"{}\"", escape_attribute(text)),
     }

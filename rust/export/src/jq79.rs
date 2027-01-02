@@ -43,6 +43,7 @@ pub fn export(project: &CompiledProject) -> Result<ExportResult, FormatError> {
     result.files.insert("tokens.css".into(), project.tokens.clone());
     code::add_away(&mut result, project);
     code::add_chart(&mut result, project);
+    code::add_mask(&mut result, project);
     let all_elements = project.components.values().flat_map(|model| elements(&model.root));
     let dom_events: HashSet<&str> = all_elements.flat_map(|element| element.handlers.iter().map(|handler| handler.on.as_str())).collect();
     for (name, model) in &project.components {
@@ -86,6 +87,12 @@ fn print_component(model: &ComponentModel, printer: &mut Printer) -> Result<Stri
     let imports =
         if code::has_chart(model) { format!("  const {{ {} }} = await import('../chart')\n{imports}", code::chart_functions(model)) } else { imports };
     let signature = if props.is_empty() { ":setup".into() } else { format!(":setup=\"{{ {} }}\"", props.join(", ")) };
+    let mask = code::mask_functions(model);
+    let imports = match mask.as_str() {
+        "" => imports,
+        "watchMask" => format!("  await import('../mask')\n{imports}"),
+        names => format!("  const {{ {names} }} = await import('../mask')\n{imports}"),
+    };
     let memory = model.remembers.iter().map(|memory| {
         let start = memory.default.as_ref().map(code::print_literal).unwrap_or_default();
         format!("  let {} = {}\n", memory.name, start.replace("</", "<\\/"))
@@ -204,11 +211,11 @@ impl Printer<'_> {
         let name = node.name.as_str();
         let is_content = |attribute: &ModelAttribute| name == "textarea" && attribute.name == "value" && matches!(attribute.value, ModelValue::Static { .. });
         let mut attributes = directives.to_vec();
-        attributes.extend(node.attributes.iter().filter(|attribute| !is_content(attribute)).map(print_attribute));
+        attributes.extend(node.attributes.iter().filter(|attribute| !is_content(attribute)).map(|attribute| print_attribute(node, attribute)));
         attributes.extend(node.link.as_ref().and_then(ModelLink::code).map(|code| format!(":href=\"{code}\"")));
         attributes.extend(node.handlers.iter().map(|handler| {
             let on = if handler.on == "submit" { "submit.prevent" } else { &handler.on };
-            print_handler(handler, on, |what| format!("$event.currentTarget.{what}"))
+            print_handler(handler, on, |what| code::out_of_mask(node, what, format!("$event.currentTarget.{what}")))
         }));
         attributes.extend(code::away_mark(node));
         attributes.push(scope_mark(self.component, node));
@@ -343,12 +350,12 @@ fn depends_on_position(selector: &str) -> bool {
     before.len() < selector.len() && siblings.is_some_and(|rest| !rest.is_empty() && !rest.contains(|c| is_space(c) || c == '>'))
 }
 
-fn print_attribute(ModelAttribute { name, value }: &ModelAttribute) -> String {
+fn print_attribute(element: &ModelElement, ModelAttribute { name, value }: &ModelAttribute) -> String {
     match value {
         ModelValue::Static { value: AttributeText::Present } => name.clone(),
         ModelValue::Static { value: AttributeText::Text(text) } => format!("{name}=\"{}\"", escape_attribute(text)),
         ModelValue::Expression { condition } if name == PLAIN_IN_JQ79 => format!(":{name}=\"{} ? '' : null\"", print_resolved(condition)),
-        ModelValue::Expression { condition } => format!(":{name}=\"{}\"", print_resolved(condition)),
+        ModelValue::Expression { condition } => format!(":{name}=\"{}\"", code::in_mask(element, name, print_resolved(condition))),
     }
 }
 

@@ -11,7 +11,7 @@ use crate::expression::{Change, Condition, EventArgument, Path, parse_handler, p
 use crate::parser::parse;
 use crate::project::ProjectSource;
 use crate::rich_text::RichKind;
-use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, Meaning, meaning_of, static_value};
+use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, MASK, MASK_IN_PAGE, Meaning, meaning_of, static_value};
 use crate::text::{self, encode_uri_component, is_blank, is_markup_space};
 use crate::tree::{NodePath, is_space};
 use crate::types::{Literal, Member, Members, Prop, Type, TypeTable, print_type, resolve_path};
@@ -451,7 +451,8 @@ impl Builder<'_> {
                 _ if is_boolean => ModelValue::Static { value: AttributeText::Present },
                 _ => ModelValue::Static { value: AttributeText::Text(static_value(attribute)?.into()) },
             };
-            attributes.push(ModelAttribute { name: attribute.name.clone(), value });
+            let name = if node.name == "input" && attribute.name == MASK { MASK_IN_PAGE } else { &attribute.name };
+            attributes.push(ModelAttribute { name: name.into(), value });
         }
         let is_pre = node.name == "pre";
         let mut children = self.nodes(&self.locate(&node.children, &at), scope, preserve || is_pre)?;
@@ -825,6 +826,13 @@ impl ModelElement {
     /// The rich text that an element shows, if that is its content.
     pub fn rich_text(&self) -> Option<&ResolvedPath> {
         if let Some(ModelNode::Rich { path, .. }) = self.children.first() { Some(path) } else { None }
+    }
+    /// How it shows its value, if it is a field with a mask.
+    pub fn mask(&self) -> Option<&str> {
+        self.attributes.iter().find(|attribute| attribute.name == MASK_IN_PAGE).and_then(|attribute| match &attribute.value {
+            ModelValue::Static { value: AttributeText::Text(mask) } => Some(mask.as_str()),
+            _ => None,
+        })
     }
 
     /// Value of the scope attribute. The CSS needs to know where there is rich text.

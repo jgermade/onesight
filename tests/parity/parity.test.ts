@@ -191,7 +191,7 @@ const withoutGroups = (dom: string): string => dom.replace(/<g:g>(.*?<\/>)<\/>/g
 const sanitized = (dom: string): string => dom.replace(/ rel="noopener" target="_blank"/g, ' rel="noopener noreferrer"')
 
 /** The others show their props, which nobody changes here. */
-const remembers = new Set(['x-memory', 'x-memories'])
+const remembers = new Set(['x-memory', 'x-memories', 'x-mask'])
 
 describe.each(cases)('$title', ({ component, wrapper, props, slots }) => {
   it('looks and behaves the same in the preview and every framework', async () => {
@@ -228,6 +228,7 @@ it('tells an element what happens out of it, only if it is seen', async () => {
 it('has one way of telling it', async () => {
   const read = (path: string): string => readFileSync(join(root, path), 'utf8')
   expect(read('packages/render/src/away.ts')).toBe(read('rust/export/src/away.ts'))
+  expect(read('packages/render/src/mask.ts')).toBe(read('rust/export/src/mask.ts'))
   expect(read('packages/render/src/chart.ts')).toBe(read('rust/export/src/chart.ts'))
 })
 
@@ -284,9 +285,9 @@ describe('exported code', () => {
 
   it('reports where a framework cannot follow the format', () => {
     expect([...react.warnings, ...vue.warnings, ...svelte.warnings]).toEqual([])
-    expect(astro.warnings).toContain('x-memories: without JavaScript, "last", "header" stays as it starts. In a whole web it changes.')
+    expect(astro.warnings).toContain('x-memories: without JavaScript, what it remembers ("last", "header") stays as it starts. In a whole web it changes.')
     expect(astro.warnings).toContain('user-list: Astro has no events; "select" needs a script of the page.')
-    expect(astro.warnings.every((warning) => /has no events|without JavaScript/.test(warning))).toBe(true)
+    expect(astro.warnings.every((warning) => /has no events|without JavaScript|its mask/.test(warning))).toBe(true)
     const own = jq79.warnings.filter((warning) => !warning.startsWith('case-'))
     expect(own.filter((warning) => warning.includes('later than 0.9.2')).every((warning) => warning.startsWith('invoice-table: '))).toBe(true)
     expect(own.filter((warning) => !warning.includes('later than 0.9.2'))).toEqual([

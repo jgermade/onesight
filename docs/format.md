@@ -196,6 +196,10 @@ See `examples/tab-bar`.
 Boolean attributes are the HTML list plus `hidden`. Written statically, they take no
 value: `disabled="false"` is an error, because HTML reads it as disabled.
 
+An `<input>` of text or `tel` may have a mask: `mask="0000 0000 0000 0000"`. Each `0` is a digit, and the rest, which can be
+spaces and `-`, `/`, `.`, `:`, `,`, `(`, `)` or `+`, is written by itself. The field only takes digits, and no more than its zeros.
+What it takes in `value` and what it tells in `$value` have only the digits. A form that the browser sends has what is seen.
+
 An expression in `value` or `checked` is the current state of a field. A static one is
 only its initial state.
 

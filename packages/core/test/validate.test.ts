@@ -227,6 +227,17 @@ describe('what a component remembers', () => {
     ['reserved-name', 'state: boolean = false'],
   ])('%s: %s', (code, remembers) => expect(check('x', remembers)).toEqual([code]))
 
+  it.each([
+    [[], `<input mask="0000 0000" value="{text}" on-input="text = $value"><input type="tel" mask="+00 (000) 0/0.0:0,0-0" value="1">`],
+    [['invalid-mask'], '<input mask="">'],
+    [['invalid-mask'], '<input mask="--">'],
+    [['invalid-mask'], '<input mask="+34 000">'],
+    [['invalid-mask'], '<input mask="AA-00">'],
+    [['invalid-mask'], '<input mask="{text}">'],
+    [['invalid-mask'], '<input type="number" mask="00">'],
+    [['invalid-mask'], '<input mask="00" value="{n}">'],
+  ])('a mask: %j %s', (found, body) => expect(check(body)).toEqual(found))
+
   it('is not for a view, and a case can start in another way', () => {
     expect(codes('<template component="x-test" props="state?: string; user: User; users: User[]; on: boolean; n: number"><b>{state}</b></template>')).toEqual([])
     const withMemory = (remembers: unknown) => ({ default: { ...FIXTURE.default, remembers } })

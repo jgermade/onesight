@@ -112,7 +112,7 @@ gantt
     Code of the browser        :done, f13a, after f11f, 2d
     Form of igermade           :active, f13b, after f13a, 1d
     section Components and apps
-    Components that remember   :f16a, after f13b, 4d
+    Components that remember   :done, f16a, 2027-01-02, 1d
     Apps in the core           :f16b, after f16a, 8d
     The editor, and the shop   :f16c, after f16b, 8d
     Applications               :f16d, after f16b, 6d

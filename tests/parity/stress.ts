@@ -49,6 +49,14 @@ export const STRESS: Readonly<Record<string, ComponentSource>> = {
     css: '',
     fixtures: JSON.stringify({ default: { props: { people: [person, { id: 'p9', name: 'Cy' }] } } }),
   },
+  'x-mask': {
+    html: `<template component="x-mask" remembers="text: string = '12'; card: string = '349'; code: string = '12345'">
+      <div><input mask="0-0 0" value="{text}" on-input="text = $value; typed($value)"><output>{text}</output>
+        <input type="tel" mask="+00 (0)" value="{card}" on-input="card = $value"><input mask="00/00" value="{code}" on-input="code = $value; told(code)"><input value="a1" mask="0.0"></div>
+    </template>`,
+    css: '',
+    fixtures: JSON.stringify({ default: { props: {} } }),
+  },
   'x-slots': {
     html: `<template component="x-slots"><section><slot name="header">none</slot></section></template>`,
     css: '',
