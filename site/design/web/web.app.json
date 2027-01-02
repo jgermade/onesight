@@ -1,6 +1,6 @@
 {
   "start": "home",
-  "views": {
+  "states": {
     "home": {
       "title": "1sight: draw it, and it is built",
       "description": "A design tool for websites and apps. You draw the buttons, the menus and the pages, and what you draw is already the real thing. Free and open source."

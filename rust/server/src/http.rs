@@ -22,7 +22,7 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use crate::assets::Assets;
 use crate::brands::find_brands;
 use crate::browser::{Scripts, check_accessibility};
-use crate::exports::{export_to_site, types_of};
+use crate::exports::{export_to_site, exported_app, types_of};
 use crate::files::{load_layers, load_project, read_brand_name};
 use crate::findings::problems_in;
 use crate::github::changes::{Design, Publisher, read_design};
@@ -36,9 +36,10 @@ use crate::mcp;
 use crate::names::{NameChange, NamedKind, uses_of};
 use crate::paths::relative;
 use crate::selection::{Selection, Selections};
-use crate::settings::name_of;
+use crate::settings::{load_settings, name_of};
 use crate::site::{Site, load_site};
 use crate::tools::{Examples, Tools, examples_of, read_operations, read_scalar, save_wanted};
+use crate::turning::APP;
 use crate::uploads::{UPLOAD, Uploads};
 use crate::values::{VALUES, ValueChange, known_values};
 use crate::watch::{Watch, watch_components};
@@ -162,6 +163,11 @@ struct ExportBody {
     target: Target,
     /// Without them, it is not exported any more.
     settings: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct AppBody {
+    app: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -300,9 +306,11 @@ impl Editor {
         let name = brand_name.map_or_else(|| name_of(session.directory), Ok)?;
         let (undo, redo) = session.next_steps();
         let revisions: HashMap<&String, String> =
-            layers.project.components.keys().filter_map(|name| Some((name, revision_in(&layers.project, name)?))).collect();
+            layers.project.components.keys().chain(layers.project.apps.keys()).filter_map(|name| Some((name, revision_in(&layers.project, name)?))).collect();
+        let exported = exported_app(&layers.project, load_settings(session.directory)?.settings.app.as_deref());
         let state = json!({
             "project": layers.project,
+            "app": exported,
             "revisions": revisions,
             "undo": undo,
             "redo": redo,
@@ -422,6 +430,11 @@ impl Editor {
                 let ExportBody { target, settings } = read_json(request)?;
                 self.save(EXPORTS, |session| session.set_export(target, settings.as_ref()))
             }
+            "/api/app" => {
+                let AppBody { app } = read_json(request)?;
+                self.save(EXPORTS, |session| session.choose_app(app.as_deref()))
+            }
+            "/api/turn" => self.save(APP, |session| session.turn(APP)),
             "/api/code" => {
                 let CodeBody { target, view } = read_json(request)?;
                 match self.workspace.enter().begin_code(target, view.as_deref())? {

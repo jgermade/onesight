@@ -1,43 +1,18 @@
-import type { CompiledProject, ComponentModel, ElementNode, NodePath, Fixture, Flow, FlowStep, Member, ModelNode, Operation, Prop, Type, ViewAction, ViewSettings } from '@onesight/core'
-import { getAttribute, isAssignable } from '@onesight/core'
+import type { AppAct, CompiledProject, ComponentModel, ElementNode, Flow, FlowStep, ModelNode, NodePath, Operation, Type } from '@onesight/core'
+import { getAttribute } from '@onesight/core'
+import { type ExamplesOf, actOf, appOf, connect, describeAct, doesOf, exampleData, exampleFor, firstOf, flowOf, isEnd, isState, keepsOf, keyOf, labelOf, settingsOf, statesOf, waysOf } from './apps.js'
+import { readMember, VALUE } from './type-text.js'
 
-/** The argument of an event, as `views.json` writes it. */
-export const EVENT_VALUE = '$value'
+export { parseType, printType } from './type-text.js'
+export { isRequired } from './apps.js'
 
-export const settingsOf = (project: CompiledProject, view: string): ViewSettings => project.views.views[view] ?? {}
+/** What comes with an event, as it is written. */
+export const EVENT_VALUE = VALUE
 /** Whether the markup says the name of a prop, besides its declaration. */
 export const usesProp = (html: string, name: string): boolean => new RegExp(`(?:[{("!]| of )${name}(?![\\w-])`).test(html.replace(/ (?:props|remembers)="[^"]*"/g, ''))
 /** How many times the markup says the name of a prop, or a path in it. */
 export const countUses = (html: string, name: string): number =>
   [...html.replace(/ (?:props|remembers)="[^"]*"/g, '').matchAll(new RegExp(`(?:[{("!]| of )${name.replaceAll('.', '\\.')}(?![\\w-])`, 'g'))].length
-
-export const isRequired = (prop: Prop): boolean => !prop.optional && prop.default === undefined
-
-export function printType(type: Type): string {
-  if (type.kind === 'array') return `${printType(type.of)}[]`
-  if (type.kind === 'union') return type.values.map((value) => `'${value}'`).join(' | ')
-  return type.kind === 'named' ? type.name : type.kind === 'rich' ? (type.holds === 'blocks' ? 'RichBlocks' : 'RichText') : type.kind
-}
-
-/** The props that who goes to a view gives. */
-export function paramsOf(project: CompiledProject, view: string): Prop[] {
-  const names = settingsOf(project, view).params ?? []
-  return project.components.get(view)?.props.filter(({ name }) => names.includes(name)) ?? []
-}
-
-/** What can be given to a prop from the argument of an event. */
-export const takesValue = (prop: Prop, argument: Member | undefined): boolean =>
-  argument !== undefined && isAssignable(argument.type, prop.type) && !(argument.optional && isRequired(prop))
-
-export const goTo = (project: CompiledProject, view: string, argument: Member | undefined): ViewAction => {
-  // With more than one, only one can be the argument.
-  const first = paramsOf(project, view).find((param) => isRequired(param) && takesValue(param, argument))
-  return { go: view, ...(first && { with: { [first.name]: EVENT_VALUE } }) }
-}
-
-/** The params that an action does not give yet. */
-export const missingIn = (project: CompiledProject, action: ViewAction): Prop[] =>
-  'go' in action ? paramsOf(project, action.go).filter((param) => isRequired(param) && !Object.hasOwn(action.with ?? {}, param.name)) : []
 
 /** What someone types for a prop, as a value of its type. `undefined` if it is not one. */
 export function valueOf(type: Type, typed: string): string | number | boolean | undefined {
@@ -50,16 +25,6 @@ export function valueOf(type: Type, typed: string): string | number | boolean | 
 /** A value to begin with, if the type has a plain one. */
 export const firstValue = (type: Type): string | number | boolean | undefined =>
   (type.kind === 'string' ? '' : type.kind === 'number' ? 0 : type.kind === 'boolean' ? false : type.kind === 'union' ? type.values[0] : undefined)
-
-/** The operation that says what an event does. `undefined` leaves it for the code of the user. */
-export function connect(project: CompiledProject, view: string, event: string, action: ViewAction | undefined): Operation {
-  const { on, state = {} } = settingsOf(project, view)
-  const { [event]: _, ...others } = on ?? {}
-  // What an event changes is state: it was data until now.
-  const changed = !action || 'go' in action ? undefined : 'toggle' in action ? action.toggle : action.set
-  const isNew = changed !== undefined && !Object.hasOwn(state, changed)
-  return { op: 'setView', settings: { on: { ...others, ...(action && { [event]: action }) }, ...(isNew && { state: { ...state, [changed]: false } }) } }
-}
 
 /** The two ways of closing what is open without its button. */
 const AWAY = ['on-escape', 'on-outside'] as const
@@ -96,15 +61,15 @@ export function closeAway(project: CompiledProject, component: string, node: Ele
     const names = [...new Set(now.map((value) => value.split('(')[0]!.trim()))]
     // What another element emits too goes on doing the same.
     const others = names.filter((name) => (model ? emittersOf(model.root, name) : 0) > now.filter((value) => value.split('(')[0]!.trim() === name).length)
-    const on = settingsOf(project, component).on ?? {}
+    const on = (isState(component) && settingsOf(project, component).on) || {}
     const left = Object.fromEntries(Object.entries(on).filter(([name]) => !names.includes(name) || others.includes(name)))
-    return [...set(null), ...(Object.keys(left).length < Object.keys(on).length ? [{ op: 'setView', settings: { on: left } } as const] : [])]
+    return [...set(null), ...(Object.keys(left).length < Object.keys(on).length ? [{ op: 'setState', settings: { on: left } } as const] : [])]
   }
   if (now[0] !== undefined) return set(now[0])
   if (model?.remembers.some(({ name }) => name === opened.prop)) return set(`${opened.prop} = ${opened.closed}`)
   const what = opened.prop.replace(/^is(?=[A-Z])/, '').replace(/(Open|Shown|Visible)$/, '')
   const event = freeName(`close${what.charAt(0).toUpperCase()}${what.slice(1)}`, [...model?.events.keys() ?? []])
-  return [...set(`${event}()`), ...(model?.isView ? [connect(project, component, event, { set: opened.prop, to: opened.closed })] : [])]
+  return [...set(`${event}()`), ...(model?.isView ? [connect(project, component, event, { keep: { [opened.prop]: opened.closed } })] : [])]
 }
 
 /** What a click can change of what the component remembers, as it is written. */
@@ -118,12 +83,6 @@ export const changesOf = ({ remembers }: ComponentModel): { value: string; label
 export function partsOf(handler: string): { changes: string; event: string } {
   const event = /(?:^|;)\s*([A-Za-z]\w*\([^()]*\))\s*$/.exec(handler)
   return { changes: (event ? handler.slice(0, event.index) : handler).trim(), event: event?.[1] ?? '' }
-}
-
-export function describeAction(action: ViewAction | undefined): string {
-  if (!action) return 'your code'
-  if ('go' in action) return `→ ${action.go}`
-  return 'toggle' in action ? `changes ${action.toggle}` : `sets ${action.set}`
 }
 
 /* The map. */
@@ -140,10 +99,13 @@ export interface MapRow {
   /** What it does, to tell it. */
   readonly does: string
   readonly to?: string
-  /** It has the ones that change only what the view shows, behind it or after it. */
+  /** An app that is inside of the state, with its own map. */
+  readonly app?: string
+  /** It has the ones that change only what the state shows, behind it or after it. */
   readonly isFold?: boolean
 }
 export interface MapCard {
+  /** The state. */
   readonly view: string
   readonly address: string
   readonly rows: readonly MapRow[]
@@ -153,11 +115,11 @@ export interface MapCard {
   readonly y: number
   readonly height: number
 }
-/** What almost every view links to, told once: the header, the footer. */
+/** What almost every state links to, told once: the header, the footer. */
 export interface SharedLinks {
   readonly component: string
   readonly to: readonly string[]
-  /** How many views have it. */
+  /** How many states have it. */
   readonly count: number
 }
 export interface MapShared { readonly groups: readonly SharedLinks[]; readonly x: number; readonly y: number; readonly height: number }
@@ -165,12 +127,12 @@ export interface MapShared { readonly groups: readonly SharedLinks[]; readonly x
 /** Two in each line, under the name of their component. */
 export const SHARED = { head: 40, name: 26, line: 30, foot: 12 } as const
 
-/** The links of the components that are in most of the views. */
-export function sharedLinks(flow: readonly Flow[]): SharedLinks[] {
+/** The links of the components that are in most of the states. */
+export function sharedLinks(flow: readonly Flow[], app: string): SharedLinks[] {
   const found = new Map<string, { views: Set<string>; to: Map<string, number> }>()
   for (const { view, to } of flow) {
     for (const { view: target, linkIn } of to) {
-      if (linkIn === undefined || linkIn === view) continue
+      if (linkIn === undefined || linkIn === keyOf(app, view)) continue
       const one = found.get(linkIn) ?? { views: new Set(), to: new Map() }
       if (!found.has(linkIn)) found.set(linkIn, one)
       if (!one.views.has(`${view} ${target}`)) one.to.set(target, (one.to.get(target) ?? 0) + 1)
@@ -185,19 +147,19 @@ export function sharedLinks(flow: readonly Flow[]): SharedLinks[] {
 }
 
 /**
- * Each view in the column of how far it is from the first one, by its own links. The ones that only what is shared takes to go
+ * Each state in the column of how far it is from the first one, by its own links. The ones that only what is shared takes to go
  * together after them, and what nothing takes to goes at the end.
  */
-export function mapOf(project: CompiledProject, opened: readonly string[] = []): { cards: MapCard[]; shared: MapShared | undefined; width: number; height: number } {
-  const { flow } = project
+export function mapOf(project: CompiledProject, app: string, opened: readonly string[] = []): { cards: MapCard[]; shared: MapShared | undefined; width: number; height: number } {
+  const flow = flowOf(project, app)
   const names = flow.map(({ view }) => view).sort()
-  const start = project.views.start ?? names[0]
+  const start = firstOf(project, app)
   const byName = new Map(flow.map((item) => [item.view, item]))
-  const groups = sharedLinks(flow)
+  const groups = sharedLinks(flow, app)
   const isShared = ({ view, linkIn }: FlowStep): boolean => groups.some(({ component, to }) => component === linkIn && to.includes(view))
   const ownOf = (name: string): FlowStep[] => byName.get(name)!.to.filter((step) => step.view !== name && !isShared(step))
   const heights = new Map(flow.map((item) => {
-    const rows = rowsOf(project, item.view, ownOf(item.view), opened.includes(item.view))
+    const rows = rowsOf(project, keyOf(app, item.view), ownOf(item.view), opened.includes(item.view))
     return [item.view, { rows, height: CARD.head + rows.length * CARD.row + CARD.foot }]
   }))
   const sharedHeight = SHARED.head + SHARED.foot + groups.reduce((sum, { to }) => sum + SHARED.name + Math.ceil(to.length / 2) * SHARED.line, 0)
@@ -240,27 +202,30 @@ export function mapOf(project: CompiledProject, opened: readonly string[] = []):
   }
 }
 
-/** Its events, and a row for each view that its own links take to. */
-function rowsOf(project: CompiledProject, view: string, to: readonly FlowStep[], isOpen: boolean): MapRow[] {
-  const on = settingsOf(project, view).on ?? {}
-  const events = [...project.components.get(view)?.events.keys() ?? []].map((event): MapRow => {
-    const action = on[event]
-    return { key: `event ${event}`, label: event, event, does: describeAction(action), ...(action && 'go' in action && { to: action.go }) }
+/** Its events, a row for each state that its own links take to, and the apps that it has inside. */
+function rowsOf(project: CompiledProject, key: string, to: readonly FlowStep[], isOpen: boolean): MapRow[] {
+  const settings = settingsOf(project, key)
+  const events = waysOf(project, key).map((way): MapRow => {
+    const act = actOf(settings, way)
+    const label = way === 'ask:done' ? `${settings.ask}, done` : isEnd(way) ? `${settings.ask}, failed` : way
+    return { key: `event ${way}`, label, event: way, does: describeAct(act), ...(act?.go !== undefined && { to: act.go }) }
   })
   const links = new Map<string, string[]>()
   for (const { view: target, linkIn } of to) {
     if (linkIn === undefined) continue
-    const label = linkIn === view ? 'link' : linkIn
+    const label = linkIn === key ? 'link' : linkIn
     const labels = links.get(target) ?? []
     if (!labels.includes(label)) links.set(target, [...labels, label])
   }
   // They do not take anywhere, and the ones that do nothing yet can be connected.
-  const inside = events.filter(({ event, to }) => to === undefined && on[event!] !== undefined)
+  const inside = events.filter(({ event, to }) => to === undefined && actOf(settings, event!)?.tell === undefined && actOf(settings, event!) !== undefined)
   const hidden = inside.length > 1 ? inside : []
+  const apps = [...new Set((project.places ?? []).filter((place) => keyOf(place.in, place.state) === key).map(({ app }) => app))]
   return [
+    ...apps.map((app): MapRow => ({ key: `app ${app}`, label: app, does: '', app })),
     ...events.filter((row) => !hidden.includes(row)),
     ...[...links].map(([target, labels]): MapRow => ({ key: `link ${target}`, label: labels.join(', '), does: `→ ${target}`, to: target })),
-    ...(hidden.length > 0 ? [{ key: 'fold', label: `${hidden.length} changes in the view`, does: '', isFold: true }] : []),
+    ...(hidden.length > 0 ? [{ key: 'fold', label: `${hidden.length} changes in the state`, does: '', isFold: true }] : []),
     ...(isOpen ? hidden : []),
   ]
 }
@@ -285,11 +250,11 @@ export interface MapArrow {
   readonly from: string
   readonly to: string
   readonly path: string
-  /** To a view that is before. */
+  /** To a state that is before. */
   readonly isBack: boolean
 }
 
-/** One from each view to each other, from the first row that takes there. */
+/** One from each state to each other, from the first row that takes there. */
 export function arrowsOf(cards: readonly MapCard[]): MapArrow[] {
   const byName = new Map(cards.map((card) => [card.view, card]))
   return cards.flatMap((card) => card.rows.flatMap((row, index) => {
@@ -314,37 +279,88 @@ export function arrowsOf(cards: readonly MapCard[]): MapArrow[] {
 /* Going through the app, without the code of the user. */
 
 export interface Visit {
+  /** The state. */
   readonly view: string
   readonly params: Readonly<Record<string, unknown>>
+  /** What the state keeps, which starts again each time. */
   readonly state: Readonly<Record<string, unknown>>
 }
-
-const visit = (project: CompiledProject, view: string, params: Visit['params'] = {}): Visit =>
-  ({ view, params, state: settingsOf(project, view).state ?? {} })
-
-export const startVisit = (project: CompiledProject, view: string): Visit[] => [visit(project, view)]
-
-/** The places after an event, and what to tell. The last one is where the user is. */
-export function afterEvent(project: CompiledProject, visits: readonly Visit[], event: string, argument: unknown): { visits: readonly Visit[]; note: string } {
-  const now = visits.at(-1)!
-  const action = settingsOf(project, now.view).on?.[event]
-  const given = (value: unknown): unknown => (value === EVENT_VALUE ? argument : value)
-  if (!action) {
-    const shown = argument === undefined ? '' : JSON.stringify(argument)
-    return { visits, note: `${event}(${shown.length > 60 ? `${shown.slice(0, 59)}…` : shown}) is for your code.` }
-  }
-  if ('go' in action) return afterLink(project, visits, action.go, Object.fromEntries(Object.entries(action.with ?? {}).map(([name, value]) => [name, given(value)])))
-  const state = 'toggle' in action ? { [action.toggle]: now.state[action.toggle] !== true } : { [action.set]: given(action.to) }
-  return { visits: [...visits.slice(0, -1), { ...now, state: { ...now.state, ...state } }], note: '' }
+/** An app that is being used: where somebody is, and what it has. The ones inside of it have their own. */
+export interface Run {
+  readonly app: string
+  readonly visits: readonly Visit[]
+  /** What the app keeps, which lasts as long as it does. */
+  readonly data: Readonly<Record<string, unknown>>
+}
+export interface Next {
+  readonly run: Run
+  /** What to say of what happened. */
+  readonly note: string
+  /** What who uses the app hears. */
+  readonly told?: { readonly event: string; readonly value: unknown }
 }
 
-export const afterLink = (project: CompiledProject, visits: readonly Visit[], view: string, params: Visit['params']): { visits: readonly Visit[]; note: string } =>
-  ({ visits: [...visits, visit(project, view, params)], note: '' })
+const visit = (project: CompiledProject, app: string, view: string, params: Visit['params'] = {}): Visit =>
+  ({ view, params, state: settingsOf(project, keyOf(app, view)).keeps ?? {} })
 
-/** What a view shows: its example, with what the app already knows. */
-export const propsOf = ({ params, state }: Visit, { props }: Fixture): Record<string, unknown> => ({ ...props, ...state, ...params })
+/** The app from its first state, or from another one. `undefined` if it has none. */
+export function startRun(project: CompiledProject, app: string, state = firstOf(project, app)): Run | undefined {
+  if (state === undefined || !statesOf(project, app).includes(state)) return undefined
+  const data = Object.fromEntries(keepsOf(project, app).flatMap(({ name, default: start }) => (start === undefined ? [] : [[name, start]])))
+  return { app, visits: [visit(project, app, state)], data }
+}
+export const nowIn = ({ app, visits }: Run): string => keyOf(app, visits.at(-1)!.view)
 
-/* A new prop of a view, and what its components need. */
+/** What a state shows: its example, with what the app already has. `given` is what who uses the app gives. */
+export function shownIn(run: Run, example: Readonly<Record<string, unknown>>, given: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  const { params, state } = run.visits.at(-1)!
+  const known = Object.entries({ ...given, ...run.data, ...state, ...params }).filter(([, value]) => value !== undefined)
+  return { ...example, ...Object.fromEntries(known) }
+}
+
+const printed = (value: unknown): string => {
+  const text = value === undefined ? '' : JSON.stringify(value) ?? ''
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text
+}
+/** `{card.name}` of what there is, or what is written. */
+function resolve(value: unknown, argument: unknown, scope: Readonly<Record<string, unknown>>): unknown {
+  if (value === VALUE) return argument
+  const path = typeof value === 'string' ? /^\{([\w$.]+)\}$/.exec(value)?.[1]?.split('.') : undefined
+  return path ? path.reduce<unknown>((inside, name) => (inside as Record<string, unknown> | null | undefined)?.[name], scope) : value
+}
+
+/** What follows an event, or one of the ends of what the state asks for. `scope` is what the state has. */
+export function afterEvent(project: CompiledProject, run: Run, way: string, argument: unknown, scope: Readonly<Record<string, unknown>>): Next {
+  const now = run.visits.at(-1)!
+  const settings = settingsOf(project, nowIn(run))
+  const act: AppAct | undefined = actOf(settings, way)
+  if (!act) return { run, note: `${labelOf(way)}(${printed(argument)}) is for your code.` }
+  const all = (values: Readonly<Record<string, unknown>> | undefined): Record<string, unknown> =>
+    Object.fromEntries(Object.entries(values ?? {}).map(([name, value]) => [name, resolve(value, argument, scope)]))
+  const isOwn = (name: string): boolean => Object.hasOwn(settings.keeps ?? {}, name)
+  const before = act.toggle === undefined ? undefined : isOwn(act.toggle) ? now.state[act.toggle] : run.data[act.toggle]
+  const changed = Object.entries({ ...all(act.keep), ...(act.toggle !== undefined && { [act.toggle]: before !== true }) })
+  const state = { ...now.state, ...Object.fromEntries(changed.filter(([name]) => isOwn(name))) }
+  const data = { ...run.data, ...Object.fromEntries(changed.filter(([name]) => !isOwn(name))) }
+  const visits = [...run.visits.slice(0, -1), { ...now, state }]
+  if (act.go !== undefined) return { run: { ...run, data, visits: [...visits, visit(project, run.app, act.go, all(act.with))] }, note: '' }
+  if (act.tell === undefined) return { run: { ...run, data, visits }, note: '' }
+  const value = resolve(act.value, argument, scope)
+  return { run: { ...run, data, visits }, note: `${run.app} tells ${act.tell}(${printed(value)}).`, told: { event: act.tell, value } }
+}
+
+export const afterLink = (project: CompiledProject, run: Run, state: string, params: Visit['params']): Next =>
+  ({ run: { ...run, visits: [...run.visits, visit(project, run.app, state, params)] }, note: '' })
+
+/** What is asked for gives something when it is done: what the app shows that it keeps of it, or an example of its type. */
+export function answerTo(project: CompiledProject, key: string, examplesOf: ExamplesOf): unknown {
+  const { ask, done } = settingsOf(project, key)
+  const gives = ask === undefined ? undefined : doesOf(project, appOf(key)).asks?.[ask]?.gives
+  if (gives === undefined) return undefined
+  const kept = Object.entries(done?.keep ?? {}).find(([, value]) => value === VALUE)?.[0]
+  const known = kept === undefined ? undefined : exampleData(project, appOf(key), examplesOf)[kept]
+  return known ?? exampleFor(project, readMember(kept ?? ask!, gives), examplesOf)
+}
 
 /** A name that is not taken: `users`, `users2`. */
 export function freeName(name: string, taken: readonly string[]): string {

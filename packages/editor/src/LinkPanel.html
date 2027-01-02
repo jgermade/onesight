@@ -9,27 +9,39 @@
   const PickOne = await import('./PickOne.html')
   const { getAttribute, serialize } = await import('@onesight/core')
   const { aroundOf } = await import('./data')
-  const { closeAway, closesAway, changesOf, connect, partsOf, EVENT_VALUE, openedBy, freeName, isRequired, paramsOf, settingsOf, valueOf } = await import('./flow')
+  const { appOf, connect, doesOf, goalsOf, isRequired, keyOf, missingIn, paramsOf, tellIt } = await import('./apps')
+  const { closeAway, closesAway, changesOf, partsOf, EVENT_VALUE, openedBy, freeName, valueOf } = await import('./flow')
 
   $: model = $raw(project.components.get(component))
-  $: views = $raw([...project.components.values()].filter((other) => other.isView).map(({ name }) => name).sort())
+  $: goals = $raw(goalsOf(project, component))
+  $: states = $raw(goals?.states ?? [])
+  const needsOf = (state: string): Prop[] => (goals ? paramsOf(project, keyOf(goals.app, state)) : [])
   $: isLink = node.name === 'a'
-  /** The events of the view that this element emits. */
+  /** The events of the state that this element emits. */
   const eventsOf = (from: ElementNode): string[] => from.attributes.flatMap(({ name, value }) =>
     (name.startsWith('on-') && value.kind === 'static' && partsOf(value.value).event !== '' ? [/^[^(]*/.exec(partsOf(value.value).event)![0].trim()] : []))
   $: events = $raw(model?.isView ? [...new Set(eventsOf(node))] : [])
   const linkOf = (from: ElementNode): string => {
-    const value = from.name === 'a' ? getAttribute(from, 'view')?.value : undefined
+    const value = from.name === 'a' ? getAttribute(from, 'state')?.value : undefined
     return value?.kind === 'static' ? value.value : ''
   }
   $: linked = linkOf(node)
-  /** A view that was chosen and needs its params. */
+  /** A state that was chosen and needs its params. */
   let started = ''
   const forget = (..._: readonly unknown[]): void => { started = '' }
   $: forget(linked, component, path.join())
   $: target = started || linked
-  $: places = $raw([{ value: '', label: isLink ? 'An address' : 'Nothing' }, ...views.map((view) => ({ value: view, icon: 'structure' as const }))])
-  $: params = $raw(target === '' ? [] : paramsOf(project, target))
+  /** A button can also tell what the app tells, or begin with an event that does nothing yet. No state has these names. */
+  const TELL = 'tell:'
+  const OTHER = 'event:'
+  $: tells = $raw(isLink || !model?.isView ? [] : Object.keys(doesOf(project, appOf(component)).tells ?? {}))
+  $: places = $raw([
+    { value: '', label: isLink ? 'An address' : 'Nothing' },
+    ...states.map((state) => ({ value: state, icon: 'structure' as const, group: 'Go to' })),
+    ...tells.map((name) => ({ value: `${TELL}${name}`, label: name, detail: 'who uses the app hears it', group: 'Tell' })),
+    ...(isLink || !model?.isView ? [] : [{ value: OTHER, label: 'Something else', detail: 'keep a value, or your code', group: 'Or' }]),
+  ])
+  $: params = $raw(target === '' ? [] : needsOf(target))
   let given: Record<string, string> = {}
   const written = (name: string): string => {
     const value = getAttribute(node, `with-${name}`)?.value
@@ -38,7 +50,7 @@
   $: isInstance = node.name.includes('-')
   /** What opens the element, if it is a menu or alike. */
   $: opened = $raw(isInstance ? undefined : openedBy(project, component, node, aroundOf({ source, component, path }).filter(({ kind }) => kind === 'if').map(({ text }) => text)))
-  /** The events of a component that the view does not hear, so nothing can be connected to them. */
+  /** The events of a component that the state does not hear, so nothing can be connected to them. */
   $: unheard = $raw(!isInstance || !model?.isView ? [] : [...project.components.get(node.name)?.events ?? []].filter(([name]) => getAttribute(node, `on-${name}`) === undefined))
   const hear = (name: string, hasArgument: boolean): void => {
     const event = freeName(name, [...model?.events.keys() ?? []])
@@ -63,11 +75,11 @@
       const old = node.attributes.filter(({ name }) => name === 'href' || name.startsWith('with-')).map(({ name }) => name)
       return emit([
         ...old.map((name): Operation => ({ op: 'setAttr', node: path, name, value: null })),
-        { op: 'setAttr', node: path, name: 'view', value: view },
+        { op: 'setAttr', node: path, name: 'state', value: view },
         ...values.map(({ param, text }): Operation => ({ op: 'setAttr', node: path, name: `with-${param.name}`, value: text })),
       ])
     }
-    // A button emits an event of the view, which can take one value of its data.
+    // A button emits an event of the state, which can take one value of its data.
     const event = freeName(`goTo${view.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('')}`, [...model?.events.keys() ?? []])
     const bound = values.find(({ text }) => /^\{.+\}$/.test(text))
     const given = Object.fromEntries(values.map(({ param, text }) => [param.name, bound?.param === param ? EVENT_VALUE : valueOf(param.type, text) ?? text]))
@@ -81,12 +93,20 @@
     $emit('change', ops)
   }
   const closeIt = (isOn: boolean): void => { if (opened) emit(closeAway(project, component, node, path, opened, isOn)) }
+  /** An event that the app hears, or nobody yet. It is connected below when it needs something more. */
+  const startEvent = (tell: string | undefined): void => {
+    const event = freeName(tell ?? 'press', [...model?.events.keys() ?? []])
+    const act = tell === undefined ? undefined : tellIt(project, component, tell, undefined)
+    emit([{ op: 'setAttr', node: path, name: 'on-click', value: `${event}()` }, ...(act && missingIn(project, component, act).length === 0 ? [connect(project, component, event, act)] : [])])
+  }
   const choose = (view: string): void => {
     given = {}
-    if (view !== '') return finish(view, paramsOf(project, view))
+    if (view.startsWith(TELL)) return startEvent(view.slice(TELL.length))
+    if (view === OTHER) return startEvent(undefined)
+    if (view !== '') return finish(view, needsOf(view))
     started = ''
     if (linked === '') return
-    const old = node.attributes.filter(({ name }) => name === 'view' || name.startsWith('with-')).map(({ name }) => name)
+    const old = node.attributes.filter(({ name }) => name === 'state' || name.startsWith('with-')).map(({ name }) => name)
     emit([...old.map((name): Operation => ({ op: 'setAttr', node: path, name, value: null })), { op: 'setAttr', node: path, name: 'href', value: '#' }])
   }
   const give = (name: string, text: string): void => {
@@ -96,9 +116,9 @@
   const describe = (element: ElementNode): string => (serialize(element.children).includes('<') ? element.name : serialize(element.children).trim() || element.name)
 </script>
 
-<section :if="views.length > 0 && (canClick || events.length > 0 || unheard.length > 0)" class="group" aria-label="Where it goes">
+<section :if="(places.length > 1 && canClick) || events.length > 0 || unheard.length > 0" class="group" aria-label="Where it goes">
   <h3>{{ isInstance ? 'What happens' : 'When it is clicked' }}</h3>
-  <label :if="canClick" class="value"><span>Go to</span>
+  <label :if="canClick && places.length > 1" class="value"><span>{{ isLink ? 'Go to' : 'It does' }}</span>
     <PickOne :now="target" :label="`Where ${describe(node)} goes`" :options="places" @pick="choose($event.detail)" />
   </label>
   <div :if="target !== '' && params.length > 0" class="given">

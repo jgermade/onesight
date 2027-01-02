@@ -1,35 +1,38 @@
-<!-- The views of the app, and what takes from one to another. It is only what the files say. -->
-<script :setup="{ project, thumbs, chosen }: Props" lang="ts">
+<!-- The states of an app, and what takes from one to another. It is only what the files say. -->
+<script :setup="{ project, app, thumbs, chosen }: Props" lang="ts">
   import type { CompiledProject } from '@onesight/core'
   import type { MapCard, Point } from './flow'
   import type { Thumbs } from './thumbs'
 
-  interface Props { project: CompiledProject; thumbs: Thumbs | undefined; chosen: string | undefined }
+  interface Props { project: CompiledProject; app: string; thumbs: Thumbs | undefined; chosen: string | undefined }
 
   const AppIcon = await import('./AppIcon.html')
   const ComponentThumb = await import('./ComponentThumb.html')
   const NameForm = await import('./NameForm.html')
   const { arrowsOf, CARD, looseArrow, mapOf, rowPoint, SHARED } = await import('./flow')
 
-  /** The views that show all that they do. */
+  const { isEnd, keyOf, labelOf, settingsOf, waysOf } = await import('./apps')
+
+  /** The states that show all that they do. */
   let opened: string[] = []
   const fold = (view: string): void => { opened = opened.includes(view) ? opened.filter((other) => other !== view) : [...opened, view] }
-  $: map = $raw(mapOf(project, opened))
-  /** The view under the pointer, or the one that a shared link takes to. */
+  $: map = $raw(mapOf(project, app, opened))
+  /** The state under the pointer, or the one that a shared link takes to. */
   let pointed: string | undefined
   let isShared = false
   $: focus = pointed ?? chosen
   const isOf = (view: string | undefined, { from, to }: { from: string; to: string }): boolean => view === from || view === to
-  /** The ones back are only for the view that is looked at: almost every view has some. */
+  /** The ones back are only for the state that is looked at: almost every state has some. */
   $: arrows = $raw(arrowsOf(map.cards).filter((arrow) => !arrow.isBack || isOf(focus, arrow)))
   $: isFocused = arrows.some((arrow) => isOf(focus, arrow))
 
   /** An arrow that is being pulled. Without an event, which one it is comes after. */
   let pulled: { view: string; event: string | undefined; from: Point; to: Point; over: string | undefined } | undefined
-  /** What is asked where an arrow was left: which event takes there, or the name of a new view. */
+  /** What is asked where an arrow was left: which event takes there, or the name of a new state. */
   let asked: { view: string; event: string | undefined; to: string | undefined; at: Point } | undefined
 
-  const eventsOf = (view: string): string[] => [...project.components.get(view)?.events.keys() ?? []]
+  const eventsOf = (view: string): string[] => waysOf(project, keyOf(app, view))
+  const nameOf = (view: string, way: string): string => (isEnd(way) ? `${settingsOf(project, keyOf(app, view)).ask}, ${labelOf(way)}` : way)
   const pointOf = (event: PointerEvent): Point => {
     const { left, top } = $self('.map-area')!.getBoundingClientRect()
     return { x: event.clientX - left, y: event.clientY - top }
@@ -95,25 +98,26 @@
       :aria-label="card.view" :style="`${pixels(card)}; width: ${CARD.width}px; height: ${card.height}px`"
       @pointerenter="pointed = card.view" @pointerleave="pointed = undefined"
     >
-      <button type="button" class="map-name" :aria-pressed="card.view === chosen" title="Double click to open it" @click="$emit('choose', card.view)" @dblclick="$emit('open', card.view)">
+      <button type="button" class="map-name" :aria-pressed="card.view === chosen" title="Double click to open it" @click="$emit('choose', card.view)" @dblclick="$emit('open', keyOf(app, card.view))">
         <span class="name"><AppIcon :if="card.isStart" name="flag" />{{ card.view }}</span><small>{{ card.address }}</small>
-        <ComponentThumb :name="card.view" :thumbs="thumbs" />
+        <ComponentThumb :name="keyOf(app, card.view)" :thumbs="thumbs" />
       </button>
-      <span class="port head" title="Pull to the view that it takes to" @pointerdown="pull($event, card, undefined)" @pointermove="onPull" @pointerup="leave" @pointercancel="pulled = undefined"></span>
-      <button type="button" class="action map-open" @click="$emit('open', card.view)">Open</button>
+      <span class="port head" title="Pull to the state that it takes to" @pointerdown="pull($event, card, undefined)" @pointermove="onPull" @pointerup="leave" @pointercancel="pulled = undefined"></span>
+      <button type="button" class="action map-open" @click="$emit('open', keyOf(app, card.view))">Open</button>
       <p :if="!card.isReached" class="map-lost">Nothing takes here</p>
       <ul>
-        <li :each="row, index in card.rows" :key="row.key" :class="{ free: !row.to }" :title="row.isFold ? 'They do not take to another view' : `${row.label}: ${row.does}`">
+        <li :each="row, index in card.rows" :key="row.key" :class="{ free: !row.to }" :title="row.isFold ? 'They do not take to another state' : `${row.label}: ${row.does}`">
           <button :if="row.isFold" type="button" class="fold-row" :aria-expanded="opened.includes(card.view)" @click="fold(card.view)">{{ row.label }}</button>
+          <button :elseif="row.app" type="button" class="inside-row" :title="`Go into ${row.app}, which is an app`" @click="$emit('inside', { app: row.app, view: card.view })"><AppIcon name="app" />{{ row.label }}</button>
           <span :else class="name">{{ row.label }}</span><span :if="row.does" class="does">{{ row.does }}</span>
-          <span :if="row.event" class="port" :data-event="row.event" title="Pull to the view that it takes to" @pointerdown="pull($event, card, index)" @pointermove="onPull" @pointerup="leave" @pointercancel="pulled = undefined"></span>
+          <span :if="row.event" class="port" :data-event="row.event" title="Pull to the state that it takes to" @pointerdown="pull($event, card, index)" @pointermove="onPull" @pointerup="leave" @pointercancel="pulled = undefined"></span>
         </li>
       </ul>
     </article>
     <section :if="map.shared" class="map-shared" aria-label="Shared links" :style="`${pixels(map.shared)}; width: ${CARD.width}px; height: ${map.shared.height}px`">
-      <h3 :style="`height: ${SHARED.head}px`">In almost every view</h3>
+      <h3 :style="`height: ${SHARED.head}px`">In almost every state</h3>
       <div :each="group in map.shared.groups" :key="group.component">
-        <h4 :style="`height: ${SHARED.name}px`" :title="`In ${group.count} of ${map.cards.length} views`">{{ group.component }}</h4>
+        <h4 :style="`height: ${SHARED.name}px`" :title="`In ${group.count} of ${map.cards.length} states`">{{ group.component }}</h4>
         <ul :style="`grid-auto-rows: ${SHARED.line}px`">
           <li :each="view in group.to" :key="view">
             <button
@@ -127,10 +131,10 @@
     <div :if="asked" class="map-ask" role="dialog" aria-label="Connect" :style="pixels(asked.at)">
       <div :if="asked.event === undefined" class="which">
         <strong>{{ asked.to === undefined ? `What takes from ${asked.view} to it?` : `What takes to ${asked.to}?` }}</strong>
-        <button :each="event in eventsOf(asked.view)" :key="event" type="button" class="action" @click="answer(event)">{{ event }}</button>
+        <button :each="event in eventsOf(asked.view)" :key="event" type="button" class="action" @click="answer(event)">{{ nameOf(asked.view, event) }}</button>
         <p :if="eventsOf(asked.view).length === 0" class="hint">Nothing in {{ asked.view }} emits an event yet. Open it, select a button and choose where it goes.</p>
       </div>
-      <NameForm :else kind="view" @create="create($event.detail.name)" />
+      <NameForm :else kind="state" @create="create($event.detail.name)" />
       <button type="button" class="action" @click="asked = undefined">Cancel</button>
     </div>
   </div>

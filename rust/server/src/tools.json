@@ -377,7 +377,7 @@
                   "from"
                 ],
                 "additionalProperties": false,
-                "description": "Takes from another component or view the props that the markup uses and are not here yet, with their types and their example data. In a new view, the ones of the layout: { \"op\": \"copyProps\", \"from\": \"home\" }, after the addProp of its own."
+                "description": "Takes from another component or state the props that the markup uses and are not here yet, with their types and their example data. In a new state, the ones of the layout: { \"op\": \"copyProps\", \"from\": \"web/home\" }, after the addProp of its own."
               },
               {
                 "type": "object",
@@ -605,6 +605,24 @@
                 ],
                 "additionalProperties": false,
                 "description": "Create an app, without any state yet. It must be the first operation. Then create its states, each one with its name, checkout/cart. To be used inside of another app, the name needs a hyphen."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "turnIntoApp"
+                  },
+                  "state": {
+                    "type": "string",
+                    "description": "The name of the state that the component becomes: main, if nothing is said."
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "additionalProperties": false,
+                "description": "Turn the component into an app with the same name and one state. It must be the only operation. Its props are what the app needs, and its events are what it tells. Not for a component with slots, or one that another component has inside."
               },
               {
                 "type": "object",

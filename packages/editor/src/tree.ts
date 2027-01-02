@@ -21,7 +21,7 @@ export function contains(outer: NodePath, inner: NodePath): boolean {
   return outer.every((step, depth) => inner[depth] === step)
 }
 
-/** The `<template component>`, or `<template view>`, of a document, unless it cannot be parsed. */
+/** The `<template component>`, or `<template state>`, of a document, unless it cannot be parsed. */
 export function rootOf(html: string): ElementNode | undefined {
   try {
     return parse(html).find((node): node is ElementNode => node.type === 'element')
@@ -29,9 +29,6 @@ export function rootOf(html: string): ElementNode | undefined {
     return undefined
   }
 }
-
-/** Whether a document is the one of a view: a screen, which nothing contains. */
-export const isViewSource = (html: string): boolean => rootOf(html)?.attributes.some(({ name }) => name === 'view') === true
 
 /** One row per node of a component, in document order. Empty if it cannot be parsed. */
 export function rowsOf(html: string): Row[] {
@@ -152,8 +149,8 @@ function describe(node: Node): Pick<Row, 'kind' | 'name' | 'detail'> {
   }
   if (node.name === 'slot') return { kind: 'slot', name: 'slot', detail: valueOf('name') ?? 'default' }
   if (node.name.includes('-')) return { kind: 'instance', name: node.name, detail: '' }
-  const view = node.name === 'a' ? valueOf('view') : undefined
-  if (view !== undefined) return { kind: 'element', name: 'a', detail: `→ ${view}` }
+  const state = node.name === 'a' ? valueOf('state') : undefined
+  if (state !== undefined) return { kind: 'element', name: 'a', detail: `→ ${state}` }
   return { kind: 'element', name: node.name, detail: classesOf(node).map((name) => `.${name}`).join('') }
 }
 

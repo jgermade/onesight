@@ -16,9 +16,9 @@ const original = () => page.locator('.original.floating')
 beforeEach(async () => {
   await write('plan-card/plan-card.html', '<template component="plan-card" props="name: string">\n  <article>\n    <h2>{name}</h2>\n    <p>Todo lo que necesitas</p>\n  </article>\n</template>\n')
   await write('plan-card/plan-card.fixtures.json', '{ "default": { "props": { "name": "Básico" } } }')
-  await write('home/home.html', '<template view="home">\n  <main>\n    <h1>Nuestros planes</h1>\n    <plan-card name="Básico"></plan-card>\n    <img src="data:," alt="Una taza">\n  </main>\n</template>\n')
-  await write('home/home.fixtures.json', '{ "default": { "props": {} } }')
-  await write('views.json', '{ "start": "home" }')
+  await write('web/home.html', '<template state="home">\n  <main>\n    <h1>Nuestros planes</h1>\n    <plan-card name="Básico"></plan-card>\n    <img src="data:," alt="Una taza">\n  </main>\n</template>\n')
+  await write('web/home.fixtures.json', '{ "default": { "props": {} } }')
+  await write('web/web.app.json', '{ "start": "home" }')
 })
 
 it('takes the texts of a design to another language, from one to the next', async () => {
@@ -36,8 +36,8 @@ it('takes the texts of a design to another language, from one to the next', asyn
   expect(await file('plan-card/plan-card.html')).toContain('<p>{todoLoQueNecesitas}</p>')
   expect(await file('texts/es/plan-card.yml')).toBe('todoLoQueNecesitas: Todo lo que necesitas\n')
 
-  // All the ones of a view, with the image and what it gives to others.
-  await open('home')
+  // All the ones of a state, with the image and what it gives to others.
+  await open('web/home')
   await language().selectOption('en')
   await pick('h1')
   await page.keyboard.press('Shift+Tab')

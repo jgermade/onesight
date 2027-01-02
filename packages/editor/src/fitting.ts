@@ -19,7 +19,7 @@ function takersFor({ source, project, component }: Place): readonly Taker[] {
   const found = known.get(source) ?? new Map<string, readonly Taker[]>()
   known.set(source, found)
   if (!found.has(component)) {
-    found.set(component, takers(Object.fromEntries([...project.components].map(([name, { props }]) => [name, { html: source.components[name]!.html, props }])), component))
+    found.set(component, takers(Object.fromEntries([...project.components].flatMap(([name, { props, isView, isApp }]) => (isView || isApp ? [] : [[name, { html: source.components[name]!.html, props }]]))), component))
   }
   return found.get(component)!
 }

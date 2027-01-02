@@ -72,10 +72,10 @@ The workflow `Check` runs all of this in each pull request and in `main`, and `R
 `site/dist`. The workflow `Pages` publishes it from `main`, and again after a release, because until then the page says how to build the program. What 1sight writes there is not in git;
 `home.code.ts`, `[...path].astro` and `landing.ts` are of the page.
 
-A design has views or apps (see `docs/format.md`). Apps are in `rust/core/src/apps.rs`: each state is a component of the project called `<app>/<state>`, so the operations of a component work in it.
+A design has apps or, from before, views (see `docs/format.md`). Apps are in `rust/core/src/apps.rs`: each state is a component of the project called `<app>/<state>`, so the operations of a component work in it.
 The exporters only know views, so `published` gives them the app that is exported as the design with views that it would be, and refuses what a view cannot do. `onesight <components directory> --to-apps [--app <name>]`
 turns a design with views (`rust/core/src/turn.rs` and `rust/server/src/turning.rs`), with the components of its brand, and does nothing if the exported code would change. With several apps, `"app"` in `onesight.json`
-says which one is exported. The editor does not open a design with apps until phase 16c, so `site/design` and what `onesight create` writes still have views.
+says which one is exported.
 
 `onesight create` (`rust/server/src/create.rs`) starts a project, or adds a design to one that is there. What it writes is in `rust/server/starter`. Without a terminal it asks nothing.
 The versions that it asks for are the ones of `package.json`, and a test compares them. `onesight` alone opens the only design under the directory. In npm the package to install is `1sight`, with its command:
@@ -324,23 +324,26 @@ the brand is written in the brand, so it changes in all of its apps. Sharing a c
 with it the values and components that it needs. A new one can be made for the brand from the start, if it needs nothing of the app. The exported code of each app has everything,
 and an image of the brand is copied to the site when it is used.
 
-The editor has three modes, at the top. "Components" is for the pieces, and "Structure" for the views: whole screens, made of them (see
-`docs/format.md`). A new view can start inside a component that others go inside, which is how views share a header and a menu; the icon of a diamond with a cross
-marks those components. "Inside", in the panel of a view, puts one that is already made in a component like that, around any other, and takes it out. The flag is the first view that the app shows. Going into a component from a view does not change the mode.
+The editor has three modes, at the top: "Components", for the pieces; "Apps", for what has steps or sections, made of them (see `docs/format.md`); and "Export". It has no views: a design with them only
+shows a button that turns it into an app, as `--to-apps` does, in one step that can be undone (`/api/turn`).
 
-"Components", again or with "All" in the trail, shows every component on the canvas with its own size (`BoardView.html`), and a click opens it.
-"Structure" opens the map of the views. Pulling from the point of an event to a view connects them, and to an empty place makes a new view. From the point of a view,
-it asks which event. What is in most of the views, such as the header, tells its links once in a card of its own, the events that only change the view are folded, and the arrows back are only shown for the view under the pointer or chosen (`mapOf` and `arrowsOf` in `flow.ts`). What nothing takes to from the first view is marked, and counted at the top. The panel of a view has its title, its description and its address, which can be one for each language, what its events do and
-where its props come from. "Go to", in the panel of an element, connects it: a link gets `view`, and a button an event of the view. A component inserted in a view brings the
-props that it needs, with its example, and its events. "Try" goes through the app with the examples as data: the user's code does not run, and nothing is saved.
+"Components", again or with "All" in the trail, shows every component on the canvas with its own size (`BoardView.html`) and how many use it, and a click opens it. Its panel says who uses it, and makes it an app (`turnIntoApp`).
+"Apps" opens the hierarchy (`AppsView.html`, `hierarchyOf` in `apps.ts`): each app under the state of another one where it is, in all of its places, and apart the ones that are in none. The flag is the one that is exported, and "Export" chooses it if there are several.
+Opening an app shows the map of its states. Pulling from the point of an event to a state connects them, and to an empty place makes a new state. From the point of a state, it asks which event. The two ends of what a state asks for, done and failed, are points too, and an app that is inside is a row that opens its own map.
+What is in most of the states, such as the header, tells its links once in a card of its own, the events that only change something are folded, and the arrows back are only shown for the state under the pointer or chosen (`mapOf` and `arrowsOf` in `flow.ts`). What nothing takes to from the first state is marked, and counted at the top.
+The panel of an app has what it needs, keeps, asks for and tells. The one of a state has its title, its description and its address, which can be one for each language, what it asks for, what its events do and where its props come from.
+
+A new state can start inside a component that others go inside, which is how states share a header and a menu; the icon of a diamond with a cross marks those components. "Inside", in the panel of a state, puts one that is already made in a component like that, around any other, and takes it out. The flag is the first state of the app. Going into a component from a state does not change the mode.
+"Go to" or "It does", in the panel of an element, connects it: a link gets `state`, and a button an event of the state. A component or an app inserted in a state brings the props that it needs, with its example, and its events. "Try" goes through the app and the ones inside, with the examples as data and a button for each end of what is asked for: the user's code does not run, and nothing is saved.
+An app that is inside starts again when somebody comes back to where it is.
 
 "Export" says what the design becomes and where it goes: the frameworks of `export`, in `onesight.json`, and whether each one gets the components, a web or an application.
 An export without `to` is written nowhere: it is downloaded as a `.zip`, with the images that it uses, or published in GitHub. "What is left to code", in it, has
-only the views that need something of the user's code: the data that only has an example and the events that nothing hears. "Write it here" opens the code of the view, which is kept with the design (`setCode`, an operation as the others, also for an assistant). For the rest, it says in which file of the site it goes. "Start its code" writes the first
-version of a file of code, once. While it keeps the comment of its first line, the export still counts the view as one without code.
+only the states that need something of the user's code: the data that only has an example and the events that nothing hears. "Write it here" opens the code of the state, which is kept with the design (`setCode`, an operation as the others, also for an assistant). For the rest, it says in which file of the site it goes. "Start its code" writes the first
+version of a file of code, once. While it keeps the comment of its first line, the export still counts the state as one without code.
 In the MCP server, `read_content` also says which components of the project can show each part of the texts, with the same rules as the editor
 (`rust/core/src/fitting.rs`). `read_exports` says what "Export" does and `set_export` changes it, with the same checks. A change can be undone in the editor. Starting a file of code is only in the editor.
-The code is written in Monaco, the editor of VS Code (`monaco.ts`), which knows the types of the view: `/api/types` gives them, as an export would write them. It is a file apart, loaded when the code is opened,
+The code is written in Monaco, the editor of VS Code (`monaco.ts`), which knows the types of the state: `/api/types` gives them, as an export would write them. It is a file apart, loaded when the code is opened,
 over a plain field that has the text. On a touch screen, or if it does not arrive, that field is the editor. It has no other language.
 The large files of the build are only kept with gzip, in the program too, and are sent so. The ones in `/assets/` change their name with their content, so a browser keeps them.
 `add_file` brings an image, a font, a video or a sound. A message is small, so it gives an address (`rust/server/src/uploads.rs`) to send the file with `curl`: it is for one

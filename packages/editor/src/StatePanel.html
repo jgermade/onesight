@@ -1,17 +1,18 @@
-<!-- What a view is in its app: its title and address, where its props come from and what its events do. -->
+<!-- What a state is in its app: its title and address, what it asks for, where its props come from and what its events do. -->
 <script :setup="{ project, view, wanted, source, language }: Props" lang="ts">
-  import type { CompiledProject, Operation, ProjectSource, Prop, ViewAction, Words } from '@onesight/core'
+  import type { AppAct, CompiledProject, Operation, ProjectSource, Prop, Words } from '@onesight/core'
 
   interface Props {
     project: CompiledProject
     source: ProjectSource
     /** The one of the canvas. */
     language: string | undefined
+    /** The state, with its app. */
     view: string
     /** A connection that was started in the map, and needs something. */
-    wanted: { event: string; action: ViewAction } | undefined
+    wanted: { event: string; action: AppAct } | undefined
   }
-  type Origin = 'data' | 'param' | 'state'
+  type Origin = 'data' | 'param' | 'state' | 'app'
 
   const ActionField = await import('./ActionField.html')
   const AppIcon = await import('./AppIcon.html')
@@ -22,13 +23,14 @@
   const { textsOf } = await import('./data')
   const { layoutsOf, putInside, takeOut } = await import('./layout')
   const { layoutItems } = await import('./palette')
-  const { connect, firstValue, freeName, printType, settingsOf, usesProp, valueOf } = await import('./flow')
+  const { firstValue, freeName, printType, usesProp, valueOf } = await import('./flow')
+  const { appOf, connect, dataOf, DONE, doesOf, exampleFor, FAILED, firstOf, fixturesOf, flowOf, settingsOf, stateOf } = await import('./apps')
 
   $: model = $raw(project.components.get(view))
   $: settings = $raw(settingsOf(project, view))
   $: texts = $raw(textsOf(source, language).filter(({ kind }) => kind === 'text'))
   $: languages = $raw(source.content?.languages ?? [])
-  $: flow = $raw(project.flow.find((item) => item.view === view))
+  $: flow = $raw(flowOf(project, appOf(view)).find((item) => item.view === stateOf(view)))
   $: events = $raw([...model?.events.keys() ?? []])
 
   $: hasCode = Boolean(source.components[view]?.code)
@@ -49,7 +51,7 @@
   /** For what starts from the settings that there are, which may be about to change. */
   const changeFrom = (ops: (project: CompiledProject) => Operation[]): void => { $emit('change', ops) }
   /** An empty address in every language takes it away. */
-  const setAddress = (path: string | Record<string, string> | null): void => change({ op: 'setView', settings: { path } })
+  const setAddress = (path: string | Record<string, string> | null): void => change({ op: 'setState', settings: { path } })
   const pathIn = (language: string): string => (typeof settings.path === 'object' ? settings.path[language] ?? '' : '')
   const setPathIn = (language: string, typed: string): void => {
     if (typed) setAddress({ ...settings.path as Record<string, string>, [language]: typed })
@@ -58,15 +60,18 @@
     const now = typeof settings.path === 'string' ? settings.path : flow?.address ?? '/'
     setAddress(Object.fromEntries(languages.map((name) => [name, now])))
   }
-  const connectTo = (event: string, action: ViewAction | undefined): void => changeFrom((now) => [connect(now, view, event, action)])
-  const setWords = (what: 'title' | 'description', words: Words | null): void => change({ op: 'setView', settings: { [what]: words } })
-  const originOf = ({ name }: Prop): Origin => (settings.params?.includes(name) ? 'param' : Object.hasOwn(settings.state ?? {}, name) ? 'state' : 'data')
+  const connectTo = (event: string, action: AppAct | undefined): void => changeFrom((now) => [connect(now, view, event, action)])
+  const setWords = (what: 'title' | 'description', words: Words | null): void => change({ op: 'setState', settings: { [what]: words } })
+  /** What the app has, by its name. */
+  $: ofApp = $raw(dataOf(project, appOf(view)))
+  const originOf = ({ name }: Prop): Origin =>
+    (settings.params?.includes(name) ? 'param' : Object.hasOwn(settings.keeps ?? {}, name) ? 'state' : ofApp.some((one) => one.name === name) ? 'app' : 'data')
   /** The settings with a prop that comes from another place. */
   const withOrigin = (project: CompiledProject, name: string, origin: Origin, first: unknown): Operation => {
     const settings = settingsOf(project, view)
-    const { [name]: _, ...state } = settings.state ?? {}
+    const { [name]: _, ...state } = settings.keeps ?? {}
     const params = (settings.params ?? []).filter((other) => other !== name)
-    return { op: 'setView', settings: { params: origin === 'param' ? [...params, name] : params, state: origin === 'state' ? { ...state, [name]: first } : state } }
+    return { op: 'setState', settings: { params: origin === 'param' ? [...params, name] : params, keeps: origin === 'state' ? { ...state, [name]: first } : state } }
   }
   const setOrigin = (prop: Prop, origin: string): void => changeFrom((now) => [withOrigin(now, prop.name, origin as Origin, firstValue(prop.type))])
   const setFirst = (prop: Prop, typed: string): void => {
@@ -79,7 +84,7 @@
 
   /** The same check as a name in braces, or in what follows them. */
   const isUsed = ({ name }: Prop): boolean => usesProp(source.components[view]?.html ?? '', name)
-  /** What only goes to a layout: it is the same in every view, so it is out of the way. */
+  /** What only goes to a layout: it is the same in every state, so it is out of the way. */
   const isOfLayout = (prop: Prop): boolean => {
     const html = source.components[view]?.html ?? ''
     const own = html.replace(/<template\b[^>]*>/, '').replace(/<([\w-]+)\b[^>]*>/g, (tag, name: string) => (around.some((one) => one.name === name) ? '' : tag))
@@ -91,12 +96,46 @@
   let isAdding = false
   const YES_OR_NO = [{ value: 'true', label: 'yes' }, { value: 'false', label: 'no' }]
   /** Where a property comes from. */
-  const originsOf = (canBeParam: boolean, canBeState: boolean) => [
-    { value: 'data', label: 'Your data' },
+  const originsOf = (canBeParam: boolean, canBeState: boolean, isOfApp = false) => [
+    isOfApp ? { value: 'app', label: 'The app' } : { value: 'data', label: 'Your data' },
     ...(canBeParam ? [{ value: 'param', label: 'Who goes to it' }] : []),
     ...(canBeState ? [{ value: 'state', label: 'Changes in it' }] : []),
   ]
   let added = { name: '', type: 'string', origin: 'param' }
+  /** What the app has and the state does not use yet. */
+  $: missing = $raw(ofApp.filter(({ name }) => !model?.props.some((prop) => prop.name === name)))
+  const addFromApp = (name: string): void => {
+    const prop = ofApp.find((one) => one.name === name)
+    if (!prop) return
+    const fixture = exampleFor(project, prop, (component) => fixturesOf(source, project, component))
+    isAdding = false
+    change({ op: 'addProp', name, type: printType(prop.type), ...(prop.optional && { optional: true }), fixture })
+  }
+
+  /* What it asks for when somebody enters. */
+  $: asks = $raw(doesOf(project, appOf(view)).asks ?? {})
+  /** It is only saved with its two ends. */
+  let asking: { ask: string; done?: AppAct | undefined; failed?: AppAct | undefined } | undefined
+  const forgetAsking = (..._: readonly unknown[]): void => { asking = undefined }
+  $: forgetAsking(settings.ask)
+  $: ask = asking?.ask ?? settings.ask
+  const askFor = (name: string): void => {
+    if (name !== '') asking = $raw({ ask: name })
+    else if (asking) asking = undefined
+    else change({ op: 'setState', settings: { ask: null, done: null, failed: null } })
+  }
+  const endWith = (way: string, act: AppAct | undefined): void => {
+    if (!asking) return act && connectTo(way, act)
+    const next = { ...asking, [way === DONE ? 'done' : 'failed']: act }
+    asking = $raw(next)
+    const { ask, done, failed } = next
+    if (!done || !failed) return
+    changeFrom((now) => {
+      const settings = [connect(now, view, DONE, done), connect(now, view, FAILED, failed)].map((op) => (op.op === 'setState' ? op.settings : {}))
+      const keeps = { ...settings[0]!.keeps, ...settings[1]!.keeps }
+      return [{ op: 'setState', settings: { ask, ...settings[0], ...settings[1], ...(Object.keys(keeps).length > 0 && { keeps }) } }]
+    })
+  }
   const add = (): void => {
     const words = added.name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean)
     const typed = words.map((word, index) => (index === 0 ? word.charAt(0).toLowerCase() : word.charAt(0).toUpperCase()) + word.slice(1)).join('').replace(/^\d+/, '')
@@ -113,7 +152,7 @@
 </script>
 
 <div class="view-panel">
-  <header><AppIcon name="page" /><h2>{{ view }}</h2><slot></slot></header>
+  <header><AppIcon name="page" /><h2>{{ stateOf(view) }}</h2><slot></slot></header>
   <section class="group">
     <WordsField label="Title" :words="settings.title" :texts="texts" placeholder="Team" @change="setWords('title', $event.detail)" />
     <WordsField label="Description" :words="settings.description" :texts="texts" placeholder="For search engines" @change="setWords('description', $event.detail)" />
@@ -132,8 +171,19 @@
       </ul>
       <PickOne :if="layouts.length > 0" label="Put it inside" :now="chosenLayout" :options="[{ value: '', label: around.length > 0 ? 'Put all inside…' : 'Nothing' }, ...picks(layouts)]" @pick="enterLayout($event.detail)" />
     </div>
-    <p :if="project.views.start === view" class="hint">It is the first one that the app shows.</p>
-    <p :if="flow && !flow.isReached" class="hint">Nothing takes here from the first view.</p>
+    <p :if="firstOf(project, appOf(view)) === stateOf(view)" class="hint">It is the first one that the app shows.</p>
+    <p :if="flow && !flow.isReached" class="hint">Nothing takes here from the first state.</p>
+  </section>
+  <section :if="Object.keys(asks).length > 0 || ask !== undefined" class="group" aria-label="When somebody enters">
+    <h3>When somebody enters</h3>
+    <label class="value"><span>Asks for</span>
+      <PickOne :now="ask ?? ''" label="What it asks for" :options="[{ value: '', label: 'Nothing' }, ...picks(Object.keys(asks))]" @pick="askFor($event.detail)" />
+    </label>
+    <ActionField
+      :each="way in ask === undefined ? [] : [DONE, FAILED]" :key="`${ask} ${way}`" :project="project" :view="view" :event="way" :ask="ask" :wanted="wanted?.event === way ? wanted.action : way === DONE ? asking?.done : asking?.failed"
+      @change="endWith(way, $event.detail ?? undefined)"
+    />
+    <p :if="asking" class="hint">It is saved when both ends say what they do.</p>
   </section>
   <section class="group" aria-label="Events">
     <h3>What happens</h3>
@@ -146,6 +196,9 @@
   </section>
   <section class="group" aria-label="Properties">
     <div class="title"><h3>What it needs</h3><button type="button" :aria-expanded="isAdding" @click="isAdding = !isAdding">Add</button></div>
+    <label :if="isAdding && missing.length > 0" class="value"><span>Of the app</span>
+      <PickOne now="" label="What the app has" :options="[{ value: '', label: 'Choose one' }, ...missing.map(({ name, type }) => ({ value: name, detail: printType(type) }))]" @pick="$event.detail && addFromApp($event.detail)" />
+    </label>
     <form :if="isAdding" class="variant" aria-label="New property" @submit.prevent="add">
       <label>Name <input :value="added.name" autocomplete="off" spellcheck="false" placeholder="id" @input="added.name = $event.target.value"></label>
       <label>Kind
@@ -158,17 +211,17 @@
     </form>
     <div :each="prop in needed" :key="prop.name" class="origin">
       <label class="value" :title="printType(prop.type)"><span>{{ prop.name }}</span>
-        <PickOne :now="originOf(prop)" :label="`Where ${prop.name} comes from`" :options="originsOf(canBeGiven(prop) || originOf(prop) === 'param', canChange(prop) || originOf(prop) === 'state')" @pick="setOrigin(prop, $event.detail)" />
-        <button :if="!isUsed(prop)" type="button" class="remove" :aria-label="`Remove ${prop.name}`" title="Nothing in the view uses it" @click="change({ op: 'removeProp', name: prop.name })">×</button>
+        <PickOne :now="originOf(prop)" :label="`Where ${prop.name} comes from`" :options="originsOf(canBeGiven(prop) || originOf(prop) === 'param', canChange(prop) || originOf(prop) === 'state', ofApp.some(({ name }) => name === prop.name))" @pick="setOrigin(prop, $event.detail)" />
+        <button :if="!isUsed(prop)" type="button" class="remove" :aria-label="`Remove ${prop.name}`" title="Nothing in the state uses it" @click="change({ op: 'removeProp', name: prop.name })">×</button>
       </label>
       <label :if="originOf(prop) === 'state' && canChange(prop)" class="value given"><span>Starts as</span>
-        <PickOne :if="prop.type.kind === 'boolean' || prop.type.kind === 'union'" :now="String(settings.state?.[prop.name])" :label="`${prop.name} starts as`" :options="prop.type.kind === 'union' ? picks(prop.type.values) : YES_OR_NO" @pick="setFirst(prop, $event.detail)" />
-        <input :else :value="String(settings.state?.[prop.name] ?? '')" :aria-label="`${prop.name} starts as`" autocomplete="off" @change="setFirst(prop, $event.target.value)">
+        <PickOne :if="prop.type.kind === 'boolean' || prop.type.kind === 'union'" :now="String(settings.keeps?.[prop.name])" :label="`${prop.name} starts as`" :options="prop.type.kind === 'union' ? picks(prop.type.values) : YES_OR_NO" @pick="setFirst(prop, $event.detail)" />
+        <input :else :value="String(settings.keeps?.[prop.name] ?? '')" :aria-label="`${prop.name} starts as`" autocomplete="off" @change="setFirst(prop, $event.target.value)">
       </label>
     </div>
     <details :if="given.length > 0" class="of-layout">
       <summary>{{ given.length }} more for {{ around.map(({ name }) => name).join(' and ') }}</summary>
-      <p class="hint">{{ given.map(({ name }) => name).join(', ') }}. The code of all the views can give them once: see Export.</p>
+      <p class="hint">{{ given.map(({ name }) => name).join(', ') }}. The code of all the states can give them once: see Export.</p>
     </details>
     <p :if="model?.props.length === 0 && !isAdding" class="hint">Nothing. A component that needs data brings it when it is inserted.</p>
   </section>

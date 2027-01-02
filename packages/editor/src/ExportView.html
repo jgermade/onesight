@@ -1,9 +1,11 @@
 <!-- The last mode: what the design becomes, and where it goes. `turn` changes when the project does. -->
-<script :setup="{ turn, github, name }: { turn: unknown; github: GitHub; name: string }" lang="ts">
+<script :setup="{ turn, github, name, apps, app }: { turn: unknown; github: GitHub; name: string; apps: readonly string[]; app: string | undefined }" lang="ts">
   import type { Exporting, Integration, Target } from './exports'
   import type { GitHub } from './github'
 
+  const PickOne = await import('./PickOne.html')
   const ValueField = await import('./ValueField.html')
+  const { picks } = await import('./choices')
   const ExportFields = await import('./ExportFields.html')
   const CodeLeft = await import('./CodeLeft.html')
   const GitHubPlace = await import('./GitHubPlace.html')
@@ -62,6 +64,12 @@
 
 <div class="canvas integration">
   <p :if="problem" class="alert" role="alert">{{ problem }}</p>
+  <section :if="apps.length > 1" class="export" aria-label="The app that is exported">
+    <label class="value"><span>App</span>
+      <PickOne :now="app ?? ''" label="The app that is exported" :options="[...app === undefined ? [{ value: '', label: 'Choose one', isDisabled: true }] : [], ...picks(apps)]" @pick="$event.detail && $emit('app', $event.detail)" />
+    </label>
+    <p class="hint">What keeps or asks for something, or has other apps inside, is not exported yet.</p>
+  </section>
   <section :if="found && (targets.length === 0 || isAdding)" class="export choosing" aria-label="Framework">
     <header>
       <h2>{{ targets.length === 0 ? 'What does the design become?' : 'Another framework' }}</h2>

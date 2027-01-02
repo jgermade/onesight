@@ -1,9 +1,9 @@
-<template view="home" props="name: string; home: string; about: string; title: string; lead: string; action: string; features: Feature[]">
+<template state="home" props="name: string; home: string; about: string; title: string; lead: string; action: string; features: Feature[]">
   <site-layout name="{name}" home="{home}" about="{about}">
     <section class="hero">
       <h1 class="title">{title}</h1>
       <p class="lead">{lead}</p>
-      <a view="about" class="action">{action}</a>
+      <a state="about" class="action">{action}</a>
     </section>
     <section class="features">
       <template each="feature of features" key="feature.id">

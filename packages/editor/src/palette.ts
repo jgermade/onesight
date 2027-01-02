@@ -1,5 +1,6 @@
 import type { CompiledProject, Node as TemplateNode, Operation, ProjectSource } from '@onesight/core'
-import { DEFAULT_SLOT, VOID_ELEMENTS, isAssignable, readFixtures } from '@onesight/core'
+import { DEFAULT_SLOT, VOID_ELEMENTS, isAssignable } from '@onesight/core'
+import { above, appNames, appOf, fixturesOf, isState, statesOf } from './apps.js'
 import { EVENT_VALUE, freeName, printType } from './flow.js'
 import type { Dragged } from './place.js'
 import { type Holder, type Taken, takeNew } from './sections.js'
@@ -52,7 +53,7 @@ const written = (value: unknown): string | undefined =>
 
 /**
  * The other components, with a value for each prop that they require. What contains one takes the data that it
- * lacks, with its example, and a view also hears its events.
+ * lacks, with its example, and a state also hears its events.
  */
 export function componentItem(source: ProjectSource, project: CompiledProject, current: string, name: string): PaletteItem {
   const holder: Holder = { source, project, component: current }
@@ -60,19 +61,22 @@ export function componentItem(source: ProjectSource, project: CompiledProject, c
   return itemFor(holder, name, false, project.components.has(current) ? takeNew(holder, name) : undefined)
 }
 
-/** The components that can be inserted. The texts of each one take a while to find, and only the one that goes in needs them. */
+/** The components that can be inserted, and in a state the other apps too. The texts of each one take a while to find, and only the one that goes in needs them. */
 export function componentItems(source: ProjectSource, project: CompiledProject, current: string): PaletteItem[] {
   return itemsFor({ source, project, component: current }, false).map((item) => (item.problem === undefined ? { ...item, isComponent: true } : item))
 }
 
-/** The components that a view can be in, or a new one. All that they show is data of the view: it is not of the layout. */
+/** The components that a state can be in, or a new one. All that they show is data of the state: it is not of the layout. */
 export function layoutItems(source: ProjectSource, project: CompiledProject, view = ''): PaletteItem[] {
   return itemsFor({ source, project, component: view }, true).filter((item) => item.isNestable && !item.problem)
 }
 
 function itemsFor(holder: Holder, isLayout: boolean): PaletteItem[] {
   const { source, project, component } = holder
-  return Object.keys(source.components).sort().filter((name) => name !== component && !project.components.get(name)?.isView).map((name) => itemFor(holder, name, isLayout))
+  const apps = isLayout || !isState(component) ? [] : appNames(source).filter((name) => !above(project, appOf(component)).has(name) && statesOf(project, name).length > 0)
+  const components = Object.keys(source.components).filter((name) => name !== component && !isState(name))
+  return [...components, ...apps].sort().map((name) => (name.includes('-') ? itemFor(holder, name, isLayout)
+    : { label: name, tag: name, html: '', problem: 'To go inside of another app, its name needs a hyphen.' }))
 }
 
 /** An empty box, or one with only a `<slot>`, is not. */
@@ -83,7 +87,7 @@ const isSeen = (node: TemplateNode): boolean => {
 }
 const SEEN = new Set(['img', 'svg', 'chart', 'input', 'select', 'textarea', 'video', 'iframe'])
 
-/** A view hears the events of a component. The names go to `heard`, for the next one. */
+/** A state hears the events of a component. The names go to `heard`, for the next one. */
 export function eventsOf(project: CompiledProject, view: string, name: string, heard = [...project.components.get(view)?.events.keys() ?? []]): string {
   return [...project.components.get(name)?.events ?? []].map(([event, argument]) => {
     const own = freeName(event, heard)
@@ -101,7 +105,7 @@ function itemFor({ source, project, component: current }: Holder, name: string, 
   const attributes: string[] = []
   const before: Operation[] = [...texts?.before ?? []]
   const taken = [...scope.map((prop) => prop.name), ...before.flatMap((operation) => (operation.op === 'addProp' ? [operation.name] : []))]
-  const example = holder || isLayout ? readFixtures(source, name).default : undefined
+  const example = holder || isLayout ? fixturesOf(source, project, name).default : undefined
   for (const prop of model.props) {
     const text = texts?.attributes.get(prop.name)
     if (typeof text === 'string') {

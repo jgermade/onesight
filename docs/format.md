@@ -3,7 +3,7 @@
 Version 2. Changes to the syntax need a decision in `RECORD/`.
 
 A design has [apps](#apps) or [views](#views), and not both. Views are of version 1: they are still read and exported, and
-`onesight <components directory> --to-apps` turns them into an app. What is exported stays the same.
+`onesight <components directory> --to-apps` turns them into an app, as a button of the editor does, which shows no views. What is exported stays the same.
 
 ## Files
 

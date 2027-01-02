@@ -1,0 +1,20 @@
+<!-- Who uses a component, and making it an app when it has become one. -->
+<script :setup="{ project, component, isOfBrand }: { project: CompiledProject; component: string; isOfBrand: boolean }" lang="ts">
+  import type { CompiledProject } from '@onesight/core'
+
+  const { appOf, isState, usersOf } = await import('./apps')
+
+  $: users = $raw(usersOf(project, component))
+  $: model = $raw(project.components.get(component))
+  /** Why it cannot be one: an app is only in a state, and nothing goes inside it. */
+  $: problem = model?.slots.length ? 'Others go inside it, so it cannot be an app.' : users.some((user) => !isState(user)) ? 'Another component uses it, so it cannot be an app.' : undefined
+  const nameOf = (user: string): string => (isState(user) ? `${appOf(user)} › ${user.split('/')[1]}` : user)
+</script>
+
+<section :if="model && !model.isView && !model.isApp" class="group uses" aria-label="Where it is used">
+  <h3>Where it is used</h3>
+  <p :if="users.length === 0" class="hint">Nothing uses it.</p>
+  <ul :if="users.length > 0"><li :each="user in users" :key="user"><button type="button" class="more" @click="$emit('open', user)">{{ nameOf(user) }}</button></li></ul>
+  <p :if="problem" class="hint">{{ problem }}</p>
+  <button :elseif="!isOfBrand" type="button" class="action" title="With steps, sections or data of its own, it is an app" @click="$emit('turn')">Make it an app</button>
+</section>

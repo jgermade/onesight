@@ -52,14 +52,14 @@ export interface Integration {
 export const SHAPES: readonly { shape: Shape; name: string; what: string; targets: readonly Target[] }[] = [
   { shape: 'components', name: 'Components', what: 'The pieces, and your code puts them together.', targets: ['vue', 'react', 'svelte', 'astro', 'jq79'] },
   { shape: 'web', name: 'Web', what: 'A page for each view, with its address in each language.', targets: ['astro'] },
-  { shape: 'application', name: 'Application', what: 'It goes from one view to another, with their state and their data.', targets: ['vue', 'react', 'svelte'] },
+  { shape: 'application', name: 'Application', what: 'It goes from one state to another, with what each one keeps and its data.', targets: ['vue', 'react', 'svelte'] },
 ]
 export const shapesOf = (target: Target): typeof SHAPES => SHAPES.filter(({ targets }) => targets.includes(target))
 
 /** Whether an application has addresses, and who follows them. */
 export const ROUTERS: readonly { router: Router | null; name: string; what: string; targets: readonly Target[] }[] = [
   { router: null, name: 'Without addresses', what: 'As an application of a phone, or a part of a page.', targets: ['vue', 'react', 'svelte'] },
-  { router: 'history', name: 'With addresses', what: 'Each view has its own, in each language. Nothing to install.', targets: ['vue', 'react', 'svelte'] },
+  { router: 'history', name: 'With addresses', what: 'Each state has its own, in each language. Nothing to install.', targets: ['vue', 'react', 'svelte'] },
   { router: 'vue-router', name: 'Vue Router', what: 'The same, next to your other routes.', targets: ['vue'] },
 ]
 export const RENDERS: readonly { render: Render; name: string; what: string }[] = [
@@ -84,7 +84,7 @@ export function written(settings: ExportSettings): unknown {
 }
 
 export type CodeState = 'none' | 'waiting' | 'missing' | 'started' | 'ready'
-/** How the code of a view is: whether it asks for something, and whether somebody wrote it. */
+/** How the code of a state is: whether it asks for something, and whether somebody wrote it. */
 export function stateOf({ exists, is_unfinished, is_waiting, missing, needs_pages, data, events }: ViewCode): CodeState {
   if (exists) return is_unfinished ? 'started' : missing.length > 0 ? 'missing' : 'ready'
   if (is_waiting) return 'waiting'

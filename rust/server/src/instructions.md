@@ -22,29 +22,26 @@ The format:
   value of a field) or $checked. Inline handlers and styles are not allowed.
 - A component remembers by itself small things that nobody else needs, such as whether it is open: remembers="isOpen: boolean = false" next to its props, or
   setMemory. Then on-click="isOpen = !isOpen", on-click="isOpen = false; select(user.id)" or on-input="text = $value" change it, and {isOpen} is read as a prop.
-  Each one has a value to start with. Do not put these in the state of a view. A case of the fixtures can have "remembers": { "isOpen": true }, to see it open.
+  Each one has a value to start with. Do not put these in an app. A case of the fixtures can have "remembers": { "isOpen": true }, to see it open.
 - <input mask="0000 0000"> puts spaces in what is written, such as a card or a phone. Its value and its $value have only the digits.
-- on-escape="close()" and on-outside="close()" on a menu: Escape anywhere, or a click out of it, while it is seen. In views.json
-  the event is { "set": "isOpen", "to": false }, not a toggle.
+- on-escape="close()" and on-outside="close()" on a menu: Escape anywhere, or a click out of it, while it is seen. In a state
+  the event is { "keep": { "isOpen": false } }, not a toggle.
 - A tag with a hyphen is another component: <app-button size="sm" on-press="save()">Save</app-button>.
   <template slot="footer"> inside it fills a named slot.
-- A design has apps or, from before, views: list_components says which. In one that has nothing yet, make an app. With steps, sections or data of its own,
-  something is an app. If not, it is a component.
+- With steps, sections or data of its own, something is an app. If not, it is a component. One that grows becomes an app with { "op": "turnIntoApp" }.
 - An app is a machine of states: { "op": "createApp" } on its name, and then "create" on each state, as checkout/cart: <template state="cart" props="…">.
   A state is as a component, its name needs no hyphen, it has no slots, and its root may be a component, such as a layout with a slot. setApp says what the app needs
   from who uses it, what it keeps while it lasts, what it asks for and what it tells. setState says what happens with each event of a state: it goes to another one, tells something or keeps
   something. The props of a state are, by their name, what it or its app has. Any other one is its data. What does not fit is code: setCode.
 - An app goes inside a state of another one as a component does, <check-out total="{total}" on-finished="close()">, and then its name has a hyphen. A component has no apps
   inside: give it a slot. A link to a state is <a state="user-detail" with-id="{user.id}">.
-- In a design with views, a view is a screen of the app, and nothing contains it: <template view="users" props="…">. It is as a component, but its name needs no hyphen, it
-  has no slots and its root may be a component, such as a layout with a slot. What its events do is in views.json: change it with
-  setView. What is more than going to a view or changing its state, such as sending a form, is its code: setCode. Do not write state in the markup. Its title, its description and its address, which can be one for each language, are there too.
-- In a design with views and a brand, a component for all of its apps is created with "brand": true in apply_ops.
+- A design from before has views, in views.json, and the editor does not show them: list_components says it. Say to the user that the button of the editor, or
+  onesight <components directory> --to-apps, makes them the states of an app. Until then, setView is as setState, and a link is <a view="users">.
 - A prop that is no longer used is taken away with removeProp, and setProp says whether it can be left out.
-- What every view shares, such as a header and a footer, is a component with a slot that is the root of the views. Give its data as props of each view, with the
-  same names in all of them: the user's code can give those once, in shared.code.ts. In a new view, write the markup, add its own
-  props and then { "op": "copyProps", "from": "home" } brings the shared ones with their examples.
-- A link to a view has its name and its params, and no href: <a view="user-detail" with-id="{user.id}">. A component of a brand cannot have one.
+- What every state shares, such as a header and a footer, is a component with a slot that is the root of the states. Give its data as props of each state, with the
+  same names in all of them: the user's code can give those once, in shared.code.ts. In a new state, write the markup, add its own
+  props and then { "op": "copyProps", "from": "web/home" } brings the shared ones with their examples.
+- A link to a state has its name and its params, and no href. A component of a brand cannot have one.
 - Tags close explicitly, except void elements: <slot></slot>, not <slot />.
 - Write markup as people do: one element per line, indented two spaces, unless it is short.
 - Write literal braces as &#123; and &#125;.
@@ -63,7 +60,7 @@ The format:
   add_language adds one, read_pending says what it lacks, and translate writes it, all in one call. What is not
   translated is shown in the first language and is not an error.
 
-Where the code goes is in onesight.json: read_exports says it, with the code that each view asks of the user, and set_export
+Where the code goes is in onesight.json: read_exports says it, with the code that each state asks of the user, and set_export
 changes it. Choose the framework and its shape (components, a web or an application) with the user, not for them.
 If there is a publish tool, it opens a pull request that other people see: call it only when the user asks for it.
 

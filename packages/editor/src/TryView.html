@@ -1,61 +1,138 @@
-<!-- The app, going from one view to another as who uses it. Its data are the examples: no code runs. -->
-<script :setup="{ project, start, siteStyles, margin, width, examplesOf }: Props" lang="ts">
+<!-- An app, going from one state to another as who uses it, with the ones inside. Its data are the examples: no code runs. -->
+<script :setup="{ project, app, start, siteStyles, margin, width, examplesOf }: Props" lang="ts">
   import type { CompiledProject, Fixture } from '@onesight/core'
-  import type { Memory } from '@onesight/render'
-  import type { Visit } from './flow'
+  import type { Memory, ShownApp } from '@onesight/render'
+  import type { Next, Run } from './flow'
 
   interface Props {
     project: CompiledProject
-    start: string
+    app: string
+    /** The state that it starts from. Without one, its first one. */
+    start: string | undefined
     siteStyles: string
     margin: number | undefined
     width: number | undefined
-    /** The examples of a view, in the language of the canvas. */
-    examplesOf: (view: string) => Readonly<Record<string, Fixture>>
+    /** The examples of a state, in the language of the canvas. */
+    examplesOf: (state: string) => Readonly<Record<string, Fixture>>
   }
+  type Values = Readonly<Record<string, unknown>>
+  type Tell = (event: string, value: unknown) => void
 
   const AppIcon = await import('./AppIcon.html')
   const PickOne = await import('./PickOne.html')
   const { picks } = await import('./choices')
   const { cssAt, moveFiles } = await import('./address')
-  const { afterEvent, afterLink, propsOf, startVisit } = await import('./flow')
+  const { exampleData, DONE, FAILED, settingsOf } = await import('./apps')
+  const { afterEvent, afterLink, answerTo, nowIn, shownIn, startRun } = await import('./flow')
   const { renderComponent, renderStyles, takePlace, watchAway, watchMask } = await import('@onesight/render')
 
-  let visits: readonly Visit[] = $raw(startVisit(project, start))
+  /** What is drawn of each app that is being used: the whole one, and by its place the ones inside. */
+  interface Live { run: Run; scope: Values; tell: Tell | undefined }
+  const TOP = ''
+  /** What lasts between one drawing and the next one. Each `turn` is something that happened. */
+  const kept = $raw({
+    lives: new Map<string, Live>(), memory: new Map() as Memory, of: '',
+    /** The places where somebody went to another state, to go back. */
+    steps: [] as string[],
+    /** A field that is taken away while it is used says that it is left, and nobody has left it. */
+    isDrawing: false,
+  })
+  let turn = 0
   let note = ''
-  /** What the components of the view remember, which goes on when the view changes and not in another one. */
-  const kept = $raw({ memory: new Map() as Memory, of: '' })
   let example = 'default'
-  $: now = $raw(visits.at(-1)!)
-  $: examples = $raw(project.components.has(now.view) ? examplesOf(now.view) : {})
+  const first = startRun(project, app, start)
+  if (first) kept.lives.set(TOP, { run: first, scope: {}, tell: undefined })
 
-  const go = (next: { visits: readonly Visit[]; note: string }): void => {
-    // In another view, or in the same one again.
-    if (next.visits.length !== visits.length) example = 'default'
-    visits = $raw(next.visits)
+  const runAt = (place: string, ..._: readonly unknown[]): Run | undefined => kept.lives.get(place)?.run
+  $: now = $raw(runAt(TOP, turn)!)
+  $: here = nowIn(now)
+  $: examples = $raw(project.components.has(here) ? examplesOf(here) : {})
+
+  const go = (place: string, next: Next): void => {
+    const live = kept.lives.get(place)
+    if (!live) return
+    if (next.run.visits.length > live.run.visits.length) kept.steps.push(place)
+    if (place === TOP && next.run.visits.length !== live.run.visits.length) example = 'default'
+    const isSame = next.run === live.run
+    live.run = next.run
     note = next.note
+    // Drawing it again for nothing would take away what is being written.
+    if (!isSame) turn++
+    if (next.told) live.tell?.(next.told.event, next.told.value)
   }
-  const back = (): void => go({ visits: visits.slice(0, -1), note: '' })
+  const back = (): void => {
+    for (let place = kept.steps.pop(); place !== undefined; place = kept.steps.pop()) {
+      const run = runAt(place)
+      // It may not be there any more, or be a new one.
+      if (run && run.visits.length > 1) return go(place, { run: { ...run, visits: run.visits.slice(0, -1) }, note: '' })
+    }
+  }
+  const canGoBack = (..._: readonly unknown[]): boolean => kept.steps.some((place) => (runAt(place)?.visits.length ?? 0) > 1)
+
+  /** The state that an app is in, and what it hears. `given` is what who uses it gives. */
+  const shownAt = (place: string, given: Values, { props }: Fixture, tell: Tell | undefined): ShownApp => {
+    const live = kept.lives.get(place)!
+    const { run } = live
+    const shown = shownIn(run, props, given)
+    live.scope = { ...exampleData(project, run.app, examplesOf), ...shown }
+    live.tell = tell
+    // The element that hears can be the one of before.
+    const isNow = (): boolean => !kept.isDrawing && runAt(place)?.visits.length === run.visits.length
+    return {
+      component: nowIn(run), props: shown, key: `${place}#${run.visits.length}`,
+      onEvent: (event, argument) => { if (isNow()) go(place, afterEvent(project, runAt(place)!, event, argument, live.scope)) },
+      onLink: (state, params) => { if (isNow()) go(place, afterLink(project, runAt(place)!, state, params)) },
+    }
+  }
+
+  /** What is being asked for, which here has no answer of its own. */
+  let asking: readonly { place: string; ask: string; key: string }[] = $raw([])
+  const showAsking = (): void => {
+    const found = [...kept.lives].flatMap(([place, { run }]) => {
+      const { ask } = settingsOf(project, nowIn(run))
+      return ask === undefined ? [] : [{ place, ask, key: nowIn(run) }]
+    })
+    if (JSON.stringify(found) !== JSON.stringify(asking)) asking = $raw(found)
+  }
+  const end = (place: string, way: string): void => {
+    const live = kept.lives.get(place)
+    if (live) go(place, afterEvent(project, live.run, way, way === DONE ? answerTo(project, nowIn(live.run), examplesOf) : undefined, live.scope))
+  }
 
   const draw = (..._: readonly unknown[]): void => {
     const page = $self('iframe')?.contentDocument
-    if (!page?.body || !project.components.has(now.view)) return
+    if (!page?.body || !project.components.has(here)) return
     const { body } = page
-    // Each change draws the view again, so the element that hears may be the one of before.
+    // Each change draws the state again, so the element that hears may be the one of before.
     watchAway(page, () => true)
     watchMask(page)
-    const visit = visits.length
     page.head.replaceChildren(...[siteStyles, renderStyles(project)].map((css) => Object.assign(page.createElement('style'), { textContent: cssAt(css) })))
     body.style.margin = `${margin ?? 24}px`
     const fixture = examples[example] ?? examples.default
     if (!fixture) return
-    const shown = `${visits.length} ${now.view} ${example}`
-    if (kept.of !== shown) Object.assign(kept, { memory: new Map(), of: shown })
-    const drawn = renderComponent(project, now.view, {
-      props: propsOf(now, fixture), ...(fixture.slots && { slots: fixture.slots }), memory: kept.memory, onRedraw: moveFiles,
-      onEvent: (event, argument) => { if (visits.length === visit) go(afterEvent(project, visits, event, argument)) },
-      onLink: (view, params) => go(afterLink(project, visits, view, params)),
+    const shown = `${now.visits.length} ${here} ${example}`
+    if (kept.of !== shown) {
+      Object.assign(kept, { memory: new Map(), of: shown })
+      // An app that is inside starts again when somebody comes back.
+      for (const place of kept.lives.keys()) if (place !== TOP) kept.lives.delete(place)
+    }
+    const seen = new Set([TOP])
+    const top = shownAt(TOP, {}, fixture, undefined)
+    const drawn = renderComponent(project, here, {
+      props: top.props, ...(fixture.slots && { slots: fixture.slots }), memory: kept.memory, onRedraw: moveFiles, onEvent: top.onEvent, onLink: top.onLink,
+      onApp: (app, place, given, tell) => {
+        seen.add(place)
+        if (!kept.lives.has(place)) {
+          const run = startRun(project, app)
+          if (!run) return undefined
+          kept.lives.set(place, { run, scope: {}, tell })
+        }
+        const example = examplesOf(nowIn(runAt(place)!)).default
+        return shownAt(place, given, example ?? { props: {} }, tell)
+      },
     }, document.implementation.createHTMLDocument())
+    for (const place of kept.lives.keys()) if (!seen.has(place)) kept.lives.delete(place)
+    showAsking()
     moveFiles(drawn)
     // Nothing leaves the app: the other links are of the web.
     body.onclick = (event) => {
@@ -66,19 +143,24 @@
     }
     body.onsubmit = (event) => event.preventDefault()
     // The one that is being used is new too: the focus and the cursor go to it.
+    kept.isDrawing = true
     if (body.firstElementChild) takePlace(body.firstElementChild, drawn)
     else body.append(drawn)
+    kept.isDrawing = false
   }
-  $: draw(project, now, example, examples, siteStyles, margin)
+  $: draw(project, turn, example, examples, siteStyles, margin)
 </script>
 
 <div class="canvas trying">
   <div class="try-bar" role="group" aria-label="Trying the app">
-    <button type="button" class="action" :disabled="visits.length < 2" @click="back()">‹ Back</button>
-    <strong aria-live="polite">{{ now.view }}</strong>
+    <button type="button" class="action" :disabled="!canGoBack(turn)" @click="back()">‹ Back</button>
+    <strong aria-live="polite">{{ now.visits.at(-1).view }}</strong>
     <label :if="Object.keys(examples).length > 1" class="field">Example
-      <PickOne :now="example" label="Example of the view" :options="picks(Object.keys(examples))" @pick="example = $event.detail" />
+      <PickOne :now="example" label="Example of the state" :options="picks(Object.keys(examples))" @pick="example = $event.detail" />
     </label>
+    <span :each="it in asking" :key="`${it.place} ${it.key}`" class="asked" role="group" :aria-label="`It asks for ${it.ask}`">asks for {{ it.ask }}
+      <button type="button" class="action" @click="end(it.place, DONE)">Done</button><button type="button" class="action" @click="end(it.place, FAILED)">Failed</button>
+    </span>
     <span class="try-note" role="status">{{ note }}</span>
     <button type="button" class="action primary" @click="$emit('close')">Stop</button>
   </div>

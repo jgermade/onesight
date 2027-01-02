@@ -215,6 +215,16 @@ impl Session<'_> {
         self.save_setting(project, EXPORTS, "export", value.as_deref())
     }
 
+    /// Says which app is exported. `None` leaves it to be the only one that no other has inside.
+    pub fn choose_app(&mut self, app: Option<&str>) -> Outcome {
+        let project = load_project(self.directory)?;
+        if let Some(app) = app.filter(|app| !project.apps.contains_key(*app)) {
+            return refuse(Reason::Missing, &project, format!("There is no app \"{app}\"."));
+        }
+        let value = app.map(|app| Value::from(app).to_string());
+        self.save_setting(project, EXPORTS, "app", value.as_deref())
+    }
+
     /// Writes one key of `onesight.json`, or takes it away. The rest of the file stays as it is. `step` is its name in the history.
     pub fn save_setting(&mut self, project: ProjectSource, step: &str, key: &str, value: Option<&str>) -> Outcome {
         let text = read_optional(&self.directory.join(SETTINGS)).ok().flatten();

@@ -5,7 +5,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::apps::{add_state, fill_state_params, prune_state, set_app, set_first, set_state, state_of};
+use crate::apps::{Act, App, State, add_state, fill_state_params, print_app, prune_state, set_app, set_first, set_state, state_key, state_of};
 use crate::ast::{Attribute, AttributeValue, ElementNode, Node, TextNode, VOID_ELEMENTS};
 use crate::css::{is_one_declaration, width_limit};
 use crate::diagnostics::FormatError;
@@ -13,14 +13,14 @@ use crate::expression::{EventArgument, is_camel_case, parse_condition, parse_han
 use crate::json::print_json;
 use crate::parser::{is_attribute_name, parse};
 use crate::project::{ComponentSource, Edit, ProjectSource, diff_projects};
-use crate::rename::uses_component;
+use crate::rename::{rename_component_in, uses_component};
 use crate::serializer::{print_attribute, print_open_tag, serialize};
 use crate::stylesheet::{Block, CssError, CssNode, Kind, Stylesheet};
 use crate::text::{collapse, is_space, run, trim};
 use crate::tree::{
     NodePath, TreeError, element_at, element_at_mut, indexed_children, insert_at, move_node, node_at, print_node_path, remove_at, require_content,
 };
-use crate::types::{Literal, Prop, Type, interface_ranges, parse_memory, parse_props, print_prop};
+use crate::types::{Literal, Prop, Type, interface_ranges, parse_memory, parse_props, print_prop, print_type};
 use crate::validate::{ProjectDiagnostic, RESERVED_VIEWS, is_component_name, is_view_name, validate_project};
 use crate::views::{fill_params, prune_view, set_start, set_view};
 
@@ -48,6 +48,11 @@ pub enum Operation {
     },
     /// Creates an app, without any state yet.
     CreateApp,
+    /// Makes an app of a component, with its name. What it has is the first state, called `main` if nothing else is said:
+    /// its props are what the app needs, and its events what it tells.
+    TurnIntoApp {
+        state: Option<String>,
+    },
     /// Changes what the app has: `needs`, `keeps`, `asks`, `tells` and `start`. `null` takes one away.
     SetApp {
         settings: Map<String, Value>,
@@ -173,6 +178,7 @@ impl Operation {
         match self {
             Self::Create { .. } => "create",
             Self::CreateApp => "createApp",
+            Self::TurnIntoApp { .. } => "turnIntoApp",
             Self::SetApp { .. } => "setApp",
             Self::SetState { .. } => "setState",
             Self::Insert { .. } => "insert",
@@ -297,6 +303,10 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
     if matches!(operation, Operation::CreateApp | Operation::SetApp { .. }) {
         return change_app(project, name, operation);
     }
+    if let Operation::TurnIntoApp { state } = operation {
+        *project = turn_into_app(project, name, state.as_deref().unwrap_or("main"))?;
+        return Ok(());
+    }
     let of_app = state_of(name).filter(|(app, _)| project.apps.contains_key(*app));
     if let Some((app, state)) = of_app
         && change_state(project, name, app, state, operation)?
@@ -377,6 +387,78 @@ fn change_app(project: &mut ProjectSource, name: &str, operation: &Operation) ->
     }
     project.apps.insert(name.into(), "{}\n".into());
     Ok(())
+}
+
+/// An app with the name of a component, which is its first state. One that remembers something stays as a component inside of it:
+/// a state does not remember, and starts again each time.
+fn turn_into_app(project: &ProjectSource, name: &str, state: &str) -> Result<ProjectSource, Problem> {
+    let (Some(source), None) = (project.components.get(name), state_of(name)) else { return fail(format!("There is no component \"{name}\".")) };
+    if !project.views.is_empty() || project.components.values().any(|source| is_view(&source.html) && source.html.contains("view=")) {
+        return fail("This design has views. Turn them into an app first, with: onesight <components directory> --to-apps");
+    }
+    if !is_view_name(state) || state == name {
+        return fail(format!("\"{state}\" must be kebab-case, as form, and not the name of the app."));
+    }
+    let analysis = validate_project(project);
+    let Some(signature) = analysis.signatures.get(name) else { return fail(format!("\"{name}\" has errors. Correct them first.")) };
+    if !signature.slots.is_empty() {
+        return fail(format!("Others go inside \"{name}\", and nothing goes inside of an app from outside."));
+    }
+    let is_user = |user: &&String| state_of(user).is_none() && *user != name && uses_component(&project.components[*user], name);
+    if let Some(user) = project.components.keys().find(is_user) {
+        return fail(format!("\"{user}\" uses it, and a component does not have apps inside. It can have a slot, and the state puts the app there."));
+    }
+
+    let mut app = App { start: Some(state.into()), ..App::default() };
+    for prop in signature.props.values() {
+        let key = if prop.optional && prop.default.is_none() { format!("{}?", prop.name) } else { prop.name.clone() };
+        app.needs.insert(key, format!("{}{}", print_type(&prop.kind), print_default(prop.default.as_ref())));
+    }
+    let mut first = State::default();
+    for (event, argument) in &signature.events {
+        app.tells.insert(event.clone(), argument.as_ref().map(|argument| print_type(&argument.kind)));
+        let value = argument.as_ref().map(|_| json!("$value"));
+        first.on.insert(event.clone(), Act { tell: Some(event.clone()), value, ..Act::default() });
+    }
+    app.states.insert(state.into(), first);
+
+    let mut result = project.clone();
+    result.components.shift_remove(name);
+    let as_state = |html: &str| {
+        update_root(html, |root| {
+            if let Some(attribute) = root.attributes.iter_mut().find(|attribute| attribute.name == "component") {
+                "state".clone_into(&mut attribute.name);
+                attribute.value = AttributeValue::Static { value: state.into() };
+                attribute.raw = None;
+            }
+            Ok(())
+        })
+    };
+    if signature.remembers.is_empty() {
+        result.components.insert(state_key(name, state), ComponentSource { html: as_state(&source.html)?, ..source.clone() });
+    } else {
+        let inner = format!("{name}-{state}");
+        if project.components.contains_key(&inner) || project.apps.contains_key(&inner) {
+            return fail(format!("\"{name}\" remembers something, so it would be \"{inner}\" inside of the app, and there is already one."));
+        }
+        let given: String = signature.props.keys().map(|prop| format!(" {prop}=\"{{{prop}}}\"")).collect();
+        let heard: String =
+            signature.events.iter().map(|(event, argument)| format!(" on-{event}=\"{event}({})\"", if argument.is_some() { "$value" } else { "" })).collect();
+        let html = update_root(&source.html, |root| {
+            root.attributes.retain(|attribute| attribute.name != "remembers");
+            root.children.clear();
+            Ok(insert_at(root, &[], 0, parse(&format!("<{inner}{given}{heard}></{inner}>"))?, "")?)
+        })?;
+        let fixtures = update_fixtures(&source.fixtures, |cases| {
+            for case in cases.values_mut().filter_map(Value::as_object_mut) {
+                case.shift_remove("remembers");
+            }
+        })?;
+        result.components.insert(state_key(name, state), ComponentSource { html: as_state(&html)?, css: String::new(), fixtures, code: String::new() });
+        result.components.insert(inner.clone(), rename_component_in(source, name, &inner));
+    }
+    result.apps.insert(name.into(), print_app(&app));
+    Ok(result)
 }
 
 /// Whether the operation is one of a state. The others are the ones of any component.
@@ -482,6 +564,7 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
         }
         Operation::Create { .. }
         | Operation::CreateApp
+        | Operation::TurnIntoApp { .. }
         | Operation::SetApp { .. }
         | Operation::SetState { .. }
         | Operation::CopyProps { .. }

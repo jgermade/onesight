@@ -145,7 +145,7 @@ Apps has two views: **Hierarchy**, with all the apps of the project, and **State
 |---|---|---|
 | 16a. Components that remember (done) | `remembers` and masks, in the format, the canvas and every exporter | The header of `igermade` opens its menu, and no page says it |
 | 16b. Apps in the core (done) | The format, its checks, the operations, and turning a project of today with a command | The site of 1sight is turned and its web comes out the same. `igermade` is made again from its web, and looks the same |
-| 16c. The editor | Opening a design with apps, turning one, the files of several apps in one project, the catalogs, the hierarchy, the map of each app, going into the ones inside, and "Try" | A checkout of six states is made and tried without writing a file |
+| 16c. The editor (done) | Opening a design with apps, turning one, the files of several apps in one project, the catalogs, the hierarchy, the map of each app, going into the ones inside, and "Try" | A checkout of six states is made and tried without writing a file |
 | 16d. Applications | The machine of each app in Vue, React and Svelte, without dependencies | The checkout works alone, and inside a dialog, in the three |
 | 16e. Webs | The same in Astro. A state with an address is a page; an app inside of a page runs in the browser | The form of `igermade` is an app in its web |
 | 17a. Data | The phase, and the origins that are not an API | A cart is kept between two apps |
@@ -153,7 +153,7 @@ Apps has two views: **Hierarchy**, with all the apps of the project, and **State
 | 17c. API that is written to | What 14b says, as an origin | The order has no code |
 | 17d. Preview | The frame apart, the real data, the code, and what has happened. It takes the place of 13d | The shop and the form of `igermade` are used whole without publishing, and nothing is sent without choosing it |
 
-The test web, phase 15, goes with them: the shop starts in 16c and gets an API in 17b.
+The test web, phase 15, goes with them: the shop starts after 16c, which was made without it, and gets an API in 17b.
 
 ```mermaid
 gantt
@@ -165,7 +165,7 @@ gantt
     section Components and apps
     Components that remember       :done, a, 2027-01-02, 1d
     Apps in the core               :done, b, after a z, 1d
-    The editor                     :c, after b, 8d
+    The editor                     :done, c, after b, 8d
     Applications                   :d, after b, 6d
     Webs                           :e, after d, 6d
     section Data
@@ -183,7 +183,7 @@ The days are indicative. The form of `igermade` (13b) does not wait: it works wi
 | Question | Before | Proposal |
 |---|---|---|
 | What happens with two apps of today in one project | Confirmed for 16b | They share the catalogs. Two components with the same name and different content keep both, and one changes its name |
-| Whether a dialog is a state of the app that opens it | 16c | Yes: a state that is seen over the one before |
+| Whether a dialog is a state of the app that opens it | 16d. 16c shows each state alone | Yes: a state that is seen over the one before |
 | Whether an app starts again when somebody comes back to it | 16d | Yes, unless whoever uses it keeps it. A form that loses what was written is the case to try |
 
 ## Risks

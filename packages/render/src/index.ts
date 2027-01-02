@@ -29,7 +29,23 @@ export interface RenderOptions {
   /** Called for every text at any depth that shows a value of the props, with its place in them. */
   readonly onValue?: (text: Text, place: DataPath) => void
   /** Called when the user follows a link to a view, at any depth, instead of what the browser does. */
-  readonly onLink?: (view: string, params: Readonly<Record<string, unknown>>) => void
+  readonly onLink?: OnLink
+  /**
+   * An app that is inside is drawn as its first state. Who knows in which one it is now says which component that is, and hears it.
+   * `key` is where the app is, and `tell` is for what uses it.
+   */
+  readonly onApp?: (app: string, key: string, props: Readonly<Record<string, unknown>>, tell: (event: string, argument: unknown) => void) => ShownApp | undefined
+}
+type OnLink = (view: string, params: Readonly<Record<string, unknown>>) => void
+
+/** The state that an app is in. */
+export interface ShownApp {
+  readonly component: string
+  readonly props: Readonly<Record<string, unknown>>
+  /** What is inside of it only goes on remembering with the same one. */
+  readonly key: string
+  readonly onEvent: (event: string, argument: unknown) => void
+  readonly onLink: OnLink
 }
 
 /** By the place of each component, which is the same in each drawing. */
@@ -55,6 +71,7 @@ interface Frame {
   readonly memory: ReadonlyMap<string, unknown>
   readonly remember: (changes: ReadonlyMap<string, unknown>) => void
   readonly onNode?: RenderOptions['onNode']
+  readonly onLink?: OnLink | undefined
 }
 
 const HTML = 'http://www.w3.org/1999/xhtml'
@@ -71,20 +88,20 @@ export function renderStyles(project: CompiledProject): string {
 export function renderComponent(
   project: CompiledProject,
   name: string,
-  { props, slots = {}, remembers, memory = new Map(), onEvent = () => {}, onNode, onValue, onLink, onRedraw }: RenderOptions,
+  { props, slots = {}, remembers, memory = new Map(), onEvent = () => {}, onNode, onValue, onLink, onApp, onRedraw }: RenderOptions,
   document: Document,
 ): Element {
   const model = componentOf(project, name)
   watchAway(document)
   watchMask(document)
-  const none = { component: undefined, scope: new Map(), items: new Map(), places: new Map(), slots: new Map(), emit: () => {}, key: '', row: '', memory: new Map(), remember: () => {} }
+  const none = { component: undefined, scope: new Map(), items: new Map(), places: new Map(), slots: new Map(), emit: () => {}, key: '', row: '', memory: new Map(), remember: () => {}, onLink }
   const content = Object.entries(slots).map(([slot, html]) => {
     const nodes = compileStatic(html)
     return [slot, (namespace: string) => renderer.nodes(nodes, none, namespace)] as const
   })
-  const renderer = new Renderer(project, document, memory, onValue, onLink, onRedraw)
+  const renderer = new Renderer(project, document, memory, onValue, onApp, onRedraw)
   const places = new Map(model.props.map(({ name }) => [name, [name]]))
-  const drawn = renderer.component(model, props, places, new Map(content), onEvent, HTML, '', remembers, onNode)
+  const drawn = renderer.component(model, props, places, new Map(content), onEvent, HTML, '', onLink, remembers, onNode)
   renderer.forgetOthers()
   return drawn
 }
@@ -98,7 +115,7 @@ function componentOf(project: CompiledProject, name: string): ComponentModel {
 class Renderer {
   constructor(
     private readonly project: CompiledProject, private readonly document: Document, private readonly memory: Memory,
-    private readonly onValue: RenderOptions['onValue'], private readonly onLink: RenderOptions['onLink'],
+    private readonly onValue: RenderOptions['onValue'], private readonly onApp: RenderOptions['onApp'],
     private readonly onRedraw: RenderOptions['onRedraw'],
   ) {}
 
@@ -122,6 +139,7 @@ class Renderer {
     emit: Frame['emit'],
     namespace: string,
     key: string,
+    onLink: OnLink | undefined,
     start?: RenderOptions['remembers'],
     onNode?: RenderOptions['onNode'],
   ): Element {
@@ -129,7 +147,7 @@ class Renderer {
     this.drawn.get(this.drawing.at(-1) ?? '')?.add(key)
     const draw = (): Element => {
       const scope = new Map([...model.props.map((prop) => [prop.name, props[prop.name] ?? prop.default] as const), ...memory])
-      const frame: Frame = { component: model.name, scope, items: new Map(), places, slots, emit, key, row: '', memory, remember, ...(onNode && { onNode }) }
+      const frame: Frame = { component: model.name, scope, items: new Map(), places, slots, emit, key, row: '', memory, remember, onLink, ...(onNode && { onNode }) }
       this.drawn.set(key, new Set())
       this.drawing.push(key)
       const root = model.root.kind === 'instance' ? this.instance(model.root, frame, namespace) : this.element(model.root, frame, namespace)
@@ -225,7 +243,10 @@ class Renderer {
       if (handler) act(handler, frame, () => argument)
     }
     const key = `${frame.key}/${node.at.join('.')}${frame.row}`
-    return this.component(componentOf(this.project, node.component), props, places, new Map(slots), emit, namespace, key)
+    const model = componentOf(this.project, node.component)
+    const shown = model.isApp ? this.onApp?.(model.name, key, props, emit) : undefined
+    if (shown) return this.component(componentOf(this.project, shown.component), shown.props, new Map(), new Map(), shown.onEvent, namespace, shown.key, shown.onLink)
+    return this.component(model, props, places, new Map(slots), emit, namespace, key, frame.onLink)
   }
 
   private element(node: ModelElement, frame: Frame, parentNamespace: string): Element {
@@ -241,18 +262,17 @@ class Renderer {
       const isMasked = mask !== undefined && name === 'value' && value.kind === 'expression'
       setAttribute(element, name, isMasked ? masked(given as string | undefined, mask) : given, value.kind)
     }
-    if (node.link) this.link(element, node.link, frame.scope)
+    if (node.link) this.link(element, node.link, frame)
     for (const handler of node.handlers) this.listen(element, handler, frame)
     const away = node.handlers.map(({ on }) => on).filter((on) => on === 'escape' || on === 'outside')
     if (away.length > 0) element.setAttribute('data-onesight-hears', away.join(' '))
     return element
   }
 
-  private link(element: Element, { view, params, address }: ModelLink, scope: Scope): void {
+  private link(element: Element, { view, params, address }: ModelLink, { scope, onLink }: Frame): void {
     if (address.some((part) => typeof part !== 'string')) {
       element.setAttribute('href', address.map((part) => (typeof part === 'string' ? part : encodeURIComponent(String(read(part, scope))))).join(''))
     }
-    const { onLink } = this
     if (!onLink) return
     element.addEventListener('click', (event) => {
       event.preventDefault()

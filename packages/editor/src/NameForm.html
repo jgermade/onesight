@@ -1,9 +1,9 @@
-<!-- `suggestions` are for who starts from nothing, and `layouts` are the components that a view can be in. With a `brand`, a component can be for all of its apps. -->
-<script :setup="{ kind, suggestions, layouts, brand }: { kind: 'component' | 'view'; suggestions?: readonly string[]; layouts?: readonly string[]; brand?: string }" lang="ts">
+<!-- `suggestions` are for who starts from nothing, and `layouts` are the components that a state can be in. With a `brand`, a component can be for all of its apps. -->
+<script :setup="{ kind, suggestions, layouts, brand }: { kind: 'component' | 'state' | 'app'; suggestions?: readonly string[]; layouts?: readonly string[]; brand?: string }" lang="ts">
   const PickOne = await import('./PickOne.html')
   const { picks } = await import('./choices')
-  const { componentName, viewName } = await import('./names')
-  const nameOf = (text: string): string => (kind === 'view' ? viewName(text) : componentName(text))
+  const { componentName, stateName } = await import('./names')
+  const nameOf = (text: string): string => (kind === 'component' ? componentName(text) : stateName(text))
   let typed = ''
   let layout = ''
   let isForBrand = false
@@ -18,9 +18,10 @@
 </script>
 
 <form class="new" :aria-label="`New ${kind}`" @submit.prevent="create(name)">
-  <input :value="typed" aria-label="Name" :placeholder="kind === 'view' ? 'Users, sign in…' : 'Hero, price card…'" autocomplete="off" spellcheck="false" @input="typed = $event.target.value">
+  <input :value="typed" aria-label="Name" :placeholder="kind === 'state' ? 'Users, sign in…' : kind === 'app' ? 'Web, check out…' : 'Hero, price card…'" autocomplete="off" spellcheck="false" @input="typed = $event.target.value">
   <button type="submit">Create</button>
   <small :if="name !== '' && name !== typed.trim()">It will be “{{ name }}”.</small>
+  <small :if="kind === 'app' && name !== '' && !name.includes('-')">To go inside of another app, its name needs a hyphen.</small>
   <label :if="layouts && layouts.length > 0" class="layout">
     Inside
     <PickOne :now="layout" :options="[{ value: '', label: 'Nothing' }, ...picks(layouts)]" @pick="layout = $event.detail" />

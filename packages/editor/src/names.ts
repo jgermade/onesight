@@ -4,10 +4,10 @@ export function componentName(typed: string): string {
   return words === '' || words.includes('-') ? words : `site-${words}`
 }
 
-/** What is typed, as the name of a view, which needs no hyphen. */
-export function viewName(typed: string): string {
+/** What is typed, as the name of a state or of an app, which needs no hyphen. */
+export function stateName(typed: string): string {
   const words = wordsOf(typed)
-  return RESERVED.has(words) ? `${words}-view` : words
+  return RESERVED.has(words) ? `${words}-page` : words
 }
 /** The names that the core does not take. */
 const RESERVED = new Set(['fragment', 'images', 'public'])

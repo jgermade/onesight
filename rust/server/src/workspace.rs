@@ -219,7 +219,7 @@ impl Session<'_> {
         if for_brand && is_new && !project.apps.is_empty() {
             return refuse(Reason::Invalid, project, "This project has apps, so its components are of the project. A brand is only how it looks.");
         }
-        let brings_apps = operations.iter().any(|operation| matches!(operation, Operation::CreateApp));
+        let brings_apps = operations.iter().any(|operation| matches!(operation, Operation::CreateApp | Operation::TurnIntoApp { .. }));
         if brings_apps && read_brand_name(self.directory).is_some() {
             return refuse(Reason::Invalid, project, "A brand has no apps: they are of each project.");
         }

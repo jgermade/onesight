@@ -1,7 +1,8 @@
 import type { CompiledProject, ElementNode, NodePath, Operation, ProjectSource, Type } from '@onesight/core'
 import { getAttribute, isAssignable, readFixtures, sourceOf } from '@onesight/core'
 import { camel, connectAttribute, everyKnown, everyText, fileOf, firstText, inside, keyOfText, kindOfType, kindOfValue, type Members, membersOf, type Place, scopeAt, shorten, type Source, textsOf, typeOfValues } from './data.js'
-import { countUses, freeName, printType, settingsOf } from './flow.js'
+import { appOf, firstOf, fixturesOf, settingsOf, stateOf } from './apps.js'
+import { countUses, freeName, parseType, printType } from './flow.js'
 
 /*
  * Where the instance of a component takes its texts from. A component that is in several pages shows other texts in
@@ -36,7 +37,7 @@ function referenceOf(props: unknown, path: Key): { file: string; key: Key } | un
 export function sectionsOf({ source, project, component }: Holder, name: string, node?: ElementNode): Section[] {
   const model = project.components.get(name)
   if (!model) return []
-  const own = readFixtures(source, name).default?.props ?? {}
+  const own = fixturesOf(source, project, name).default?.props ?? {}
   const given = readFixtures(source, component).default?.props ?? {}
   const files = new Map<string, Part[]>()
   for (const { name: prop, type, optional, default: first } of model.props) {
@@ -96,16 +97,6 @@ export function fits(value: unknown, type: Type, types: Map<string, Members>, pa
   }
 }
 
-/** The inverse of `printType`. */
-export function parseType(text: string): Type {
-  const type = text.trim()
-  if (type.endsWith('[]')) return { kind: 'array', of: parseType(type.slice(0, -2)) }
-  if (type.startsWith("'")) return { kind: 'union', values: [...type.matchAll(/'([^']*)'/g)].map(([, value]) => value!) }
-  if (type === 'string' || type === 'number' || type === 'boolean') return { kind: type }
-  if (type === 'RichText' || type === 'RichBlocks') return { kind: 'rich', holds: type === 'RichBlocks' ? 'blocks' : 'rich' }
-  return { kind: 'named', name: type }
-}
-
 /** The types that are not as they were. */
 const changedTypes = (before: Map<string, Members>, after: Map<string, Members>): Operation[] =>
   [...after].flatMap(([name, members]) => (JSON.stringify(before.get(name)) === JSON.stringify(members) ? [] : [{ op: 'setType', name, members } as const]))
@@ -132,14 +123,14 @@ function tryAt(holder: Holder, { parts }: Section, file: string, key: Key): { pa
   return found.length > 0 && found.length * 2 >= parts.length ? { parts: found, types } : undefined
 }
 
-/** The files with the texts of a view: the one of its title, or the one with its name. */
+/** The files with the texts of a state: the one of its title, or the one with its name. */
 export function filesOf({ source, project, component }: Holder): string[] {
   if (!project.components.get(component)?.isView) return []
   const { title, description } = settingsOf(project, component)
   const files = Object.keys(source.content?.files[source.content.languages[0] ?? ''] ?? {})
   const named = (name: string): string[] => files.filter((file) => file.replace(/^.*\//, '').replace(/\.\w+$/, '').replaceAll('_', '-').toLowerCase() === name)
   const said = [title, description].flatMap((words) => (typeof words === 'object' ? [words.$content.split('#')[0]!] : []))
-  return [...new Set([...said, ...named(component), ...(project.views.start === component ? named('index') : [])])]
+  return [...new Set([...said, ...named(stateOf(component)), ...(firstOf(project, appOf(component)) === stateOf(component) ? named('index') : [])])]
 }
 
 /** The texts of the site where an instance could take its own from: first the ones of its page. */

@@ -24,7 +24,7 @@ interface Drawing {
   /** How many lists it is in. */
   readonly depth: number
   readonly place: Place
-  /** The events that a view already hears. */
+  /** The events that a state already hears. */
   readonly heard: string[]
   /** The component for something that is inside, and what was drawn with one. */
   readonly partFor?: ((type: string, isRepeated: boolean) => Fitting | undefined) | undefined

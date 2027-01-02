@@ -100,13 +100,25 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
     Ok(result)
 }
 
+/// The app that is exported: the one that the settings say, or the only one that no other has inside.
+pub fn exported_app<'a>(source: &'a ProjectSource, app: Option<&str>) -> Option<&'a str> {
+    if let Some(app) = app {
+        return source.apps.get_key_value(app).map(|(name, _)| name.as_str());
+    }
+    if let [app] = free_apps(source).as_slice() { Some(app) } else { None }
+}
+
+fn free_apps(source: &ProjectSource) -> Vec<&str> {
+    let places = places_of(source);
+    source.apps.keys().filter(|name| !places.iter().any(|place| place.app == **name)).map(String::as_str).collect()
+}
+
 /// The app that is exported, as views and components, which is what the exporters know. A design without apps stays as it is.
 pub fn design_to_export(source: &ProjectSource, app: Option<&str>) -> Result<ProjectSource, String> {
     if source.apps.is_empty() {
         return Ok(source.clone());
     }
-    let places = places_of(source);
-    let free: Vec<&str> = source.apps.keys().filter(|name| !places.iter().any(|place| place.app == **name)).map(String::as_str).collect();
+    let free = free_apps(source);
     match (app, free.as_slice()) {
         (Some(app), _) => published(source, app),
         (None, [app]) => published(source, app),

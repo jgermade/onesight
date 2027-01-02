@@ -1,6 +1,6 @@
 {
   "start": "home",
-  "views": {
+  "states": {
     "home": {
       "title": { "$content": "home.yml#page.title" },
       "description": { "$content": "home.yml#page.description" }

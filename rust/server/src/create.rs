@@ -307,12 +307,12 @@ impl Plan {
     }
 
     fn design_files(&self, design: &str, code: &str) -> Vec<(String, String)> {
-        let has_views = self.kind != Kind::Components;
+        let has_app = self.kind != Kind::Components;
         let mut settings = json!({ "name": self.name });
         if self.is_new() || self.directory.join("public").is_dir() {
             settings["public"] = "../public".into();
         }
-        if has_views {
+        if has_app {
             settings["margin"] = 0.into();
         }
         if !self.languages.is_empty() {
@@ -328,25 +328,25 @@ impl Plan {
         let card = starter!["feature-card/feature-card.html", "feature-card/feature-card.css", "feature-card/feature-card.fixtures.json"];
         files.extend(card.map(|(path, text)| (format!("{design}/{path}"), text.into())));
         let tokens = include_str!("../starter/design/tokens.css");
-        if !has_views {
+        if !has_app {
             files.push((format!("{design}/tokens.css"), tokens.into()));
             return files;
         }
         files.push((format!("{design}/tokens.css"), format!("{tokens}{}", include_str!("../starter/page.css"))));
-        let views = starter![
+        let app = starter![
             "types.ts",
-            "views.json",
+            "web/web.app.json",
             "site-layout/site-layout.html",
             "site-layout/site-layout.css",
             "site-layout/site-layout.fixtures.json",
-            "home/home.html",
-            "home/home.css",
-            "home/home.fixtures.json",
-            "about/about.html",
-            "about/about.css",
-            "about/about.fixtures.json",
+            "web/home.html",
+            "web/home.css",
+            "web/home.fixtures.json",
+            "web/about.html",
+            "web/about.css",
+            "web/about.fixtures.json",
         ];
-        files.extend(views.map(|(path, text)| (format!("{design}/{path}"), text.into())));
+        files.extend(app.map(|(path, text)| (format!("{design}/{path}"), text.into())));
         // They are in English, whatever the first language is.
         let written = self.languages.iter().enumerate().filter(|(index, language)| *index == 0 || *language == "en");
         for (_, language) in written {

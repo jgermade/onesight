@@ -215,7 +215,7 @@ ul { list-style: none; }
 
 /* What a view does. */
 .view-panel { display: grid; border-bottom: 1px solid var(--line); }
-.view-panel > header { display: flex; gap: 8px; align-items: center; height: 46px; padding-left: 12px; border-bottom: 1px solid var(--line); }
+.view-panel > header { display: flex; gap: 8px; align-items: center; height: 46px; padding: 0 44px 0 12px; border-bottom: 1px solid var(--line); }
 .view-panel > header .icon { color: var(--accent); }
 .view-panel .title { display: flex; align-items: center; justify-content: space-between; }
 .view-panel .title button { padding: 2px 8px; border: 0; border-radius: 6px; background: none; color: var(--accent); font-weight: 600; }
@@ -261,7 +261,36 @@ ul { list-style: none; }
 .board iframe { left: var(--left); top: var(--top); }
 .board .thumb:not(.shown) { width: 200px; height: 120px; }
 
-/* The map of the views. */
+/* The apps, and the ones inside of each. */
+.board li > small { overflow: hidden; color: var(--muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.hierarchy { padding: 24px; }
+.hierarchy section { display: grid; gap: 10px; max-width: 620px; margin-bottom: 26px; }
+.hierarchy h2 { margin: 0; color: var(--muted); font-size: 13px; font-weight: 500; }
+.hierarchy ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.app-line { position: relative; display: grid; grid-template-columns: 120px minmax(0, 1fr) auto; gap: 14px; align-items: center; margin-left: calc(var(--depth) * 40px); padding: 8px 12px 8px 8px; border-radius: 12px; background: var(--panel); box-shadow: var(--lift); }
+.app-line:not([style='--depth: 0'])::before { position: absolute; top: -11px; left: -22px; width: 16px; height: calc(50% + 11px); border: solid var(--dot); border-width: 0 0 2px 2px; border-radius: 0 0 0 8px; content: ''; }
+.app-line.chosen { box-shadow: 0 0 0 2px var(--accent), var(--lift); }
+.app-line .thumb { height: 72px; }
+.app-name { display: grid; gap: 2px; padding: 0; border: 0; background: none; text-align: start; }
+.app-name .name { font-weight: 600; }
+.app-name .icon, .apps-tree .icon, .inside-row .icon { width: 13px; height: 13px; margin-right: 5px; color: var(--accent); vertical-align: -2px; }
+.app-name small { color: var(--muted); }
+.apps-tree { display: grid; margin: 0 0 12px; padding: 0; list-style: none; }
+.apps-tree li { position: relative; padding-left: calc(var(--depth) * 14px); }
+.apps-tree .component { display: flex; gap: 6px; align-items: baseline; width: 100%; padding: 6px 8px; border: 0; border-radius: 7px; background: none; text-align: start; }
+.apps-tree .component:hover { background: var(--surface); }
+.apps-tree .component[aria-current='true'] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.apps-tree small { overflow: hidden; color: var(--muted); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
+.apps-tree .tools { position: absolute; top: 3px; right: 4px; }
+.map-card .inside-row { flex: 1; overflow: hidden; padding: 0; border: 0; background: none; text-align: start; text-overflow: ellipsis; white-space: nowrap; }
+.map-card .inside-row:is(:hover, :focus-visible) { color: var(--accent); }
+.asked { display: flex; gap: 6px; align-items: center; color: var(--muted); white-space: nowrap; }
+.app-panel .memory .given { grid-column: 1 / -1; width: 100%; }
+.app-panel fieldset { margin: 0; padding: 0; border: 0; }
+.uses ul { display: grid; gap: 2px; margin: 0 0 8px; padding: 0; list-style: none; }
+.uses .more, .app-panel .hint .more { padding: 0; border: 0; background: none; color: var(--accent); }
+
+/* The map of the states. */
 .map { position: relative; }
 .map-area { position: relative; min-width: 100%; min-height: 100%; }
 .arrows { position: absolute; inset: 0; overflow: visible; pointer-events: none; }

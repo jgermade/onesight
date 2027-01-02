@@ -1,78 +1,103 @@
-<!-- What an event of a view does. What is chosen is saved when it has everything that it needs. -->
-<script :setup="{ project, view, event, wanted }: Props" lang="ts">
-  import type { CompiledProject, Prop, ViewAction } from '@onesight/core'
+<!-- What an event of a state does, or one of the ends of what it asks for. What is chosen is saved when it has everything that it needs. -->
+<script :setup="{ project, view, event, wanted, ask }: Props" lang="ts">
+  import type { AppAct, CompiledProject } from '@onesight/core'
+  import type { ActField } from './apps'
 
   interface Props {
     project: CompiledProject
+    /** The state, with its app. */
     view: string
     event: string
     /** One that was started in the map, and needs something. */
-    wanted: ViewAction | undefined
+    wanted: AppAct | undefined
+    /** What the state is going to ask for, if it does not say it yet. */
+    ask?: string | undefined
   }
 
   const PickOne = await import('./PickOne.html')
-  const { EVENT_VALUE, firstValue, goTo, missingIn, paramsOf, settingsOf, takesValue, valueOf } = await import('./flow')
+  const { firstValue, valueOf } = await import('./flow')
+  const { actOf, appOf, argumentOf, changeable, doesOf, fieldsOf, goTo, labelOf, missingIn, pathsFor, settingsOf, statesOf, takesValue, tellIt, tidy, withField } = await import('./apps')
+  const { VALUE } = await import('./type-text')
 
-  let draft: ViewAction | undefined
-  $: saved = $raw(settingsOf(project, view).on?.[event])
+  let draft: AppAct | undefined
+  $: saved = $raw(actOf(settingsOf(project, view), event))
   /** What is started and not saved is over when something is saved. */
   const forget = (..._: readonly unknown[]): void => { draft = undefined }
   $: forget(JSON.stringify(saved ?? null))
-  $: action = $raw(draft ?? wanted ?? saved)
-  $: argument = $raw(project.components.get(view)?.events.get(event))
-  $: views = $raw([...project.components.values()].filter((model) => model.isView).map(({ name }) => name).sort())
-  const stateOf = (from: CompiledProject): Prop[] => {
-    const names = Object.keys(settingsOf(from, view).state ?? {})
-    // A yes or no that is still data begins to be state when an event changes it.
-    const isGiven = (name: string): boolean => settingsOf(from, view).params?.includes(name) ?? false
-    return from.components.get(view)?.props.filter(({ name, type }) => names.includes(name) || (type.kind === 'boolean' && !isGiven(name))) ?? []
-  }
-  $: state = $raw(stateOf(project))
-  $: chosen = !action ? '' : 'go' in action ? `go ${action.go}` : 'toggle' in action ? `toggle ${action.toggle}` : `set ${action.set}`
-  /** What the action gives a value to. */
-  $: fields = $raw(!action || 'toggle' in action ? [] : 'go' in action ? paramsOf(project, action.go) : state.filter(({ name }) => name === (action as { set: string }).set))
+  $: act = $raw(draft ?? wanted ?? saved)
+  $: argument = $raw(argumentOf(project, view, event, ask))
+  $: label = labelOf(event)
+  $: app = appOf(view)
+  $: canChange = $raw(changeable(project, view))
+  const keptIn = (one: AppAct | undefined): string[] => Object.keys(one?.keep ?? {})
+  $: chosen = !act ? '' : act.go !== undefined ? `go ${act.go}` : act.tell !== undefined ? `tell ${act.tell}` : act.toggle !== undefined ? `toggle ${act.toggle}` : `keep ${keptIn(act)[0]}`
+  $: fields = $raw(act ? fieldsOf(project, view, act) : [])
   $: offered = $raw([
     { value: '', label: 'Your code' },
-    ...views.map((name) => ({ value: `go ${name}`, label: name, icon: 'structure' as const, group: 'Go to' })),
-    ...state.filter(({ type }) => type.kind === 'boolean').map(({ name }) => ({ value: `toggle ${name}`, label: name, detail: 'yes or no', group: 'Change' })),
-    ...state.map(({ name }) => ({ value: `set ${name}`, label: name, detail: 'a value', group: 'Change' })),
+    ...statesOf(project, app).map((name) => ({ value: `go ${name}`, label: name, icon: 'structure' as const, group: 'Go to' })),
+    ...Object.keys(doesOf(project, app).tells ?? {}).map((name) => ({ value: `tell ${name}`, label: name, detail: 'who uses the app hears it', group: 'Tell' })),
+    ...canChange.filter(({ type }) => type.kind === 'boolean').map(({ name }) => ({ value: `toggle ${name}`, label: name, detail: 'yes or no', group: 'Change' })),
+    ...canChange.map(({ name }) => ({ value: `keep ${name}`, label: name, detail: 'a value', group: 'Keep' })),
   ])
-  const now = (name: string): unknown => (!action || 'toggle' in action ? undefined : 'go' in action ? action.with?.[name] : action.to)
+  /** What can be kept besides what it does. */
+  $: more = $raw(!act || act.toggle !== undefined ? [] : canChange.filter(({ name }) => !keptIn(act).includes(name)))
 
-  const save = (next: ViewAction | undefined): void => {
-    draft = next && $raw(next)
-    if (!next || missingIn(project, next).length === 0) $emit('change', next)
+  const save = (next: AppAct | undefined): void => {
+    draft = next && $raw(tidy(next))
+    if (!next || missingIn(project, view, next).length === 0) $emit('change', next && tidy(next))
+  }
+  /** What comes with the event, if it is of the type. What has no plain value is chosen after. */
+  const firstFor = (name: string): unknown => {
+    const prop = canChange.find((other) => other.name === name)!
+    return takesValue(prop, argument) ? VALUE : firstValue(prop.type)
   }
   const choose = (value: string): void => {
     const [kind, name] = value.split(' ')
     if (kind === '' || name === undefined) return save(undefined)
-    if (kind === 'go') return save(goTo(project, name, argument))
     if (kind === 'toggle') return save({ toggle: name })
-    const prop = state.find((other) => other.name === name)!
-    save({ set: name, to: takesValue(prop, argument) ? EVENT_VALUE : firstValue(prop.type) ?? '' })
+    if (kind === 'keep') return save({ keep: { [name]: firstFor(name) } })
+    // What it keeps is still kept on the way to another place.
+    const isMoving = act?.go !== undefined || act?.tell !== undefined
+    save({ ...(kind === 'go' ? goTo(project, view, name, argument) : tellIt(project, view, name, argument)), ...(isMoving && act?.keep && { keep: act.keep }) })
   }
-  const give = (prop: Prop, typed: string): void => {
-    if (!action || 'toggle' in action) return
-    const value = typed === EVENT_VALUE && takesValue(prop, argument) ? typed : valueOf(prop.type, typed)
-    if ('go' in action) {
-      const { [prop.name]: _, ...others } = action.with ?? {}
-      const isGiven = value !== undefined && !(value === '' && prop.optional)
-      save({ go: action.go, with: { ...others, ...(isGiven && { [prop.name]: value }) } })
-    } else if (value !== undefined) {
-      save({ set: action.set, to: value })
-    }
+  const keepToo = (name: string): void => save({ ...act, keep: { ...act?.keep, [name]: firstFor(name) } })
+  const leave = ({ prop }: ActField): void => {
+    const { [prop.name]: _, ...keep } = act?.keep ?? {}
+    save({ ...act, keep })
+  }
+  const canLeave = ({ place }: ActField): boolean => place === 'keep' && (act?.go !== undefined || act?.tell !== undefined || keptIn(act).length > 1)
+  /** What it can be without writing it. */
+  const offersFor = ({ prop }: ActField): string[] => [...takesValue(prop, argument) ? [VALUE] : [], ...pathsFor(project, view, prop)]
+  const isPlain = ({ prop }: ActField): boolean => firstValue(prop.type) !== undefined
+  const shown = (now: unknown): string => (now === undefined ? '' : typeof now === 'object' ? JSON.stringify(now) : String(now))
+  const optionsFor = (field: ActField) => {
+    const all = offersFor(field)
+    const now = shown(field.now)
+    return [{ value: '', label: all.length > 0 ? 'Choose one' : 'Nothing of its type', isDisabled: field.place !== 'with' || !field.prop.optional },
+      ...[...new Set([...all, ...now === '' ? [] : [now]])].map((value) => ({ value, label: value === VALUE ? `What ${label} gives` : value }))]
+  }
+  const give = (field: ActField, typed: string): void => {
+    if (!act) return
+    const isOffered = offersFor(field).includes(typed)
+    const value = isOffered ? typed : typed === '' && field.prop.optional ? undefined : valueOf(field.prop.type, typed)
+    save(withField(act, field, value))
   }
 </script>
 
 <div class="action-field">
-  <label class="value"><span>{{ event }}</span>
-    <PickOne :now="chosen" :label="`What ${event} does`" :options="offered" @pick="choose($event.detail)" />
+  <label class="value"><span>{{ label }}</span>
+    <PickOne :now="chosen" :label="`What ${label} does`" :options="offered" @pick="choose($event.detail)" />
   </label>
-  <label :each="prop in fields" :key="prop.name" class="value given" :class="{ missing: now(prop.name) === undefined && !prop.optional }"><span>{{ prop.name }}</span>
+  <div :each="field in fields" :key="`${field.place} ${field.prop.name}`" class="value given" :class="{ missing: field.now === undefined && !(field.place === 'with' && field.prop.optional) }"><span>{{ field.place === 'keep' ? `keeps ${field.prop.name}` : field.place === 'value' ? 'with' : field.prop.name }}</span>
     <input
-      :value="now(prop.name) === undefined ? '' : String(now(prop.name))" :aria-label="`${prop.name} for ${event}`" autocomplete="off" spellcheck="false"
-      :placeholder="takesValue(prop, argument) ? EVENT_VALUE : prop.type.kind" @change="give(prop, $event.target.value)"
+      :if="isPlain(field)" :value="shown(field.now)" :aria-label="`${field.prop.name} for ${label}`" autocomplete="off" spellcheck="false"
+      :placeholder="offersFor(field)[0] ?? field.prop.type.kind" @change="give(field, $event.target.value)"
     >
+    <PickOne :else :now="shown(field.now)" :label="`${field.prop.name} for ${label}`" :options="optionsFor(field)" @pick="give(field, $event.detail)" />
+    <button :if="canLeave(field)" type="button" class="remove" :aria-label="`Do not keep ${field.prop.name}`" title="Do not keep it" @click="leave(field)">×</button>
+  </div>
+  <label :if="more.length > 0" class="value given"><span>and keeps</span>
+    <PickOne now="" :label="`What ${label} keeps too`" :options="[{ value: '', label: 'Nothing more' }, ...more.map(({ name }) => ({ value: name }))]" @pick="$event.detail && keepToo($event.detail)" />
   </label>
-  <p :if="fields.some((prop) => takesValue(prop, argument))" class="hint">$value is what the event tells.</p>
+  <p :if="fields.some((field) => isPlain(field) && offersFor(field).length > 0)" class="hint">It can be written, or be {{ [...new Set(fields.filter(isPlain).flatMap(offersFor))].slice(0, 4).join(', ') }}.</p>
 </div>

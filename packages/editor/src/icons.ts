@@ -38,6 +38,7 @@ export const ICONS = {
   chartLine: 'M2 11.5 6 6.5l3 3 5-6.5',
   chartBars: 'M2.5 8.5h2.5v5H2.5zM6.8 3h2.5v10.5H6.8zM11 6h2.5v7.5H11z',
   chartRing: 'M8 2a6 6 0 1 1-5.7 7.9M2.1 7A6 6 0 0 1 5 2.8',
+  app: 'M2.5 2.5h11a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zM1.5 6h13M4 4.3h.01M6 4.3h.01',
   component: 'M8 1.8 14.2 8 8 14.2 1.8 8z',
   nestable: 'M8 1.8 14.2 8 8 14.2 1.8 8zM8 5.6v4.8M5.6 8h4.8',
   collapse: 'M2.5 2.5h11v11h-11zM6 2.5v11M11 6 9 8l2 2',
@@ -70,8 +71,8 @@ const TAGS: Readonly<Record<string, IconName>> = {
 }
 export const iconOfTag = (tag: string): IconName => (tag.includes('-') ? 'component' : TAGS[tag] ?? 'box')
 
-/** `isNestable` is whether other elements go inside it, if it is a component. */
-export function iconOfRow({ kind, name }: Pick<Row, 'kind' | 'name'>, isNestable = false): IconName {
+/** `isNestable` is whether other elements go inside it, if it is a component. It can be an app too. */
+export function iconOfRow({ kind, name }: Pick<Row, 'kind' | 'name'>, isNestable = false, isApp = false): IconName {
   if (kind === 'element') return iconOfTag(name)
-  return kind === 'instance' ? (isNestable ? 'nestable' : 'component') : kind
+  return kind === 'instance' ? (isApp ? 'app' : isNestable ? 'nestable' : 'component') : kind
 }

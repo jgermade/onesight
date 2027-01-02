@@ -21,6 +21,8 @@ interface State {
   readonly values: readonly DesignValue[]
   readonly brand: Brand | null
   readonly self: Self
+  /** The app that is exported, if it is known. */
+  readonly app: string | null
 }
 
 /** What is open in this window. */
@@ -255,6 +257,15 @@ export function useProject() {
     return send('api/export', () => change)
   }
 
+  /** Says which app is exported, when several are in no other. */
+  function chooseApp(app: string | null): Promise<string | undefined> {
+    return send('api/app', () => ({ app }))
+  }
+  /** Turns a design with views into one with an app. */
+  function turnDesign(): Promise<string | undefined> {
+    return send('api/turn', () => ({}))
+  }
+
   function setBrand(action: BrandAction): Promise<string | undefined> {
     return send('api/brand', () => action)
   }
@@ -339,10 +350,11 @@ export function useProject() {
     designValues: derived(() => state.value?.values ?? []),
     brand: derived(() => state.value?.brand ?? undefined),
     self: derived(() => state.value?.self),
+    published: derived(() => state.value?.app ?? undefined),
     revisions: derived(() => state.value?.revisions ?? {}),
     undoable: derived(() => state.value?.undo ?? undefined),
     redoable: derived(() => state.value?.redo ?? undefined),
-    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, addLanguage, makeTranslatable, setValues, setName, setBrand, setExport, addImage, setView, load, connect,
+    compiled, diagnostics, connected, problem, apply, setText, setTexts, setItem, addLanguage, makeTranslatable, setValues, setName, setBrand, setExport, chooseApp, turnDesign, addImage, setView, load, connect,
     /** Both give the component that changed. */
     undo: () => send('api/undo', () => ({})),
     redo: () => send('api/redo', () => ({})),

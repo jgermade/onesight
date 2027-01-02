@@ -113,8 +113,8 @@ gantt
     Form of igermade           :active, f13b, after f13a, 1d
     section Components and apps
     Components that remember   :done, f16a, 2027-01-02, 1d
-    Apps in the core           :f16b, after f16a, 8d
-    The editor, and the shop   :f16c, after f16b, 8d
+    Apps in the core           :done, f16b, after f16a, 1d
+    The editor                 :done, f16c, after f16b, 1d
     Applications               :f16d, after f16b, 6d
     Webs                       :f16e, after f16d, 6d
     section Data

@@ -20,11 +20,11 @@ beforeEach(async () => {
   await write('package.json', '{ "dependencies": { "vue": "^3.5.0" } }')
   await write('src/main.ts', '')
   await write('design/onesight.json', '{\n    "margin": 0\n}\n')
-  await write('design/team/team.html', '<template view="team" props="name: string; isOpen: boolean">\n  <main><b hidden="{!isOpen}">{name}</b><button type="button" on-click="leave()">Out</button><button type="button" on-click="toggle()">Show</button></main>\n</template>\n')
-  await write('design/team/team.fixtures.json', '{ "default": { "props": { "name": "Ada", "isOpen": true } } }\n')
-  await write('design/about/about.html', '<template view="about"><main><h1>About</h1></main></template>\n')
-  await write('design/about/about.fixtures.json', '{ "default": { "props": {} } }\n')
-  await write('design/views.json', '{ "start": "team", "views": { "team": { "state": { "isOpen": false }, "on": { "toggle": { "toggle": "isOpen" } } } } }\n')
+  await write('design/web/team.html', '<template state="team" props="name: string; isOpen: boolean">\n  <main><b hidden="{!isOpen}">{name}</b><button type="button" on-click="leave()">Out</button><button type="button" on-click="toggle()">Show</button></main>\n</template>\n')
+  await write('design/web/team.fixtures.json', '{ "default": { "props": { "name": "Ada", "isOpen": true } } }\n')
+  await write('design/web/about.html', '<template state="about"><main><h1>About</h1></main></template>\n')
+  await write('design/web/about.fixtures.json', '{ "default": { "props": {} } }\n')
+  await write('design/web/web.app.json', '{ "start": "team", "states": { "team": { "keeps": { "isOpen": false }, "on": { "toggle": { "toggle": "isOpen" } } } } }\n')
   running = await startHttp(join(site, 'design'), { port: 0, editorDirectory })
   await page.goto(`${running.url}#%2Fexport`)
 })
@@ -35,7 +35,7 @@ afterEach(async () => {
   await rm(site, { recursive: true })
 })
 
-it('exports an application, and begins the code of its views', async () => {
+it('exports an application, and begins the code of its states', async () => {
   // What the site uses is offered.
   await page.getByRole('button', { name: 'Vue', exact: true }).click()
   const vue = page.getByRole('region', { name: 'Vue' })
@@ -80,7 +80,7 @@ it('exports an application, and begins the code of its views', async () => {
   await expect.poll(() => read('src/design/shared.code.ts')).toContain("from './shared.types'")
   await item('team').getByRole('button', { name: 'team', exact: true }).click()
   await expect.poll(() => page.getByRole('heading', { level: 1 }).textContent()).toBe('team')
-  expect(await mode('Structure').getAttribute('aria-pressed')).toBe('true')
+  expect(await mode('Apps').getAttribute('aria-pressed')).toBe('true')
 })
 
 it('changes where the code goes, says why it cannot, and goes back', async () => {
@@ -120,11 +120,11 @@ it('changes where the code goes, says why it cannot, and goes back', async () =>
   expect(await settings()).toMatchObject({ export: { astro: { as: 'web' } } })
 })
 
-it('writes the code of a view, which is kept with the design', async () => {
+it('writes the code of a state, which is kept with the design', async () => {
   await write('design/onesight.json', '{ "export": { "astro": { "as": "web" } } }\n')
-  await write('design/team/team.html', '<template view="team"><main><button type="button" on-click="leave()">Out</button></main></template>\n')
-  await write('design/team/team.fixtures.json', '{ "default": { "props": {} } }\n')
-  await write('design/views.json', '{ "start": "team" }\n')
+  await write('design/web/team.html', '<template state="team"><main><button type="button" on-click="leave()">Out</button></main></template>\n')
+  await write('design/web/team.fixtures.json', '{ "default": { "props": {} } }\n')
+  await write('design/web/web.app.json', '{ "start": "team" }\n')
   await page.reload()
   const start = page.getByRole('button', { name: 'Write the code of team' })
   const dialog = page.getByRole('dialog', { name: 'Code of team' })
@@ -142,10 +142,10 @@ it('writes the code of a view, which is kept with the design', async () => {
   // To look at it writes nothing.
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
-  expect(await read('design/team/team.client.ts')).toBeUndefined()
+  expect(await read('design/web/team.client.ts')).toBeUndefined()
   await start.click()
   await type("import type { Handlers } from './team.types'\nexport const on: Handlers = { leave: 1 }")
-  // It knows what the view has.
+  // It knows what the state has.
   await dialog.locator('.squiggly-error').waitFor()
   await type("export const on = { leave: () => history.back() }")
   await expect.poll(() => dialog.locator('.squiggly-error').count()).toBe(0)
@@ -160,25 +160,25 @@ it('writes the code of a view, which is kept with the design', async () => {
   await dialog.waitFor()
   expect(await field.inputValue()).toBe('export const on = { leave: () => history.back() }\n')
   await page.keyboard.press('Escape')
-  await expect.poll(() => read('design/team/team.client.ts')).toBe('export const on = { leave: () => history.back() }\n')
+  await expect.poll(() => read('design/web/team.client.ts')).toBe('export const on = { leave: () => history.back() }\n')
   await page.getByText('No code is needed.').waitFor()
 
-  // It is also with the events of the view.
-  await page.goto(`${running.url}#team`)
+  // It is also with the events of the state.
+  await page.goto(`${running.url}#web/team`)
   await page.getByRole('button', { name: 'Its code' }).click()
   await type('export const on = { leave: () => close() }')
   // Somebody else writes it at the same time.
-  await write('design/team/team.client.ts', '// Theirs: leave\n')
+  await write('design/web/team.client.ts', '// Theirs: leave\n')
   await settled()
-  await expect.poll(async () => { await new Promise((done) => setTimeout(done, 300)); return (await (await fetch(`${running.url}api/project`)).json()).project.components.team.code }).toBe('// Theirs: leave\n')
+  await expect.poll(async () => { await new Promise((done) => setTimeout(done, 300)); return (await (await fetch(`${running.url}api/project`)).json()).project.components['web/team'].code }).toBe('// Theirs: leave\n')
   await page.keyboard.press('Escape')
   await dialog.getByRole('alert').getByText('Somebody else changed this code').waitFor()
-  expect(await read('design/team/team.client.ts')).toBe('// Theirs: leave\n')
+  expect(await read('design/web/team.client.ts')).toBe('// Theirs: leave\n')
   expect(await field.inputValue()).toContain('close()')
   await page.keyboard.press('Escape')
-  await expect.poll(() => read('design/team/team.client.ts')).toBe('export const on = { leave: () => close() }\n')
+  await expect.poll(() => read('design/web/team.client.ts')).toBe('export const on = { leave: () => close() }\n')
   await page.getByRole('button', { name: 'Undo' }).click()
-  await expect.poll(() => read('design/team/team.client.ts')).toBe('// Theirs: leave\n')
+  await expect.poll(() => read('design/web/team.client.ts')).toBe('// Theirs: leave\n')
 })
 
 it('writes the code in a plain field when the editor of VS Code does not arrive', async () => {
@@ -190,7 +190,7 @@ it('writes the code in a plain field when the editor of VS Code does not arrive'
   const field = page.getByRole('dialog', { name: 'Code of team' }).getByRole('textbox')
   await field.fill('// leave')
   await page.keyboard.press('Escape')
-  await expect.poll(() => read('design/team/team.client.ts')).toBe('// leave\n')
+  await expect.poll(() => read('design/web/team.client.ts')).toBe('// leave\n')
 })
 
 it('shows at once the font and the margin that an assistant sets, and undoes them', async () => {
@@ -204,8 +204,8 @@ it('shows at once the font and the margin that an assistant sets, and undoes the
   await mkdir(join(site, 'public/fonts'), { recursive: true })
   await copyFile(new URL('../../node_modules/@fontsource-variable/onest/files/onest-latin-wght-normal.woff2', import.meta.url), join(site, 'public/fonts/brand.woff2'))
   await write('design/onesight.json', '{ "public": "../public" }\n')
-  await write('design/about/about.css', 'h1 { font-family: "Brand Sans" }\n')
-  await page.goto(`${running.url}#about`)
+  await write('design/web/about.css', 'h1 { font-family: "Brand Sans" }\n')
+  await page.goto(`${running.url}#web/about`)
   await page.reload()
   const canvas = page.frameLocator('iframe[title="Preview"]')
   const title = canvas.getByRole('heading', { name: 'About' })

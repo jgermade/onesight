@@ -1,11 +1,10 @@
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { applyChange, applyName, createServer, exportToSite, findEntries, loadProject, takeStep, turnDesign, usesOf } from './rust.js'
+import { applyChange, applyName, createServer, exportToSite, findEntries, loadProject, revisionOf, startHttp, takeStep, turnDesign, usesOf } from './rust.js'
 
 let root: string
 let design: string
@@ -102,19 +101,25 @@ describe('a design with views', () => {
   })
 })
 
-it('the site of 1sight becomes an app, and is the same', async () => {
-  const site = fileURLToPath(new URL('../../site', import.meta.url))
-  for (const part of ['design', 'public', 'src/styles']) await cp(join(site, part), join(root, 'site', part), { recursive: true })
-  await put('site/package.json', '{ "type": "module" }')
-  design = join(root, 'site/design')
-  const write = async (): Promise<Record<string, string>> => {
-    expect((await exportToSite(design)).errors).toEqual([])
-    return textsIn('site/src')
+/** What the editor asks for. */
+const asked = async <T>(act: (post: (path: string, body: object) => Promise<Response>) => Promise<T>): Promise<T> => {
+  const server = await startHttp(design, { port: 0 })
+  try {
+    return await act((path, body) => fetch(`${server.url}api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }))
+  } finally {
+    await server.close()
   }
-  const before = await write()
-  await turnDesign(design)
-  await rm(join(root, 'site/src/design'), { recursive: true })
-  expect(await write()).toEqual(before)
+}
+
+it('the editor turns a design with views in one step, which can be undone', async () => {
+  const before = await textsIn('web/design')
+  await asked(async (post) => {
+    expect((await post('turn', {})).status).toBe(200)
+    expect(await read('web/design/web/home.html')).toContain('<template state="home"')
+    expect(await read('web/design/home/home.html')).toBeUndefined()
+    expect((await post('undo', {})).status).toBe(200)
+  })
+  expect(await textsIn('web/design')).toEqual(before)
 })
 
 describe('a design with apps', () => {
@@ -152,12 +157,42 @@ describe('a design with apps', () => {
     expect(await read('brands/acme/app-note/app-note.html')).toContain('<i>')
   })
 
+  it('makes an app of a component, with what it needs and what it tells', async () => {
+    await put('web/design/pay-form/pay-form.html', `<template component="pay-form" props="total: number; note?: string; size: 'sm' | 'md' = 'md'">\n  <form data-size="{size}"><p>{note}</p><button type="button" on-click="pay(total)">{total}</button></form>\n</template>\n`)
+    await put('web/design/pay-form/pay-form.css', 'p { color: red; }\n')
+    await put('web/design/pay-form/pay-form.fixtures.json', fixtures({ total: 3 }))
+    const revised = async (name: string, op: object) =>
+      applyChange(design, name, revisionOf((await loadProject(design)).components[name]!), [op as never])
+    expect(await revised('pay-form', { op: 'turnIntoApp', state: 'form' })).toMatchObject({ ok: true })
+    expect(JSON.parse((await read('web/design/pay-form/pay-form.app.json'))!)).toEqual({
+      needs: { total: 'number', 'note?': 'string', size: "'sm' | 'md' = 'md'" }, tells: { pay: 'number' }, start: 'form', states: { form: { on: { pay: { tell: 'pay', value: '$value' } } } },
+    })
+    expect(await read('web/design/pay-form/form.html')).toContain('<template state="form" props="total: number;')
+    expect(await read('web/design/pay-form/form.css')).toBe('p { color: red; }\n')
+    expect(await read('web/design/pay-form/pay-form.html')).toBeUndefined()
+
+    // What remembers something is a component inside of the state, and what others are put in is not an app.
+    await put('web/design/fold-box/fold-box.html', '<template component="fold-box" props="name: string" remembers="isOpen: boolean = false"><button type="button" aria-expanded="{isOpen}" on-click="isOpen = !isOpen">{name}</button></template>\n')
+    await put('web/design/fold-box/fold-box.fixtures.json', fixtures({ name: 'Fold' }))
+    expect(await revised('fold-box', { op: 'turnIntoApp' })).toMatchObject({ ok: true })
+    expect(await read('web/design/fold-box/main.html')).toContain('<fold-box-main name="{name}"></fold-box-main>')
+    expect(await read('web/design/fold-box-main/fold-box-main.html')).toContain('remembers=')
+    await put('web/design/card-box/card-box.html', '<template component="card-box"><div><slot></slot></div></template>\n')
+    await put('web/design/card-box/card-box.fixtures.json', fixtures())
+    expect(await revised('card-box', { op: 'turnIntoApp' })).toMatchObject({ ok: false, message: expect.stringContaining('nothing goes inside of an app from outside') })
+    expect((await loadProject(design)).components['card-box']).toBeDefined()
+  })
+
   it('says which app is exported when there are several', async () => {
     expect(await applyChange(design, 'shop', undefined, [{ op: 'createApp' }])).toMatchObject({ ok: true })
     expect(await applyChange(design, 'shop/start', undefined, [{ op: 'create', html: '<p>Shop</p>' }])).toMatchObject({ ok: true })
     expect((await exportToSite(design)).errors.join()).toContain('it needs to say which one is exported, in "app": shop, web')
     const settings = JSON.parse((await read('web/design/onesight.json'))!) as object
-    await put('web/design/onesight.json', JSON.stringify({ ...settings, app: 'web' }))
+    await asked(async (post) => {
+      expect((await post('app', { app: 'other' })).status).toBe(422)
+      expect((await post('app', { app: 'web' })).status).toBe(200)
+    })
+    expect(JSON.parse((await read('web/design/onesight.json'))!)).toEqual({ ...settings, app: 'web' })
     expect((await exportToSite(design)).errors).toEqual([])
     expect(await read('web/src/design/team/team.types.ts')).toBeDefined()
     expect(await read('web/src/design/start/start.types.ts')).toBeUndefined()

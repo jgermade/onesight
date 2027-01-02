@@ -1,5 +1,5 @@
 <!-- Every component as it is, one beside another, on the canvas. -->
-<script :setup="{ groups, thumbs, width, zoom, tried }: Props" lang="ts">
+<script :setup="{ groups, thumbs, width, zoom, tried, usedIn }: Props" lang="ts">
   import type { Thumbs, Tried } from './thumbs'
 
   interface Props {
@@ -10,10 +10,16 @@
     zoom: number
     /** A value of the design that is being tried. */
     tried: Tried | undefined
+    /** Who uses each one. */
+    usedIn: (name: string) => readonly string[]
   }
 
   const ComponentThumb = await import('./ComponentThumb.html')
 
+  const usesOf = (name: string): string => {
+    const users = usedIn(name)
+    return users.length === 0 ? 'nothing uses it' : users.length > 2 ? `in ${users.length} places` : `in ${users.map((user) => user.replace('/', ' › ')).join(' and ')}`
+  }
   const onWheel = (event: WheelEvent): void => {
     // A pinch on a touchpad comes as a wheel with Ctrl.
     if (!event.ctrlKey && !event.metaKey) return
@@ -28,7 +34,7 @@
     <h2 :if="groups.length > 1">{{ group.title }}</h2>
     <ul>
       <li :each="name in group.names" :key="name">
-        <button type="button" :title="`Open ${name}`" @click="$emit('open', name)">{{ name }}</button>
+        <button type="button" :title="`Open ${name}`" @click="$emit('open', name)">{{ name }}</button><small :title="usedIn(name).join(', ')">{{ usesOf(name) }}</small>
         <ComponentThumb :name="name" :thumbs="thumbs" :real="{ width, zoom }" :tried="tried" />
       </li>
     </ul>

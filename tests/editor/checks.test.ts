@@ -33,14 +33,16 @@ it('shows what is not accessible, and takes to it', async () => {
 
 it('says what is still as it was inserted, here and in what is inside', async () => {
   const write = async (name: string, kind: string, props: string, html: string, example: object): Promise<void> => {
-    await mkdir(join(directory, name))
-    await writeFile(join(directory, name, `${name}.html`), `<template ${kind}="${name}"${props}>\n  ${html}\n</template>\n`)
-    await writeFile(join(directory, name, `${name}.css`), '')
-    await writeFile(join(directory, name, `${name}.fixtures.json`), JSON.stringify({ default: { props: example } }))
+    const inside = kind === 'state' ? 'web' : name
+    await mkdir(join(directory, inside))
+    if (kind === 'state') await writeFile(join(directory, 'web/web.app.json'), '{}\n')
+    await writeFile(join(directory, inside, `${name}.html`), `<template ${kind}="${name}"${props}>\n  ${html}\n</template>\n`)
+    await writeFile(join(directory, inside, `${name}.css`), '')
+    await writeFile(join(directory, inside, `${name}.fixtures.json`), JSON.stringify({ default: { props: example } }))
   }
   await write('page-top', 'component', ' props="homeUrl: string; crumb: string; title: string"', '<header><a href="{homeUrl}">{crumb}</a><h1>{title}</h1><a href="#">Link</a></header>', { homeUrl: '#', crumb: 'crumb', title: 'Our team' })
-  await write('crew', 'view', '', '<main><page-top homeUrl="#" crumb="crumb" title="Our team"></page-top><p>Text <b>in bold</b></p><p>Text of this page</p></main>', {})
-  await open('crew')
+  await write('crew', 'state', '', '<main><page-top homeUrl="#" crumb="crumb" title="Our team"></page-top><p>Text <b>in bold</b></p><p>Text of this page</p></main>', {})
+  await open('web/crew')
   const button = page.getByRole('button', { name: 'Check', exact: true })
   await expect.poll(() => button.textContent()).toContain('4')
   await button.click()

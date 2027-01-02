@@ -1,0 +1,125 @@
+<!-- What an app is for who uses it, and what it has while it lasts. -->
+<script :setup="{ project, app, published }: Props" lang="ts">
+  import type { App, CompiledProject, Literal, Prop } from '@onesight/core'
+
+  interface Props {
+    project: CompiledProject
+    app: string
+    /** The one that is exported. */
+    published: string | undefined
+  }
+
+  const AppIcon = await import('./AppIcon.html')
+  const PickOne = await import('./PickOne.html')
+  const { picks } = await import('./choices')
+  const { dataOf, doesOf, firstOf, keepsOf, keyOf, needsOf, statesOf } = await import('./apps')
+  const { membersOf } = await import('./data')
+  const { firstValue, freeName, valueOf } = await import('./flow')
+  const { parseType, printStart, printType } = await import('./type-text')
+
+  type Settings = { readonly [Key in Exclude<keyof App, 'states'>]?: App[Key] | null }
+  type Group = 'needs' | 'keeps' | 'asks' | 'tells'
+
+  $: does = $raw(doesOf(project, app))
+  $: states = $raw(statesOf(project, app))
+  $: needs = $raw(needsOf(project, app))
+  $: keeps = $raw(keepsOf(project, app))
+  $: asks = $raw(Object.entries(does.asks ?? {}))
+  $: tells = $raw(Object.entries(does.tells ?? {}))
+  $: places = $raw((project.places ?? []).filter((place) => place.app === app))
+
+  const change = (settings: Settings): void => { $emit('change', [{ op: 'setApp', settings }]) }
+  /** A group is written whole. `undefined` takes the name away. */
+  const put = (group: Group, name: string, value: unknown): void => {
+    const others = Object.entries(does[group] ?? {}).filter(([other]) => other.replace(/\?$/, '') !== name.replace(/\?$/, ''))
+    const next = Object.fromEntries([...others, ...value === undefined ? [] : [[name, value]]])
+    change({ [group]: Object.keys(next).length > 0 ? next : null } as Settings)
+  }
+
+  const named = $raw([{ value: 'string', label: 'A text' }, { value: 'number', label: 'A number' }, { value: 'boolean', label: 'Yes or no' }])
+  $: types = $raw([...membersOf(project.types).keys()].flatMap((name) => [{ value: name, group: 'Types of the design' }, { value: `${name}[]`, label: `Several ${name}`, group: 'Types of the design' }]))
+  $: kinds = $raw([...named, ...types])
+  $: kindsOrNone = $raw([{ value: '', label: 'Nothing' }, ...kinds])
+
+  /** The one that is being written, in its group. */
+  let adding: { group: Group; name: string; type: string; isOptional: boolean; takes: readonly string[] } | undefined
+  const start = (group: Group): void => {
+    adding = adding?.group === group ? undefined : { group, name: '', type: group === 'needs' || group === 'keeps' ? 'string' : '', isOptional: false, takes: [] }
+  }
+  const take = (name: string, isTaken: boolean): void => {
+    if (adding) adding.takes = isTaken ? [...adding.takes, name] : adding.takes.filter((other) => other !== name)
+  }
+  const submit = (): void => {
+    if (!adding) return
+    const words = adding.name.trim().split(/[^A-Za-z0-9]+/).filter(Boolean)
+    const typed = words.map((word, index) => (index === 0 ? word.charAt(0).toLowerCase() : word.charAt(0).toUpperCase()) + word.slice(1)).join('').replace(/^\d+/, '')
+    if (typed === '') return
+    const { group, type, isOptional, takes } = adding
+    const known = group === 'needs' || group === 'keeps' ? dataOf(project, app).map(({ name }) => name) : Object.keys(does[group] ?? {})
+    const name = freeName(typed, known)
+    const given = dataOf(project, app).filter((data) => takes.includes(data.name)).map((data) => [data.name, printType(data.type)])
+    adding = undefined
+    if (group === 'asks') return put(group, name, { ...(given.length > 0 && { with: Object.fromEntries(given) }), ...(type !== '' && { gives: type }) })
+    if (group === 'tells') return put(group, name, type === '' ? null : type)
+    if (group === 'needs') return put(group, isOptional ? `${name}?` : name, type)
+    // What starts with something is there in every state.
+    const first = ['string', 'number', 'boolean'].includes(type) && !isOptional ? firstValue(parseType(type)) : undefined
+    put(group, name, printStart(parseType(type), first))
+  }
+  const plain = ({ type }: Prop): boolean => firstValue(type) !== undefined
+  const startWith = (prop: Prop, typed: string): void => {
+    const value = typed === '' && prop.type.kind !== 'string' ? undefined : valueOf(prop.type, typed) as Literal | undefined
+    put('keeps', prop.name, printStart(prop.type, value))
+  }
+  const YES_OR_NO = [{ value: '', label: 'Nothing' }, { value: 'true', label: 'yes' }, { value: 'false', label: 'no' }]
+  const nameOf = (type: string): string => kinds.find(({ value }) => value === type)?.label ?? printType(parseType(type))
+  const TITLES: Readonly<Record<Group, { title: string; hint: string; example: string }>> = {
+    needs: { title: 'What it needs', hint: 'Nothing. It is what who uses the app gives.', example: 'customer' },
+    keeps: { title: 'What it keeps', hint: 'Nothing. It is what it has in all of its states while it lasts.', example: 'card' },
+    asks: { title: 'What it asks for', hint: 'Nothing. It is what it asks your code for, such as a payment, with its two ends: done and failed.', example: 'pay' },
+    tells: { title: 'What it tells', hint: 'Nothing. It is what who uses the app hears.', example: 'finished' },
+  }
+  const rowsOf = (group: Group): { name: string; detail: string }[] => {
+    if (group === 'needs') return needs.map(({ name, type, optional }) => ({ name, detail: `${nameOf(printType(type))}${optional ? ', or nothing' : ''}` }))
+    if (group === 'keeps') return keeps.map(({ name, type }) => ({ name, detail: nameOf(printType(type)) }))
+    if (group === 'tells') return tells.map(([name, type]) => ({ name, detail: type ? nameOf(type) : 'only that it happens' }))
+    return asks.map(([name, { with: takes, gives }]) => ({ name, detail: [takes && `with ${Object.keys(takes).join(', ')}`, gives && `gives ${nameOf(gives)}`].filter(Boolean).join('; ') || 'gives nothing' }))
+  }
+  const keptWith = (name: string): Prop | undefined => keeps.find((prop) => prop.name === name && plain(prop))
+</script>
+
+<div class="view-panel app-panel">
+  <header><AppIcon name="app" /><h2>{{ app }}</h2><slot></slot></header>
+  <section class="group" aria-label="Where it is">
+    <p :if="app === published" class="hint">It is the app that is exported.</p>
+    <p :each="place in places" :key="keyOf(place.in, place.state)" class="hint">It is in <button type="button" class="more" @click="$emit('open', keyOf(place.in, place.state))">{{ place.in }} › {{ place.state }}</button></p>
+    <p :if="places.length === 0 && app !== published" class="hint">It is in no other app.{{ app.includes('-') ? '' : ' To go inside of one, its name needs a hyphen.' }}</p>
+    <label :if="states.length > 1" class="value"><span>Starts in</span>
+      <PickOne :now="firstOf(project, app)" label="The first state" :options="picks(states)" @pick="$emit('start', keyOf(app, $event.detail))" />
+    </label>
+  </section>
+  <section :each="group in ['needs', 'keeps', 'asks', 'tells']" :key="group" class="group" :aria-label="TITLES[group].title">
+    <div class="title"><h3>{{ TITLES[group].title }}</h3><button type="button" :aria-expanded="adding?.group === group" :aria-label="`Add to ${TITLES[group].title.toLowerCase()}`" @click="start(group)">Add</button></div>
+    <form :if="adding?.group === group" class="variant" :aria-label="TITLES[group].title" @submit.prevent="submit">
+      <label>Name <input :value="adding.name" autocomplete="off" spellcheck="false" :placeholder="TITLES[group].example" @input="adding.name = $event.target.value"></label>
+      <label>{{ group === 'asks' ? 'Gives' : group === 'tells' ? 'With' : 'It is' }}
+        <PickOne :now="adding.type" :options="group === 'asks' || group === 'tells' ? kindsOrNone : kinds" @pick="adding.type = $event.detail" />
+      </label>
+      <label :if="group === 'needs'" class="hint"><input type="checkbox" :checked="adding.isOptional" @change="adding.isOptional = $event.target.checked"> It can be left out</label>
+      <label :if="group === 'keeps' && ['string', 'number', 'boolean'].includes(adding.type)" class="hint"><input type="checkbox" :checked="adding.isOptional" @change="adding.isOptional = $event.target.checked"> Not there until a state keeps it</label>
+      <fieldset :if="group === 'asks' && needs.length + keeps.length > 0"><legend>It takes</legend>
+        <label :each="data in [...needs, ...keeps]" :key="data.name"><input type="checkbox" :checked="adding.takes.includes(data.name)" @change="take(data.name, $event.target.checked)"> {{ data.name }}</label>
+      </fieldset>
+      <button type="submit" class="action">Add</button>
+    </form>
+    <div :each="row in rowsOf(group)" :key="row.name" class="memory">
+      <span>{{ row.name }}</span><span class="hint">{{ row.detail }}</span>
+      <button type="button" :aria-label="`Remove ${row.name}`" title="Take it away" @click="put(group, row.name, undefined)">×</button>
+      <label :each="prop in group === 'keeps' && keptWith(row.name) ? [keptWith(row.name)] : []" :key="prop.name" class="value given"><span>Starts as</span>
+        <PickOne :if="prop.type.kind === 'boolean' || prop.type.kind === 'union'" :now="prop.default === undefined ? '' : String(prop.default)" :label="`${prop.name} starts as`" :options="prop.type.kind === 'union' ? [{ value: '', label: 'Nothing' }, ...picks(prop.type.values)] : YES_OR_NO" @pick="startWith(prop, $event.detail)" />
+        <input :else :value="prop.default === undefined ? '' : String(prop.default)" :placeholder="prop.default === '' ? 'an empty text' : 'nothing'" :aria-label="`${prop.name} starts as`" autocomplete="off" @change="startWith(prop, $event.target.value)">
+      </label>
+    </div>
+    <p :if="rowsOf(group).length === 0 && adding?.group !== group" class="hint">{{ TITLES[group].hint }}</p>
+  </section>
+</div>

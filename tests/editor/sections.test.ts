@@ -13,12 +13,15 @@ const pick = async (what: string, search: string): Promise<void> => {
 }
 const insert = (name: string): Promise<void> => page.locator('.insert').getByRole('button', { name, exact: true }).click()
 const write = async (component: string, html: string, props: Record<string, unknown>, kind = 'component'): Promise<void> => {
-  await mkdir(join(directory, component), { recursive: true })
-  await writeFile(join(directory, component, `${component}.html`), `<template ${kind}="${component}"${html}\n</template>\n`)
-  await writeFile(join(directory, component, `${component}.css`), '')
-  await writeFile(join(directory, component, `${component}.fixtures.json`), JSON.stringify({ default: { props } }))
+  // A state is in the directory of its app.
+  const inside = kind === 'state' ? 'web' : component
+  await mkdir(join(directory, inside), { recursive: true })
+  if (kind === 'state') await writeFile(join(directory, 'web/web.app.json'), '{ "start": "crew" }\n')
+  await writeFile(join(directory, inside, `${component}.html`), `<template ${kind}="${component}"${html}\n</template>\n`)
+  await writeFile(join(directory, inside, `${component}.css`), '')
+  await writeFile(join(directory, inside, `${component}.fixtures.json`), JSON.stringify({ default: { props } }))
 }
-const examples = async (name: string): Promise<Record<string, unknown>> => JSON.parse(await file(`${name}/${name}.fixtures.json`)).default.props
+const examples = async (name: string): Promise<Record<string, unknown>> => JSON.parse(await file(`${name.includes('/') ? name : `${name}/${name}`}.fixtures.json`)).default.props
 
 const page1 = (name: string, more = ''): string => `hero:\n  title: ${name}\n  lead: About <em>${name}</em>\n  crumb: ${name}\n${more}address:\n  city: Vigo\n  country: Spain\n`
 beforeEach(async () => {
@@ -33,23 +36,23 @@ beforeEach(async () => {
   await write('page-top', ' props="title: string; lead: RichText; crumb?: string">\n  <header>\n    <template if="crumb"><small>{crumb}</small></template>\n    <h1>{title}</h1>\n    <p>{lead}</p>\n  </header>',
     { title: { $content: 'pages/index.yml#hero.title' }, lead: { $content: 'pages/index.yml#hero.lead' }, crumb: { $content: 'pages/index.yml#hero.crumb' } })
   await write('question-list', ' props="questions: Question[]">\n  <ul>\n    <template each="question of questions" key="question.id"><li>{question.ask}</li></template>\n  </ul>', { questions: { $content: 'pages/crew.yml#questions' } })
-  await write('crew', '>\n  <main><h2>Page</h2></main>', {}, 'view')
+  await write('crew', '>\n  <main><h2>Page</h2></main>', {}, 'state')
 })
 
 it('takes the texts of its page when it is inserted, and all of them change at once', async () => {
-  await open('crew')
+  await open('web/crew')
   await row('0').click()
   await insert('page-top')
   await expect.poll(() => preview('h1').innerText()).toBe('Crew es')
-  expect(await file('crew/crew.html')).toContain('<page-top title="{hero.title}" lead="{hero.lead}" crumb="{hero.crumb}"></page-top>')
-  expect(await examples('crew')).toEqual({ hero: { $content: 'pages/crew.yml#hero' } })
+  expect(await file('web/crew.html')).toContain('<page-top title="{hero.title}" lead="{hero.lead}" crumb="{hero.crumb}"></page-top>')
+  expect(await examples('web/crew')).toEqual({ hero: { $content: 'pages/crew.yml#hero' } })
 
   // The one of another page has no crumb, which is optional.
   await pick('Texts from pages/crew.yml#hero', 'jobs')
   await expect.poll(() => preview('h1').innerText()).toBe('Jobs es')
   await expect.poll(() => preview('small').count()).toBe(0)
-  expect(await file('crew/crew.html')).toContain('<page-top title="{hero.title}" lead="{hero.lead}"></page-top>')
-  expect(await examples('crew')).toEqual({ hero: { $content: 'pages/jobs.yml#hero' } })
+  expect(await file('web/crew.html')).toContain('<page-top title="{hero.title}" lead="{hero.lead}"></page-top>')
+  expect(await examples('web/crew')).toEqual({ hero: { $content: 'pages/jobs.yml#hero' } })
   await page.getByLabel('Language').selectOption('en')
   await expect.poll(() => preview('h1').innerText()).toBe('Jobs en')
 
@@ -57,7 +60,7 @@ it('takes the texts of its page when it is inserted, and all of them change at o
   await row('0').click()
   await insert('page-top')
   await expect.poll(() => preview('h1').allInnerTexts()).toEqual(['Jobs en', 'Crew en'])
-  expect(await examples('crew')).toEqual({ hero: { $content: 'pages/jobs.yml#hero' }, hero2: { $content: 'pages/crew.yml#hero' } })
+  expect(await examples('web/crew')).toEqual({ hero: { $content: 'pages/jobs.yml#hero' }, hero2: { $content: 'pages/crew.yml#hero' } })
 }, 30_000)
 
 it('takes the texts of the component where it is inserted', async () => {
@@ -87,13 +90,13 @@ it('takes the texts of the component where it is inserted', async () => {
 }, 30_000)
 
 it('chooses another list for a component', async () => {
-  await open('crew')
+  await open('web/crew')
   await row('0').click()
   await insert('question-list')
   await expect.poll(() => preview('li').allInnerTexts()).toEqual(['Why?'])
   await pick('Connect questions', 'jobs')
   await expect.poll(() => preview('li').allInnerTexts()).toEqual(['Who?', 'When?'])
-  expect(await examples('crew')).toEqual({ questions: { $content: 'pages/jobs.yml#questions' } })
+  expect(await examples('web/crew')).toEqual({ questions: { $content: 'pages/jobs.yml#questions' } })
 }, 30_000)
 
 it('makes a component from a part of the texts, with several in a line', async () => {
@@ -119,11 +122,11 @@ it('makes a component from a part of the texts, with several in a line', async (
 it('takes what other pages do not have as a text of its own', async () => {
   await writeFile(join(directory, 'types.ts'), `${await file('types.ts')}\nexport interface Hero {\n  title: string\n  lead: RichText\n  crumb?: string\n  extra?: string\n}\n`)
   await write('one-line', ' props="text: string">\n  <p class="line">{text}</p>', { text: 'x' })
-  await write('crew-page', ' props="hero: Hero">\n  <main><h1>{hero.title}</h1><one-line text="Here"></one-line></main>', { hero: { $content: 'pages/crew.yml#hero' } }, 'view')
-  await open('crew-page')
+  await write('crew-page', ' props="hero: Hero">\n  <main><h1>{hero.title}</h1><one-line text="Here"></one-line></main>', { hero: { $content: 'pages/crew.yml#hero' } }, 'state')
+  await open('web/crew-page')
   await row('0.1').click()
   await pick('Connect text', 'hero.crumb')
   await expect.poll(() => preview('.line').innerText()).toBe('Crew es')
-  expect(await file('crew-page/crew-page.html')).toContain('<one-line text="{crumb}"></one-line>')
-  expect(await examples('crew-page')).toEqual({ hero: { $content: 'pages/crew.yml#hero' }, crumb: { $content: 'pages/crew.yml#hero.crumb' } })
+  expect(await file('web/crew-page.html')).toContain('<one-line text="{crumb}"></one-line>')
+  expect(await examples('web/crew-page')).toEqual({ hero: { $content: 'pages/crew.yml#hero' }, crumb: { $content: 'pages/crew.yml#hero.crumb' } })
 })

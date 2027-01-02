@@ -77,6 +77,11 @@ export type Operation =
   | { readonly op: 'setStart' }
   /** Creates an app, without any state yet. Its states are created with `create`, on `<app>/<state>`. */
   | { readonly op: 'createApp' }
+  /**
+   * Makes an app of a component, with its name, and a first state with what it had, `main` if nothing else is said.
+   * Its props are what the app needs, and its events what it tells.
+   */
+  | { readonly op: 'turnIntoApp'; readonly state?: string | undefined }
   /** Changes what an app has. `null` takes one away. */
   | { readonly op: 'setApp'; readonly settings: { readonly [Key in Exclude<keyof App, 'states'>]?: App[Key] | null } }
   /** Changes what a state of an app does. `null` takes one away. */

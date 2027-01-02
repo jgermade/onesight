@@ -1,0 +1,42 @@
+<!-- Every app, and which one is inside of which. One that is in several places is in each of them. -->
+<script :setup="{ project, trees, apart, thumbs, chosen, published }: Props" lang="ts">
+  import type { CompiledProject } from '@onesight/core'
+  import type { AppNode } from './apps'
+  import type { Thumbs } from './thumbs'
+
+  interface Props {
+    project: CompiledProject
+    trees: readonly AppNode[]
+    /** The ones that are in no place, and are not the one that is exported. */
+    apart: readonly AppNode[]
+    thumbs: Thumbs | undefined
+    chosen: string | undefined
+    published: string | undefined
+  }
+
+  const AppIcon = await import('./AppIcon.html')
+  const ComponentThumb = await import('./ComponentThumb.html')
+  const { linesOf, statesOf } = await import('./apps')
+
+  $: groups = $raw([{ title: '', lines: linesOf(trees) }, { title: 'In no place', lines: linesOf(apart) }].filter(({ lines }) => lines.length > 0))
+  const count = (app: string): string => {
+    const { length } = statesOf(project, app)
+    return length === 0 ? 'without states yet' : length === 1 ? 'one state' : `${length} states`
+  }
+</script>
+
+<div class="canvas hierarchy" role="group" aria-label="Hierarchy" @click="$event.target.closest('.app-line') || $emit('choose', undefined)">
+  <section :each="group in groups" :key="group.title" :aria-label="group.title || 'Apps'">
+    <h2 :if="group.title">{{ group.title }}</h2>
+    <ul>
+      <li :each="line in group.lines" :key="line.node.key" class="app-line" :class="{ chosen: line.node.app === chosen }" :style="`--depth: ${line.depth}`">
+        <ComponentThumb :name="line.node.app" :thumbs="thumbs" />
+        <button type="button" class="app-name" :aria-pressed="line.node.app === chosen" title="Double click to open it" @click="$emit('choose', line.node.app)" @dblclick="$emit('open', line.node)">
+          <span class="name"><AppIcon :name="line.node.app === published ? 'flag' : 'app'" />{{ line.node.app }}</span>
+          <small>{{ line.node.state === undefined ? count(line.node.app) : `in ${line.node.state} · ${count(line.node.app)}` }}</small>
+        </button>
+        <button type="button" class="action" :aria-label="`Open ${line.node.app}`" @click="$emit('open', line.node)">Open</button>
+      </li>
+    </ul>
+  </section>
+</div>
