@@ -144,7 +144,7 @@ Apps has two views: **Hierarchy**, with all the apps of the project, and **State
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 16a. Components that remember (done) | `remembers` and masks, in the format, the canvas and every exporter | The header of `igermade` opens its menu, and no page says it |
-| 16b. Apps in the core (made; `igermade` is to be turned) | The format, its checks, the operations, and turning a project of today with a command | `igermade` and the site of 1sight are turned, and their webs come out the same |
+| 16b. Apps in the core (done) | The format, its checks, the operations, and turning a project of today with a command | The site of 1sight is turned and its web comes out the same. `igermade` is made again from its web, and looks the same |
 | 16c. The editor | Opening a design with apps, turning one, the files of several apps in one project, the catalogs, the hierarchy, the map of each app, going into the ones inside, and "Try" | A checkout of six states is made and tried without writing a file |
 | 16d. Applications | The machine of each app in Vue, React and Svelte, without dependencies | The checkout works alone, and inside a dialog, in the three |
 | 16e. Webs | The same in Astro. A state with an address is a page; an app inside of a page runs in the browser | The form of `igermade` is an app in its web |
