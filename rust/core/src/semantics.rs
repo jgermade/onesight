@@ -45,7 +45,7 @@ pub const CHART_ATTRIBUTES: [&str; 8] = ["kind", "values", "of", "stacked", "min
 
 pub const DEFAULT_SLOT: &str = "default";
 
-const TEMPLATE_FORMS: [&[&str]; 5] = [&["component", "props"], &["view", "props"], &["if"], &["each", "key"], &["slot"]];
+const TEMPLATE_FORMS: [&[&str]; 5] = [&["component", "props", "remembers"], &["view", "props"], &["if"], &["each", "key"], &["slot"]];
 
 /// Fails when a `<template>` or `<slot>` is malformed.
 pub fn meaning_of(element: &ElementNode) -> Result<Meaning, FormatError> {

@@ -66,6 +66,16 @@ export const on: Handlers = {
   pick: (value, { set, element }) => set({ result: \`\${value} \${element.className}\` }),
 }
 `,
+  'design/fold-box/fold-box.html': `<template component="fold-box" props="label: string" remembers="isOpen: boolean = false; text: string = 'a; b'">
+  <div class="fold" data-open="{isOpen}"><button type="button" aria-expanded="{isOpen}" on-click="isOpen = !isOpen; told(label)">{label}</button>
+    <template if="isOpen"><div class="inside" on-escape="isOpen = false"><input value="{text}" on-input="text = $value"><output>{text}</output><slot></slot></div></template></div>
+</template>`,
+  'design/fold-box/fold-box.fixtures.json': JSON.stringify({ default: { props: { label: 'A' }, remembers: { isOpen: true } } }),
+  // Nothing in this view changes: only what its components remember.
+  'design/folds/folds.html': `<template view="folds"><main><fold-box label="One"><fold-box label="Inner">deep</fold-box></fold-box><fold-box label="Two">second</fold-box></main></template>`,
+  'design/folds/folds.fixtures.json': fixtures({}),
+  'design/told/told.html': `<template view="told" props="last: string"><main><fold-box label="One" on-told="tell($value)">x</fold-box><p class="last">{last}</p></main></template>`,
+  'design/told/told.fixtures.json': fixtures({ last: 'x' }),
   'design/plain/plain.html': '<template view="plain"><h1>Plain</h1></template>',
   'design/plain/plain.fixtures.json': fixtures({}),
   'design/plain/plain.client.ts': "document.title = 'From the code'\n",
@@ -82,6 +92,7 @@ export const on: Handlers = {
       },
       menus: menusSettings,
       ask: { state: { isSending: false, result: '' } },
+      told: { state: { last: 'none' }, on: { tell: { set: 'last', to: '$value' } } },
       team: { params: ['q'] },
       person: { path: '/team/{name}', params: ['name'] },
     },
@@ -218,5 +229,31 @@ it('gives types to the code of the design', async () => {
 it('closes a menu with Escape, or with a click out of it', async () => {
   await page.goto(`${address}menus/`)
   await checkMenus(page)
+  expect(errors).toEqual([])
+})
+
+it('lets each component remember on its own, without a state in the view', async () => {
+  await page.goto(`${address}folds/`)
+  const button = (name: string) => page.getByRole('button', { name })
+  await button('One').click()
+  expect(await page.locator('.fold').evaluateAll((all) => all.map((one) => one.getAttribute('data-open')))).toEqual(['true', 'false', 'false'])
+  await button('Inner').click()
+  const field = page.locator('.inside .inside input')
+  expect(await field.inputValue()).toBe('a; b')
+  await field.fill('c')
+  expect(await page.locator('.inside .inside output').innerText()).toBe('c')
+  expect(await page.locator('.inside > output').first().innerText()).toBe('a; b')
+  // What was in it is no longer there, and forgets.
+  await button('One').click()
+  expect(await page.locator('.inside').count()).toBe(0)
+  await button('One').click()
+  expect(await button('Inner').getAttribute('aria-expanded')).toBe('false')
+  await page.keyboard.press('Escape')
+  await expect.poll(() => page.locator('.inside').count()).toBe(0)
+  // It tells its event to the view too.
+  await page.goto(`${address}told/`)
+  await button('One').click()
+  expect(await page.locator('.last').innerText()).toBe('One')
+  expect(await button('One').getAttribute('aria-expanded')).toBe('true')
   expect(errors).toEqual([])
 })

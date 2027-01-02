@@ -60,6 +60,10 @@ pub fn export(project: &CompiledProject, web: Option<&ProjectSource>) -> Result<
 /// What needs JavaScript in the page.
 fn warnings_for(model: &ComponentModel, is_live: bool) -> Vec<String> {
     let mut warnings = Vec::new();
+    if !is_live && !model.remembers.is_empty() {
+        let names: Vec<String> = model.remembers.iter().map(|memory| format!("\"{}\"", memory.name)).collect();
+        warnings.push(format!("{}: without JavaScript, {} stays as it starts. In a whole web it changes.", model.name, names.join(", ")));
+    }
     if !is_live && !model.events.is_empty() {
         let events: Vec<String> = model.events.keys().map(|event| format!("\"{event}\"")).collect();
         warnings.push(format!("{}: Astro has no events; {} needs a script of the page.", model.name, events.join(", ")));
@@ -98,15 +102,16 @@ fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, se
     if has_language {
         script.push("import { address as $address, currentIn as $currentIn, languageOf as $languageOf } from '../addresses'".into());
     }
+    let has_memory = live.is_some() && !model.remembers.is_empty();
     let (mut members, mut own) = (names.print_props(model), prop_names(model));
     if live.is_some() {
         script.push(
-            "import { data as $data, go as $go, inComment as $inComment, inScript as $inScript, read as $read, type Live, type On } from '../live'".into(),
+            "import { all as $all, data as $data, go as $go, inComment as $inComment, inScript as $inScript, read as $read, remember as $remember, type Live, type On } from '../live'".into(),
         );
         script.push("import Shown from '../Shown.astro'".into());
         if !model.is_view {
             members.extend(["  $live?: Live".into(), "  $on?: On".into()]);
-            own.extend(["$live".into(), "$on".into()]);
+            own.extend([if has_memory { "$live: $given".into() } else { "$live".into() }, "$on".into()]);
         }
     }
     if !own.is_empty() {
@@ -116,7 +121,25 @@ fn print_component(model: &ComponentModel, is_web: bool, live: Option<&Live>, se
     if has_language {
         script.push("const $language = $languageOf(Astro.url)".into());
     }
-    let mut markup = Printer { component: &model.name, is_web, chosen: None, live }.node(&model.root, 0);
+    script.extend(model.remembers.iter().map(|memory| {
+        let start = memory.default.as_ref().map(code::print_literal).unwrap_or_default();
+        format!("const {} = {start} as {}", memory.name, names.print_type(&memory.kind))
+    }));
+    let remembered: Vec<&str> = model.remembers.iter().map(|memory| memory.name.as_str()).collect();
+    if has_memory {
+        // Each one in the page remembers on its own.
+        let names: Vec<String> = remembered.iter().map(|name| quote(name)).collect();
+        script.push(format!("const $own = $remember(Astro.request, [{}])", names.join(", ")));
+        script.push("const $live: Live = { ...$given, ...$own }".into());
+    }
+    let memory = has_memory.then(|| {
+        let all: Vec<String> = remembered.iter().map(|name| format!("[$own.{name}.state]: {name}")).collect();
+        format!("data-onesight-remembers={{$data({{ {} }})}}", all.join(", "))
+    });
+    let mut markup = Printer { component: &model.name, is_web, chosen: None, live, memory }.node(&model.root, 0);
+    if has_memory {
+        markup += "\n<script>import '../live.client'</script>";
+    }
     let name = &model.name;
     if is_live_view {
         let state: Vec<&str> = settings.state.keys().map(String::as_str).collect();
@@ -146,6 +169,8 @@ struct Printer<'a> {
     /// The value of the <select> around, as code.
     chosen: Option<String>,
     live: Option<&'a Live<'a>>,
+    /// What the root says of what the component remembers, until it is written.
+    memory: Option<String>,
 }
 
 impl Printer<'_> {
@@ -211,6 +236,7 @@ impl Printer<'_> {
         };
         attributes.extend(own.into_iter().flatten());
         attributes.push(scope_mark(self.component, node));
+        attributes.extend(self.memory.take());
         if let Some(live) = self.live {
             let changing = node.attributes.iter().filter_map(|ModelAttribute { name, value }| match value {
                 ModelValue::Expression { condition } if self.is_live(&condition.path) => {

@@ -104,10 +104,10 @@
     own.origins = new Map()
     own.itemsOf = new Map()
     own.places = new Map()
-    const { props: values, slots = {} } = fixture
+    const { props: values, slots = {}, remembers } = fixture
     // Where nothing is loaded, until the addresses are right.
     const drawn = renderComponent(project, component, {
-      props: values, slots, onNode: (node, at, items) => {
+      props: values, slots, remembers, onNode: (node, at, items) => {
         own.origins.set(node, at)
         own.itemsOf.set(node, items)
       },

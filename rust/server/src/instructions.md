@@ -20,6 +20,9 @@ The format:
 - <slot></slot> and <slot name="footer">fallback</slot>, each once and never inside a list.
 - on-click="select(user.id)" emits the event "select". One argument at most: a path, $value (the
   value of a field) or $checked. Inline handlers and styles are not allowed.
+- A component remembers by itself small things that nobody else needs, such as whether it is open: remembers="isOpen: boolean = false" next to its props, or
+  setMemory. Then on-click="isOpen = !isOpen", on-click="isOpen = false; select(user.id)" or on-input="text = $value" change it, and {isOpen} is read as a prop.
+  Each one has a value to start with. Do not put these in the state of a view. A case of the fixtures can have "remembers": { "isOpen": true }, to see it open.
 - on-escape="close()" and on-outside="close()" on a menu: Escape anywhere, or a click out of it, while it is seen. In views.json
   the event is { "set": "isOpen", "to": false }, not a toggle.
 - A tag with a hyphen is another component: <app-button size="sm" on-press="save()">Save</app-button>.

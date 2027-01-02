@@ -8,14 +8,15 @@ use crate::ast::{Attribute, AttributeValue, ElementNode, Node, Span};
 use crate::content::{ProjectContent, has_content, resolve_content};
 use crate::css::check_css;
 use crate::diagnostics::{Diagnostic, FormatError};
-use crate::expression::{Condition, EventArgument, parse_handler, parse_path, print_condition, print_path};
+use crate::expression::{Change, Condition, EventArgument, NewMemory, parse_handler, parse_path, print_condition, print_path};
 use crate::operations::is_view;
 use crate::parser::parse;
 use crate::project::{ComponentSource, ProjectSource};
 use crate::rich_text::{BLOCK_HOLDERS, RichKind, rich_text_problem};
 use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, Meaning, meaning_of, static_value};
 use crate::types::{
-    Member, Members, Prop, Type, TypeTable, is_assignable, matches_type, number_length, parse_props, parse_types, print_type, resolve_path, unknown_type,
+    Member, Members, Prop, Type, TypeTable, is_assignable, literal_matches, matches_type, number_length, parse_memory, parse_props, parse_types, print_type,
+    resolve_path, unknown_type,
 };
 use crate::views::{VIEWS, is_in_address, is_required, parse_views, views_problems};
 
@@ -34,6 +35,9 @@ pub struct Signature {
     #[serde(rename = "isView")]
     pub is_view: bool,
     pub props: IndexMap<String, Prop>,
+    /// What it remembers by itself, which nobody else sees.
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub remembers: IndexMap<String, Prop>,
     pub slots: IndexSet<String>,
     /// Type of the argument of each event, or `None` when it has none.
     pub events: IndexMap<String, Option<Member>>,
@@ -94,7 +98,9 @@ pub const BOOLEAN_ATTRIBUTES: [&str; 25] = [
     "selected",
 ];
 
-const TEMPLATE_ATTRIBUTES: [&str; 7] = ["component", "view", "props", "if", "each", "key", "slot"];
+const TEMPLATE_ATTRIBUTES: [&str; 8] = ["component", "view", "props", "remembers", "if", "each", "key", "slot"];
+
+const STATE: &str = "state";
 
 /// Names that a framework or JavaScript keeps for itself.
 const RESERVED_NAMES: [&str; 53] = [
@@ -238,7 +244,14 @@ impl<'a> ProjectChecker<'a> {
             project: self,
             types: &types,
             diagnostics: Vec::new(),
-            signature: Signature { name: name.into(), is_view: false, props: IndexMap::new(), slots: IndexSet::new(), events: IndexMap::new() },
+            signature: Signature {
+                name: name.into(),
+                is_view: false,
+                props: IndexMap::new(),
+                remembers: IndexMap::new(),
+                slots: IndexSet::new(),
+                events: IndexMap::new(),
+            },
         };
         let is_readable = checker.check(&source.html);
         let ComponentChecker { diagnostics, signature, .. } = checker;
@@ -350,6 +363,8 @@ impl ComponentChecker<'_, '_> {
         };
         let props = self.props_of(root);
         let Some(props) = self.attempt(props) else { return false };
+        let memory = self.memory_of(root);
+        let Some(memory) = self.attempt(memory) else { return false };
 
         let span = root.attribute("props").and_then(|attribute| attribute.span);
         for prop in &props {
@@ -358,6 +373,16 @@ impl ComponentChecker<'_, '_> {
             }
             if is_reserved(&prop.name) {
                 self.report("reserved-name", format!("\"{}\" cannot be a prop name.", prop.name), span);
+            }
+        }
+
+        let span = root.attribute("remembers").and_then(|attribute| attribute.span);
+        for Prop { name, .. } in &memory {
+            if is_reserved(name) {
+                self.report("reserved-name", format!("\"{name}\" cannot be the name of what a component remembers."), span);
+            }
+            if props.iter().any(|prop| prop.name == *name) {
+                self.report("name-collision", format!("\"{name}\" is both a prop and something that the component remembers."), span);
             }
         }
 
@@ -376,23 +401,32 @@ impl ComponentChecker<'_, '_> {
         }
 
         // A prop with a default is never missing inside the component.
-        let scope = props.iter().map(|prop| (prop.name.clone(), Member { kind: prop.kind.clone(), optional: prop.optional })).collect();
+        let member = |prop: &Prop| (prop.name.clone(), Member { kind: prop.kind.clone(), optional: prop.optional });
+        let scope = props.iter().chain(&memory).map(member).collect();
+        self.signature.remembers = memory.into_iter().map(|prop| (prop.name.clone(), prop)).collect();
         self.signature.props = props.into_iter().map(|prop| (prop.name.clone(), prop)).collect();
         self.visit_all(&root.children, &Context { scope: Rc::new(scope), present: Rc::default(), inside_each: false, inside_drawing: false });
 
         if is_view && !self.signature.slots.is_empty() {
             self.report("slot-in-view", "A view has no slots: nothing contains it.", root.span);
         }
-        let Signature { props, slots, events, .. } = &self.signature;
+        let Signature { props, remembers, slots, events, .. } = &self.signature;
         let mut collisions: Vec<String> =
             slots.iter().filter(|slot| props.contains_key(*slot)).map(|slot| format!("\"{slot}\" is both a prop and a slot.")).collect();
+        collisions.extend(
+            slots
+                .iter()
+                .filter(|slot| remembers.contains_key(*slot))
+                .map(|slot| format!("\"{slot}\" is both a slot and something that the component remembers.")),
+        );
         for event in events.keys() {
             let handler = format!("on{}{}", event[..1].to_ascii_uppercase(), &event[1..]);
-            if props.contains_key(&handler) || slots.contains(&handler) {
+            if props.contains_key(&handler) || remembers.contains_key(&handler) || slots.contains(&handler) {
                 collisions.push(format!("\"{handler}\" collides with the handler of the event \"{event}\"."));
             }
         }
         collisions.into_iter().for_each(|message| self.report("name-collision", message, root.span));
+        self.check_state_name(root);
         true
     }
 
@@ -420,6 +454,11 @@ impl ComponentChecker<'_, '_> {
         }
         let Some(attribute) = root.attribute("props") else { return Ok(Vec::new()) };
         parse_props(static_value(attribute)?).map_err(|error| FormatError(Diagnostic { span: attribute.span, ..error.0 }))
+    }
+
+    fn memory_of(&mut self, root: &ElementNode) -> Result<Vec<Prop>, FormatError> {
+        let Some(attribute) = root.attribute("remembers") else { return Ok(Vec::new()) };
+        parse_memory(static_value(attribute)?).map_err(|error| FormatError(Diagnostic { span: attribute.span, ..error.0 }))
     }
 
     fn visit_all(&mut self, children: &[Node], context: &Context) {
@@ -739,9 +778,21 @@ impl ComponentChecker<'_, '_> {
             return Ok(());
         }
         let Some(handler) = parse_handler(static_value(attribute)?) else {
-            self.report("invalid-handler", format!("\"{name}\" must be event(), event(path), event($value) or event($checked)."), *span);
+            self.report(
+                "invalid-handler",
+                format!(
+                    "\"{name}\" must be event(), event(path), event($value) or event($checked), or change what the component remembers, as isOpen = !isOpen."
+                ),
+                *span,
+            );
             return Ok(());
         };
+        for (index, change) in handler.changes.iter().enumerate() {
+            let is_repeated = handler.changes[..index].iter().any(|other| other.name == change.name);
+            let problem = if is_repeated { Some(format!("\"{}\" changes twice at once.", change.name)) } else { self.change_problem(change, values) };
+            problem.into_iter().for_each(|problem| self.report("invalid-change", problem, *span));
+        }
+        let Some(event) = handler.event else { return Ok(()) };
         let argument = match &handler.argument {
             None => None,
             Some(EventArgument::Path { path }) => {
@@ -760,14 +811,52 @@ impl ComponentChecker<'_, '_> {
                 value.clone()
             }
         };
-        match self.signature.events.get(&handler.event) {
-            None => drop(self.signature.events.insert(handler.event, argument)),
+        match self.signature.events.get(&event) {
+            None => drop(self.signature.events.insert(event, argument)),
             Some(known) if !same_member(known.as_ref(), argument.as_ref()) => {
-                self.report("event-mismatch", format!("\"{}\" is emitted with different arguments.", handler.event), *span);
+                self.report("event-mismatch", format!("\"{event}\" is emitted with different arguments."), *span);
             }
             Some(_) => {}
         }
         Ok(())
+    }
+
+    /// In Svelte, a name `state` hides what makes a component remember.
+    fn check_state_name(&mut self, root: &ElementNode) {
+        fn find_loop(element: &ElementNode) -> bool {
+            let is_loop = element.name == "template"
+                && element.attribute("each").is_some_and(|each| static_value(each).is_ok_and(|each| each.trim().starts_with("state ")));
+            is_loop || element.children.iter().filter_map(Node::as_element).any(find_loop)
+        }
+        let Signature { props, remembers, slots, .. } = &self.signature;
+        if !remembers.is_empty() && (props.contains_key(STATE) || remembers.contains_key(STATE) || slots.contains(STATE) || find_loop(root)) {
+            let message = "A component that remembers something cannot use the name \"state\" for anything: call it in another way.";
+            self.report("reserved-name", message, root.span);
+        }
+    }
+
+    /// Why something that the component remembers cannot change to that.
+    fn change_problem(&self, Change { name, to }: &Change, values: &EventValues) -> Option<String> {
+        let Some(Prop { kind, .. }) = self.signature.remembers.get(name) else {
+            return Some(if self.signature.props.contains_key(name) {
+                format!("\"{name}\" is a prop, which only who uses the component changes: tell it with an event.")
+            } else {
+                format!("The component does not remember \"{name}\": declare it, as remembers=\"{name}: boolean = false\".")
+            });
+        };
+        let expected = describe(kind);
+        let given = |value: &Option<Member>, word: &str| match value {
+            None => Some(format!("${word} is not available here.")),
+            Some(member) if !is_assignable(&member.kind, kind) => Some(format!("\"{name}\" is {expected}, and cannot take {}.", describe(&member.kind))),
+            Some(Member { optional: true, .. }) => Some(format!("\"{name}\" always has a value, and this one may be missing.")),
+            _ => None,
+        };
+        match to {
+            NewMemory::Opposite => (*kind != Type::Boolean).then(|| format!("\"{name}\" is {expected}, which has no opposite.")),
+            NewMemory::Static { value } => (!literal_matches(value, kind)).then(|| format!("\"{name}\" is {expected}.")),
+            NewMemory::Value => given(&values.value, "value"),
+            NewMemory::Checked => given(&values.checked, "checked"),
+        }
     }
 
     fn visit_instance(&mut self, element: &ElementNode, context: &Context) {
@@ -931,11 +1020,12 @@ fn validate_fixtures(source: &str, signature: &Signature, types: &TypeTable, con
     for (name, fixture) in cases {
         let props = fixture.get("props").and_then(Value::as_object);
         let slots = fixture.get("slots");
-        let (Some(fixture), Some(props), true) = (fixture.as_object(), props, slots.is_none_or(Value::is_object)) else {
-            problems.push(format!("\"{name}\" needs a \"props\" object and may have a \"slots\" object."));
+        let memory = fixture.get("remembers");
+        let (Some(fixture), Some(props), true) = (fixture.as_object(), props, [slots, memory].into_iter().flatten().all(Value::is_object)) else {
+            problems.push(format!("\"{name}\" needs a \"props\" object and may have \"slots\" and \"remembers\", which are objects too."));
             continue;
         };
-        if let Some(extra) = fixture.keys().find(|key| *key != "props" && *key != "slots") {
+        if let Some(extra) = fixture.keys().find(|key| !["props", "slots", "remembers"].contains(&key.as_str())) {
             problems.push(format!("\"{name}\" has an unknown key \"{extra}\"."));
         }
         for prop in signature.props.values() {
@@ -947,6 +1037,15 @@ fn validate_fixtures(source: &str, signature: &Signature, types: &TypeTable, con
         }
         for key in props.keys().filter(|key| !signature.props.contains_key(*key)) {
             problems.push(format!("\"{name}\" sets \"{key}\", which is not a prop."));
+        }
+        for (key, value) in memory.and_then(Value::as_object).into_iter().flatten() {
+            match signature.remembers.get(key) {
+                None => problems.push(format!("\"{name}\" starts with \"{key}\", which the component does not remember.")),
+                Some(Prop { kind, .. }) if !matches_type(value, kind, types) => {
+                    problems.push(format!("\"{name}\": what it remembers as \"{key}\" is not a valid {}.", print_type(kind)));
+                }
+                _ => {}
+            }
         }
         for (slot, content) in slots.and_then(Value::as_object).into_iter().flatten() {
             if !signature.slots.contains(slot) {

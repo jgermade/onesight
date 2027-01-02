@@ -1,6 +1,7 @@
 <!-- The app, going from one view to another as who uses it. Its data are the examples: no code runs. -->
 <script :setup="{ project, start, siteStyles, margin, width, examplesOf }: Props" lang="ts">
   import type { CompiledProject, Fixture } from '@onesight/core'
+  import type { Memory } from '@onesight/render'
   import type { Visit } from './flow'
 
   interface Props {
@@ -18,10 +19,12 @@
   const { picks } = await import('./choices')
   const { cssAt, moveFiles } = await import('./address')
   const { afterEvent, afterLink, propsOf, startVisit } = await import('./flow')
-  const { renderComponent, renderStyles, watchAway } = await import('@onesight/render')
+  const { renderComponent, renderStyles, takePlace, watchAway } = await import('@onesight/render')
 
   let visits: readonly Visit[] = $raw(startVisit(project, start))
   let note = ''
+  /** What the components of the view remember, which goes on when the view changes and not in another one. */
+  const kept = $raw({ memory: new Map() as Memory, of: '' })
   let example = 'default'
   $: now = $raw(visits.at(-1)!)
   $: examples = $raw(project.components.has(now.view) ? examplesOf(now.view) : {})
@@ -34,13 +37,6 @@
   }
   const back = (): void => go({ visits: visits.slice(0, -1), note: '' })
 
-  /** Where an element is, as the indexes of it and what is around it. */
-  const placeOf = (element: Element, root: Element): number[] => {
-    const place: number[] = []
-    for (let at = element; at !== root && at.parentElement; at = at.parentElement) place.unshift([...at.parentElement.children].indexOf(at))
-    return place
-  }
-
   const draw = (..._: readonly unknown[]): void => {
     const page = $self('iframe')?.contentDocument
     if (!page?.body || !project.components.has(now.view)) return
@@ -52,30 +48,25 @@
     body.style.margin = `${margin ?? 24}px`
     const fixture = examples[example] ?? examples.default
     if (!fixture) return
-    // The one that is being used is new too: the focus and the cursor go to it.
-    const focused = page.activeElement && page.activeElement !== body && body.contains(page.activeElement) ? page.activeElement as HTMLInputElement : undefined
-    const place = focused && placeOf(focused, body)
-    const cursor = focused && 'selectionStart' in focused ? [focused.selectionStart, focused.selectionEnd] as const : undefined
+    const shown = `${visits.length} ${now.view} ${example}`
+    if (kept.of !== shown) Object.assign(kept, { memory: new Map(), of: shown })
     const drawn = renderComponent(project, now.view, {
-      props: propsOf(now, fixture), ...(fixture.slots && { slots: fixture.slots }),
+      props: propsOf(now, fixture), ...(fixture.slots && { slots: fixture.slots }), memory: kept.memory, onRedraw: moveFiles,
       onEvent: (event, argument) => { if (visits.length === visit) go(afterEvent(project, visits, event, argument)) },
       onLink: (view, params) => go(afterLink(project, visits, view, params)),
     }, document.implementation.createHTMLDocument())
     moveFiles(drawn)
     // Nothing leaves the app: the other links are of the web.
-    drawn.addEventListener('click', (event) => {
+    body.onclick = (event) => {
       const link = (event.target as Element).closest?.('a[href]')
       if (!link || event.defaultPrevented) return
       event.preventDefault()
       note = `It is a link to ${link.getAttribute('href')}.`
-    })
-    drawn.addEventListener('submit', (event) => event.preventDefault())
-    body.replaceChildren(drawn)
-    const next = place?.reduce<Element | undefined>((element, index) => element?.children[index], body) as HTMLInputElement | undefined
-    if (!next || next.localName !== focused?.localName) return
-    next.focus()
-    // Not every kind of field has a cursor.
-    if (cursor && cursor[0] !== null) next.setSelectionRange(cursor[0], cursor[1])
+    }
+    body.onsubmit = (event) => event.preventDefault()
+    // The one that is being used is new too: the focus and the cursor go to it.
+    if (body.firstElementChild) takePlace(body.firstElementChild, drawn)
+    else body.append(drawn)
   }
   $: draw(project, now, example, examples, siteStyles, margin)
 </script>

@@ -69,6 +69,15 @@ fn print_component(model: &ComponentModel, is_application: bool, has_marks: bool
         script.push(format!("defineEmits<{{\n{}}}>()", members.collect::<String>()));
     }
 
+    if !model.remembers.is_empty() {
+        script.insert(0, "import { ref } from 'vue'".into());
+        separate(&mut script);
+        script.extend(model.remembers.iter().map(|memory| {
+            let start = memory.default.as_ref().map(print_literal).unwrap_or_default();
+            format!("const {} = ref<{}>({start})", memory.name, names.print_type(&memory.kind))
+        }));
+    }
+
     let name = &model.name;
     let script: String = script.iter().map(|line| format!("{line}\n")).collect();
     let markup = Printer { component: name, is_application, has_marks }.node(&model.root, 1, &[], false);
@@ -216,7 +225,9 @@ fn print_handler(handler: &ModelHandler, on: &str, field: Option<&str>) -> Strin
         Some(ModelArgument::Value) => format!(", {}", property("value")),
         Some(ModelArgument::Checked) => format!(", {}", property("checked")),
     };
-    format!("@{on}=\"$emit('{}'{argument})\"", handler.emit)
+    let told = handler.emit.iter().map(|emit| format!("$emit('{emit}'{argument})"));
+    let changed = handler.changes.iter().map(|change| format!("{} = {}", change.name, escape_attribute(&code::print_new_value(change, property))));
+    format!("@{on}=\"{}\"", told.chain(changed).collect::<Vec<_>>().join("; "))
 }
 
 fn field_type(node: &ModelElement) -> &'static str {

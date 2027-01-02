@@ -4,10 +4,11 @@ use std::collections::{BTreeSet, HashSet};
 
 use onesight_core::css::{scope_attribute, scope_css};
 use onesight_core::diagnostics::FormatError;
+use onesight_core::expression::{Change, NewMemory};
 use onesight_core::json::print_number;
 use onesight_core::model::{
-    AttributeText, ChartDraws, CompiledProject, ComponentModel, ModelElement, ModelLink, ModelNode, ModelValue, named_types, pascal_case, print_resolved,
-    walk_model,
+    AttributeText, ChartDraws, CompiledProject, ComponentModel, ModelElement, ModelHandler, ModelLink, ModelNode, ModelValue, named_types, pascal_case,
+    print_resolved, walk_model,
 };
 use onesight_core::semantics::DEFAULT_SLOT;
 use onesight_core::text::{is_space, utf16_len};
@@ -182,6 +183,31 @@ impl Names {
             format!("  {}{mark}: {}", prop.name, self.print_type(&prop.kind))
         };
         model.props.iter().map(print).collect()
+    }
+}
+
+/// What a handler does, as code: one call alone, or several in a block.
+pub fn print_calls(calls: &[String]) -> String {
+    match calls {
+        [only] => only.clone(),
+        _ => format!("{{ {} }}", calls.join("; ")),
+    }
+}
+
+/// Whether a handler needs what the event carries: the value of its field, or what a component tells.
+pub fn takes_value(handler: &ModelHandler) -> bool {
+    use onesight_core::model::ModelArgument;
+    matches!(handler.argument, Some(ModelArgument::Value | ModelArgument::Checked))
+        || handler.changes.iter().any(|change| matches!(change.to, NewMemory::Value | NewMemory::Checked))
+}
+
+/// The value that something remembered takes, as code. `given` is what the event carries.
+pub fn print_new_value(Change { name, to }: &Change, given: impl Fn(&str) -> String) -> String {
+    match to {
+        NewMemory::Opposite => format!("!{name}"),
+        NewMemory::Static { value } => print_literal(value),
+        NewMemory::Value => given("value"),
+        NewMemory::Checked => given("checked"),
     }
 }
 

@@ -5,9 +5,9 @@ import { address, type Language, type View } from './addresses'
 export type Read = { state: string; steps?: readonly string[]; not?: true } | { event: 'value' | 'checked' } | { value: unknown }
 /** The props of a component that change in the page. */
 export type Live = Readonly<Record<string, Read | undefined>>
-export type Action = { toggle: string } | { set: string; to: Read } | { go: string; with: readonly Read[] } | { send: string; value?: Read | undefined }
+export type Action = { toggle: string } | { set: string; to: Read | undefined } | { go: string; with: readonly Read[] } | { send: string; value?: Read | undefined }
 /** What each event of a component does. */
-export type On = Readonly<Record<string, ((value?: Read) => Action | undefined) | undefined>>
+export type On = Readonly<Record<string, ((value?: Read) => Action | readonly Action[] | undefined) | undefined>>
 
 /** A prop of a component, or its opposite, if it changes in the page. */
 export function read(live: Live | undefined, prop: string, steps: readonly string[], isNegated: boolean): Read | undefined {
@@ -15,6 +15,17 @@ export function read(live: Live | undefined, prop: string, steps: readonly strin
   if (!found || !('state' in found)) return undefined
   const isNot = isNegated !== (found.not === true)
   return { state: found.state, ...(found.steps || steps.length > 0 ? { steps: [...found.steps ?? [], ...steps] } : {}), ...(isNot && { not: true as const }) }
+}
+
+/** Several things that one event does, in order. */
+export const all = (...actions: readonly (Action | readonly Action[] | undefined)[]): readonly Action[] => actions.flatMap((action) => action ?? [])
+
+const counts = new WeakMap<Request, number>()
+/** A name in the state of the page for each thing that a component remembers, which is another one each time that it is in the page. */
+export function remember<Name extends string>(page: Request, names: readonly Name[]): Readonly<Record<Name, { state: string }>> {
+  const count = (counts.get(page) ?? 0) + 1
+  counts.set(page, count)
+  return Object.fromEntries(names.map((name) => [name, { state: `${name}-${count}` }])) as Record<Name, { state: string }>
 }
 
 /** For an attribute, without what does not change. */

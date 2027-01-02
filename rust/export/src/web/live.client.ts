@@ -1,5 +1,5 @@
 // Generated from views.json. Do not edit.
-// What changes in a page without asking for another one: the state of its view.
+// What changes in a page without asking for another one: the state of its view, and what its components remember.
 import type { Action, Read } from './live'
 
 type Values = Record<string, unknown>
@@ -73,6 +73,12 @@ function showIn(element: Element, name: string): (value: unknown) => void {
   }
 }
 
+/** What some components remember, as they start. */
+const memoryOf = (elements: Iterable<Element>): Values => {
+  const marks = [...elements].map((element) => element.getAttribute('data-onesight-remembers'))
+  return Object.assign({}, ...marks.map((mark) => (mark ? JSON.parse(mark) as Values : {}))) as Values
+}
+
 /** What is between two comments, which is there only if something holds. */
 function block(start: Comment, end: Comment): (value: unknown) => void {
   let away: DocumentFragment | undefined
@@ -90,6 +96,8 @@ function block(start: Comment, end: Comment): (value: unknown) => void {
     } else if (!value && !away) {
       away = document.createDocumentFragment()
       while (start.nextSibling && start.nextSibling !== end) away.append(start.nextSibling)
+      // What is no longer there forgets.
+      set(memoryOf(away.querySelectorAll('[data-onesight-remembers]')))
     }
   }
 }
@@ -103,8 +111,12 @@ function scan(root: Node): void {
     const live = element.getAttribute('data-onesight-live')
     for (const [name, read] of Object.entries<Read>(live ? JSON.parse(live) : {})) shown.push({ read, show: showIn(element, name) })
     const on = element.getAttribute('data-onesight-on')
-    for (const [name, action] of Object.entries<Action>(on ? JSON.parse(on) : {})) element.addEventListener(name, (event) => run(action, event))
+    for (const [name, actions] of Object.entries<Action | Action[]>(on ? JSON.parse(on) : {})) {
+      // They read the page before it changes, and by then the event may have no element.
+      element.addEventListener(name, (event) => { for (const action of [actions].flat()) run(action, event) })
+    }
   }
+  state = { ...memoryOf(elements), ...state }
   const open: Comment[] = []
   for (const comment of comments) {
     if (comment.data.startsWith('onesight-')) open.push(comment)
@@ -128,13 +140,13 @@ function scan(root: Node): void {
 
 let last: Element | null = null
 function start(): void {
+  if (document.body === last) return
+  last = document.body
   const first = document.getElementById('onesight-state')
-  if (!first || first === last) return
-  last = first
   shown = []
-  view = first.dataset.view ?? ''
-  language = first.dataset.language ?? ''
-  state = JSON.parse(first.textContent!) as Values
+  view = first?.dataset.view ?? ''
+  language = first?.dataset.language ?? ''
+  state = first ? JSON.parse(first.textContent!) as Values : {}
   scan(document.body)
 }
 start()

@@ -7,7 +7,7 @@ use serde::{Serialize, Serializer};
 
 use crate::ast::{AttributeValue, ElementNode, Node};
 use crate::diagnostics::FormatError;
-use crate::expression::{Condition, EventArgument, Path, parse_handler, parse_path, print_path};
+use crate::expression::{Change, Condition, EventArgument, Path, parse_handler, parse_path, print_path};
 use crate::parser::parse;
 use crate::project::ProjectSource;
 use crate::rich_text::RichKind;
@@ -46,9 +46,14 @@ pub enum ModelArgument {
 pub struct ModelHandler {
     /// DOM event, or event of the instance.
     pub on: String,
-    pub emit: String,
+    /// The event of the component that it tells, before it changes anything.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub argument: Option<ModelArgument>,
+    /// What the component remembers from then on.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -218,6 +223,8 @@ pub struct ComponentModel {
     #[serde(rename = "isView")]
     pub is_view: bool,
     pub props: Vec<Prop>,
+    /// What it remembers by itself, each one with the value that it starts with.
+    pub remembers: Vec<Prop>,
     pub slots: Vec<String>,
     pub events: IndexMap<String, Option<Member>>,
     /// An element, or also a component in a view.
@@ -319,7 +326,7 @@ impl Builder<'_> {
         let nodes = parse(html)?;
         let template = nodes.iter().find_map(Node::as_element).ok_or_else(|| broken("no template"))?;
         let member = |prop: &Prop| (prop.name.clone(), Member { kind: prop.kind.clone(), optional: prop.optional });
-        let scope: Members = signature.props.values().map(member).collect();
+        let scope: Members = signature.props.values().chain(signature.remembers.values()).map(member).collect();
         let children = self.nodes(&self.locate(&template.children, &[]), &scope, false)?;
         let Some(root) = children.into_iter().next() else { return Err(broken("no root")) };
         let mut rich = IndexSet::new();
@@ -333,6 +340,7 @@ impl Builder<'_> {
             name: signature.name.clone(),
             is_view: signature.is_view,
             props: signature.props.values().cloned().collect(),
+            remembers: signature.remembers.values().cloned().collect(),
             slots: signature.slots.iter().cloned().collect(),
             events: signature.events.clone(),
             root,
@@ -691,7 +699,7 @@ impl Builder<'_> {
                 Some(EventArgument::Value) => Some(ModelArgument::Value),
                 Some(EventArgument::Checked) => Some(ModelArgument::Checked),
             };
-            handlers.push(ModelHandler { on: on.into(), emit: handler.event, argument });
+            handlers.push(ModelHandler { on: on.into(), emit: handler.event, argument, changes: handler.changes });
         }
         Ok(handlers)
     }

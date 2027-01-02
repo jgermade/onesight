@@ -47,7 +47,7 @@ pub struct Shot {
 
 impl Shot {
     fn to_json(&self) -> Value {
-        json!({ "component": self.component, "props": self.fixture.props, "slots": self.fixture.slots.clone().unwrap_or_default() })
+        json!({ "component": self.component, "props": self.fixture.props, "slots": self.fixture.slots.clone().unwrap_or_default(), "remembers": self.fixture.remembers })
     }
 }
 

@@ -459,6 +459,39 @@
                 "properties": {
                   "op": {
                     "type": "string",
+                    "const": "setMemory"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "string, number, boolean or a union, for example 's' | 'm'. null to forget it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "default": {
+                    "description": "The value that it starts with. Always needed, but to forget it.",
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                },
+                "required": [
+                  "op",
+                  "name",
+                  "type"
+                ],
+                "description": "Declare something that the component remembers by itself, such as isOpen, or change it or forget it."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
                     "const": "addVariant"
                   },
                   "prop": {
@@ -532,6 +565,14 @@
                             "additionalProperties": {
                               "type": "string"
                             }
+                          },
+                          "remembers": {
+                            "description": "What the component remembers in this case, such as { \"isOpen\": true }, if it is not what it starts with.",
+                            "type": "object",
+                            "propertyNames": {
+                              "type": "string"
+                            },
+                            "additionalProperties": {}
                           }
                         },
                         "required": [

@@ -1,5 +1,5 @@
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { beforeEach, expect, it } from 'vitest'
 import { componentButton, directory, file, open, page, pick, preview, root, selectedNode, server } from './harness.js'
 
@@ -243,6 +243,33 @@ it('makes an app of four views, connects it and goes through it, without writing
   await bar.getByText('settings', { exact: true }).waitFor()
   await bar.getByRole('button', { name: 'Stop' }).click()
   await card('help').waitFor()
+})
+
+it('tries a view with a component that remembers, and it goes on when the view changes', async () => {
+  const write = async (path: string, text: string): Promise<void> => {
+    await mkdir(dirname(join(directory, path)), { recursive: true })
+    await writeFile(join(directory, path), text)
+  }
+  await write('fold-box/fold-box.html', `<template component="fold-box" remembers="isOpen: boolean = false; text: string = ''">
+  <div class="fold"><button type="button" on-click="isOpen = !isOpen">Fold</button><template if="isOpen"><input value="{text}" on-input="text = $value"><output>{text}</output><a href="/x">Out</a></template></div>
+</template>
+`)
+  await write('fold-box/fold-box.fixtures.json', '{ "default": { "props": {} } }\n')
+  await write('folds/folds.html', '<template view="folds" props="isOn: boolean">\n  <main><fold-box></fold-box><button type="button" class="more" aria-pressed="{isOn}" on-click="change()">More</button></main>\n</template>\n')
+  await write('folds/folds.fixtures.json', '{ "default": { "props": { "isOn": false } } }\n')
+  await write('views.json', JSON.stringify({ start: 'folds', views: { folds: { state: { isOn: false }, on: { change: { toggle: 'isOn' } } } } }))
+  await open('folds')
+  await page.getByRole('button', { name: 'Try', exact: true }).click()
+  await app('.fold button').click()
+  await app('.fold input').pressSequentially('hey')
+  expect(await app('output').textContent()).toBe('hey')
+  await app('.more').click()
+  await app('.more[aria-pressed="true"]').waitFor()
+  expect(await app('output').textContent()).toBe('hey')
+  await app('.fold a').click()
+  await page.getByText('It is a link to /x.').waitFor()
+  await app('.fold button').click()
+  await expect.poll(() => app('output').count()).toBe(0)
 })
 
 it('folds the panels at the sides, and remembers it', async () => {

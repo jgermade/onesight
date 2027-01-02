@@ -189,3 +189,48 @@ describe('fixtures', () => {
     [{ default: { props: { user }, slots: { default: '<b>' } } }],
   ])('rejects %j', (fixtures) => expect(codes(html, fixtures)).toEqual(['invalid-fixture']))
 })
+
+describe('what a component remembers', () => {
+  const MEMORY = "isOpen: boolean = false; text: string = ''; size: 's' | 'm' = 's'; n2: number = 0"
+  const check = (body: string, remembers = MEMORY, fixtures: unknown = FIXTURE): string[] =>
+    codes(`<template component="x-test" props="${PROPS}" remembers="${remembers}"><div>${body}</div></template>`, fixtures)
+
+  it.each([
+    '<b on-click="isOpen = !isOpen" aria-expanded="{isOpen}" hidden="{!isOpen}">{text}{size}{n2}</b>',
+    `<b on-click="isOpen = true; text = 'a; (b)'; size = 'm'; n2 = -1; select(user.id)">x</b>`,
+    '<input value="{text}" on-input="text = $value; search($value)"><input type="checkbox" on-change="isOpen = $checked">',
+    '<x-child label="a" open="{isOpen}" on-pick="text = $value" on-leave="isOpen = false"></x-child>',
+    '<template if="isOpen">x</template>',
+  ])('%s', (body) => expect(check(body)).toEqual([]))
+
+  it.each([
+    ['invalid-change', '<b on-click="on = !on">x</b>'],
+    ['invalid-change', '<b on-click="other = true">x</b>'],
+    ['invalid-change', '<b on-click="text = !text">x</b>'],
+    ['invalid-change', '<b on-click="isOpen = 1">x</b>'],
+    ['invalid-change', `<b on-click="size = 'xl'">x</b>`],
+    ['invalid-change', '<b on-click="isOpen = true; isOpen = false">x</b>'],
+    ['invalid-change', '<b on-click="text = $value">x</b>'],
+    ['invalid-change', '<input on-input="n2 = $value">'],
+    ['invalid-handler', '<b on-click="select(); isOpen = true">x</b>'],
+    ['invalid-handler', '<b on-click="isOpen = on">x</b>'],
+    ['invalid-handler', '<b on-click="isOpen = true;">x</b>'],
+  ])('%s: %s', (code, body) => expect(check(body)).toEqual([code]))
+
+  it.each([
+    ['invalid-memory', 'isOpen: boolean'],
+    ['invalid-memory', 'isOpen?: boolean'],
+    ['invalid-memory', 'user2: User'],
+    ['invalid-memory', 'isOpen: boolean = 1'],
+    ['name-collision', 'on: boolean = false'],
+    ['reserved-name', 'class: boolean = false'],
+    ['reserved-name', 'state: boolean = false'],
+  ])('%s: %s', (code, remembers) => expect(check('x', remembers)).toEqual([code]))
+
+  it('is not for a view, and a case can start in another way', () => {
+    expect(codes('<template component="x-test" props="state?: string; user: User; users: User[]; on: boolean; n: number"><b>{state}</b></template>')).toEqual([])
+    const withMemory = (remembers: unknown) => ({ default: { ...FIXTURE.default, remembers } })
+    expect(check('x', MEMORY, withMemory({ isOpen: true }))).toEqual([])
+    for (const wrong of [{ isOpen: 'yes' }, { other: 1 }, []]) expect(check('x', MEMORY, withMemory(wrong)), JSON.stringify(wrong)).toEqual(['invalid-fixture'])
+  })
+})

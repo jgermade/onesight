@@ -27,8 +27,8 @@ The rule to choose: **with steps, sections or data of its own, it is an app. If 
 Each project has two: one of components, and one of apps. They take the place of "New app", with its own components, and of the components of a brand.
 
 - Who uses each one is always seen, and what nobody uses too.
-- A brand stays, and is only the look: colors, fonts, logos and the values of the design. Each app that is published has one. **To confirm**: today a brand has components too, and with this they are
-  of the project.
+- A brand stays, and is only the look: colors, fonts, logos and the values of the design. Each app that is published has one. The components that a brand has
+  today go to the project. If two have the same name and are not the same, both are kept and one is renamed. Sharing components between projects is for later, as a library and not through a brand.
 
 ## An app is a machine of states
 
@@ -182,7 +182,6 @@ The days are indicative. The form of `igermade` (13b) does not wait: it works wi
 
 | Question | Before | Proposal |
 |---|---|---|
-| Whether the components of a brand become of the project | 16b | Yes. A brand is only the look, so the same app can be seen with two |
 | What happens with two apps of today in one project | 16b | They share the catalogs. Two components with the same name and different content keep both, and one changes its name |
 | Whether a dialog is a state of the app that opens it | 16c | Yes: a state that is seen over the one before |
 | Whether an app starts again when somebody comes back to it | 16d | Yes, unless whoever uses it keeps it. A form that loses what was written is the case to try |

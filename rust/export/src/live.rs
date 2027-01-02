@@ -4,10 +4,13 @@
 use std::collections::BTreeSet;
 
 use indexmap::IndexMap;
+use onesight_core::expression::NewMemory;
 use onesight_core::json::{print_json, quote};
 use onesight_core::model::{CompiledProject, ComponentModel, ModelArgument, ModelHandler, ModelNode, ModelValue, ResolvedPath, print_access, walk_model};
 use onesight_core::views::{Action, Go, Set, Toggle, ViewSettings};
 use serde_json::Value;
+
+use crate::code::print_literal;
 
 /// Which props of each component can change in the page.
 pub struct Live<'a> {
@@ -26,6 +29,10 @@ impl<'a> Live<'a> {
             let state: BTreeSet<&str> = settings.into_iter().flat_map(|settings| settings.state.keys().map(String::as_str)).collect();
             is_used |= !model.events.is_empty();
             props.insert(&model.name, state);
+        }
+        for model in project.components.values().filter(|model| !model.remembers.is_empty()) {
+            is_used = true;
+            props.insert(&model.name, model.remembers.iter().map(|memory| memory.name.as_str()).collect());
         }
         // Until nothing else takes one: no component contains itself.
         let mut waiting: Vec<&str> = props.keys().copied().collect();
@@ -60,7 +67,7 @@ pub fn print_read(path: &ResolvedPath, negated: bool) -> String {
 }
 
 impl Live<'_> {
-    /// `$on?.select?.({ value: user.id })`. `given` is what the event itself carries.
+    /// `$on?.select?.({ value: user.id })`, and what the component remembers then. `given` is what the event itself carries.
     pub fn print_call(&self, component: &str, handler: &ModelHandler, given: impl Fn(&str) -> String) -> String {
         let argument = match &handler.argument {
             None => String::new(),
@@ -69,7 +76,19 @@ impl Live<'_> {
             Some(ModelArgument::Path { path }) if self.has(component, path) => format!("{} ?? {{ value: {} }}", print_read(path, false), print_access(path)),
             Some(ModelArgument::Path { path }) => format!("{{ value: {} }}", print_access(path)),
         };
-        format!("$on?.{}?.({argument})", handler.emit)
+        let told = handler.emit.iter().map(|emit| format!("$on?.{emit}?.({argument})"));
+        let changed = handler.changes.iter().map(|change| {
+            let state = format!("$own.{}.state", change.name);
+            let to = match &change.to {
+                NewMemory::Opposite => return format!("{{ toggle: {state} }}"),
+                NewMemory::Static { value } => format!("{{ value: {} }}", print_literal(value)),
+                NewMemory::Value => given("value"),
+                NewMemory::Checked => given("checked"),
+            };
+            format!("{{ set: {state}, to: {to} }}")
+        });
+        let all: Vec<String> = told.chain(changed).collect();
+        if let [only] = &all[..] { only.clone() } else { format!("$all({})", all.join(", ")) }
     }
 }
 

@@ -258,6 +258,9 @@ pub struct Fixture {
     pub props: Map<String, Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slots: Option<IndexMap<String, String>>,
+    /// What the component remembers in this case, if it is not what it starts with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remembers: Option<Map<String, Value>>,
 }
 
 /// The cases of a component as written, with references. The project has to be valid.
@@ -271,5 +274,5 @@ pub fn resolve_fixture(project: &ProjectSource, fixture: &Fixture, language: Opt
     let content = project.content.as_ref();
     let language = language.or_else(|| content?.languages.first().map(String::as_str));
     let resolve = |(name, value): (&String, &Value)| Ok((name.clone(), resolve_content(value, content, language)?));
-    Ok(Fixture { props: fixture.props.iter().map(resolve).collect::<Result<_, _>>()?, slots: fixture.slots.clone() })
+    Ok(Fixture { props: fixture.props.iter().map(resolve).collect::<Result<_, _>>()?, slots: fixture.slots.clone(), remembers: fixture.remembers.clone() })
 }

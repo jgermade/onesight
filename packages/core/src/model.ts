@@ -27,8 +27,16 @@ export type ModelArgument =
 export interface ModelHandler {
   /** DOM event, or event of the instance. */
   readonly on: string
-  readonly emit: string
+  /** The event of the component that it tells, before it changes anything. */
+  readonly emit?: string
   readonly argument?: ModelArgument
+  /** What the component remembers from then on. */
+  readonly changes?: readonly Change[]
+}
+
+export interface Change {
+  readonly name: string
+  readonly to: { readonly kind: 'opposite' | 'value' | 'checked' } | { readonly kind: 'static'; readonly value: Literal }
 }
 
 export type ModelValue<T> =
@@ -119,6 +127,8 @@ export interface ComponentModel {
   /** A screen, which nothing contains. */
   readonly isView: boolean
   readonly props: readonly Prop[]
+  /** What it remembers by itself, each one with the value that it starts with. */
+  readonly remembers: readonly Prop[]
   readonly slots: readonly string[]
   readonly events: ReadonlyMap<string, Member | undefined>
   /** In a view it can be another component. */

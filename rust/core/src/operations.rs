@@ -19,7 +19,7 @@ use crate::text::{collapse, is_space, run, trim};
 use crate::tree::{
     NodePath, TreeError, element_at, element_at_mut, indexed_children, insert_at, move_node, node_at, print_node_path, remove_at, require_content,
 };
-use crate::types::{Literal, Prop, Type, interface_ranges, parse_props, print_prop};
+use crate::types::{Literal, Prop, Type, interface_ranges, parse_memory, parse_props, print_prop};
 use crate::validate::{ProjectDiagnostic, RESERVED_VIEWS, is_component_name, is_view_name, validate_project};
 use crate::views::{fill_params, prune_view, set_start, set_view};
 
@@ -116,6 +116,14 @@ pub enum Operation {
     RemoveProp {
         name: String,
     },
+    /// Declares something that the component remembers by itself, or changes it. Without `type`, it forgets it.
+    SetMemory {
+        name: String,
+        #[serde(rename = "type", deserialize_with = "Option::deserialize")]
+        kind: Option<String>,
+        /// The value that it starts with.
+        default: Option<Literal>,
+    },
     /// Adds a value to a string union prop, creating the prop (which then needs `default`)
     /// and its `data-*` attribute on `node`, the root by default.
     AddVariant {
@@ -165,6 +173,7 @@ impl Operation {
             Self::CopyProps { .. } => "copyProps",
             Self::SetProp { .. } => "setProp",
             Self::RemoveProp { .. } => "removeProp",
+            Self::SetMemory { .. } => "setMemory",
             Self::AddVariant { .. } => "addVariant",
             Self::SetFixture { .. } => "setFixture",
             Self::SetView { .. } => "setView",
@@ -179,6 +188,7 @@ impl Operation {
 pub struct NewFixture {
     pub props: Map<String, Value>,
     pub slots: Option<Map<String, Value>>,
+    pub remembers: Option<Map<String, Value>>,
 }
 
 /// `null` is a value too, and not the same as nothing.
@@ -351,18 +361,22 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
                 Ok(())
             })?;
         }
+        Operation::SetMemory { name, kind, default } => set_memory(source, name, kind.as_deref(), default.as_ref())?,
         Operation::AddVariant { prop, value, default, node, declarations } => {
             add_variant(source, prop, value, default.as_deref(), node.as_deref(), declarations.as_ref())?;
         }
         Operation::SetFixture { name, fixture } => {
             source.fixtures = update_fixtures(&source.fixtures, |cases| {
-                let Some(NewFixture { props, slots }) = fixture else {
+                let Some(NewFixture { props, slots, remembers }) = fixture else {
                     cases.shift_remove(name);
                     return;
                 };
                 let mut case = json!({ "props": props });
                 if let Some(slots) = slots {
                     case["slots"] = Value::Object(slots.clone());
+                }
+                if let Some(remembers) = remembers {
+                    case["remembers"] = Value::Object(remembers.clone());
                 }
                 cases.insert(name.clone(), case);
             })?;
@@ -652,13 +666,48 @@ fn media_block(sheet: &mut Stylesheet, media: &str, is_rule: &impl Fn(&CssNode) 
     sheet.root.nodes.len() - 1
 }
 
-fn add_prop(source: &mut ComponentSource, name: &str, kind: &str, optional: bool, default: Option<&Literal>, fixture: Option<&Value>) -> Result<(), Problem> {
-    let default = default.map_or(String::new(), |default| match default {
+fn print_default(default: Option<&Literal>) -> String {
+    default.map_or(String::new(), |default| match default {
         Literal::Text(text) => format!(" = '{text}'"),
         Literal::Number(number) => format!(" = {}", crate::json::print_number(*number)),
         Literal::Flag(flag) => format!(" = {flag}"),
-    });
-    let text = format!("{name}{}: {kind}{default}", if optional { "?" } else { "" });
+    })
+}
+
+/// The markup that still uses what it forgets is a problem of the result.
+fn set_memory(source: &mut ComponentSource, name: &str, kind: Option<&str>, default: Option<&Literal>) -> Result<(), Problem> {
+    let Some(kind) = kind else {
+        source.html = update_declared(&source.html, "remembers", |memory| {
+            let before = memory.len();
+            memory.retain(|one| one.name != name);
+            if memory.len() == before { fail(format!("The component does not remember \"{name}\".")) } else { Ok(()) }
+        })?;
+        source.fixtures = update_fixtures(&source.fixtures, |cases| {
+            for case in cases.values_mut().filter_map(Value::as_object_mut) {
+                let Some(memory) = case.get_mut("remembers").and_then(Value::as_object_mut) else { continue };
+                memory.shift_remove(name);
+                if memory.is_empty() {
+                    case.shift_remove("remembers");
+                }
+            }
+        })?;
+        return Ok(());
+    };
+    let text = format!("{name}: {kind}{}", print_default(default));
+    let mut declared = parse_memory(&text)?;
+    let (Some(new), true) = (declared.pop(), declared.is_empty()) else { return fail(format!("\"{text}\" is not one thing.")) };
+    source.html = update_declared(&source.html, "remembers", |memory| {
+        match memory.iter_mut().find(|one| one.name == new.name) {
+            Some(known) => *known = new,
+            None => memory.push(new),
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn add_prop(source: &mut ComponentSource, name: &str, kind: &str, optional: bool, default: Option<&Literal>, fixture: Option<&Value>) -> Result<(), Problem> {
+    let text = format!("{name}{}: {kind}{}", if optional { "?" } else { "" }, print_default(default));
     let mut props = parse_props(&text)?;
     let (Some(prop), true) = (props.pop(), props.is_empty()) else { return fail(format!("\"{text}\" is not one prop.")) };
     let name = prop.name.clone();
@@ -693,7 +742,11 @@ fn copy_props(project: &mut ProjectSource, component: &str, from: &str, names: O
     let example = case.and_then(|case| case["props"].as_object()).cloned().unwrap_or_default();
 
     let source = project.components.get_mut(component).ok_or_else(|| missing(component))?;
-    let own = props_of(&source.html)?;
+    let mut own = props_of(&source.html)?;
+    update_declared(&source.html, "remembers", |memory| {
+        own.append(&mut memory.clone());
+        Ok(())
+    })?;
     let mut used = HashSet::new();
     for node in &parse(&source.html)? {
         collect_names(node, &[], &mut used);
@@ -880,15 +933,23 @@ fn find_element(root: &ElementNode, test: &impl Fn(&ElementNode) -> bool) -> Opt
 }
 
 fn update_props(html: &str, update: impl FnOnce(&mut Vec<Prop>) -> Result<(), Problem>) -> Result<String, Problem> {
+    update_declared(html, "props", update)
+}
+
+/// Changes what `props` or `remembers` declare.
+fn update_declared(html: &str, attribute: &str, update: impl FnOnce(&mut Vec<Prop>) -> Result<(), Problem>) -> Result<String, Problem> {
     update_root(html, |root| {
-        let mut props = match root.attribute("props").map(|attribute| &attribute.value) {
+        let mut props = match root.attribute(attribute).map(|attribute| &attribute.value) {
             Some(AttributeValue::Static { value }) => parse_props(value)?,
             _ => Vec::new(),
         };
         update(&mut props)?;
         let text = props.iter().map(print_prop).collect::<Vec<_>>().join("; ");
+        if text.is_empty() && root.attribute(attribute).is_none() {
+            return Ok(());
+        }
         // As a text, also when it would read as an expression.
-        set_attribute(root, "props", (!text.is_empty()).then_some(NewValue::Text(text)).as_ref())
+        set_attribute(root, attribute, (!text.is_empty()).then_some(NewValue::Text(text)).as_ref())
     })
 }
 

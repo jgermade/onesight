@@ -220,6 +220,25 @@ describe('props, variants and fixtures', () => {
       .toBe('<p class="card big" data-card-tone="{cardTone}">x</p>')
   })
 
+  it('declares, changes and forgets what a component remembers', () => {
+    const source = project('<p title="{on}">x</p>'.replace(' title="{on}"', ''))
+    const set = (from: ProjectSource, ...operations: Operation[]): ProjectSource => {
+      const { project: after, edits, introduced } = applyOperations(from, 'x-a', operations)
+      expect(introduced).toEqual([])
+      expect(applyEdits(after, invertEdits(edits))).toEqual(from)
+      return after
+    }
+    const open = set(source, { op: 'setMemory', name: 'isOpen', type: 'boolean', default: false }, { op: 'setMemory', name: 'size', type: "'s' | 'm'", default: 's' },
+      { op: 'setFixture', name: 'open', fixture: { props: {}, remembers: { isOpen: true } } })
+    expect(open.components['x-a']!.html.split('\n')[0]).toBe(`<template component="x-a" props="on: boolean = true; label: string = 'l'" remembers="isOpen: boolean = false; size: 's' | 'm' = 's'">`)
+    expect(JSON.parse(open.components['x-a']!.fixtures).open).toEqual({ props: {}, remembers: { isOpen: true } })
+    const other = set(open, { op: 'setMemory', name: 'isOpen', type: 'boolean', default: true }, { op: 'setMemory', name: 'size', type: null })
+    expect(other.components['x-a']!.html).toContain(' remembers="isOpen: boolean = true">')
+    const none = set(other, { op: 'setMemory', name: 'isOpen', type: null })
+    expect(none.components['x-a']!.html).toBe(source.components['x-a']!.html)
+    expect(JSON.parse(none.components['x-a']!.fixtures).open).toEqual({ props: {} })
+  })
+
   it('creates and replaces shared types without touching the others', () => {
     const { project: after } = applyOperations(examples, 'app-button', [
       { op: 'setType', name: 'Tab', members: { id: 'string', label: 'string', active: 'boolean', 'badge?': 'number', 'user?': 'User' } },
@@ -267,6 +286,8 @@ describe('errors', () => {
     ['has no attribute', { op: 'setAttr', node: [0], name: 'id', value: null }],
     ['give "fixture"', { op: 'addProp', name: 'n', type: 'number' }],
     ['is not one prop', { op: 'addProp', name: 'n', type: 'number; m: number', fixture: 1 }],
+    ['does not remember "isOpen"', { op: 'setMemory', name: 'isOpen', type: null }],
+    ['needs the value that it starts with', { op: 'setMemory', name: 'isOpen', type: 'boolean' }],
     ['give "default"', { op: 'addVariant', prop: 'size', value: 'sm' }],
     ['not a union', { op: 'addVariant', prop: 'label', value: 'sm' }],
     ['already exists', { op: 'create', html: '<b></b>' }],

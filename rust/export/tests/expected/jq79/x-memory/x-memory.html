@@ -1,0 +1,26 @@
+<!-- Generated from x-memory.html. Do not edit. -->
+
+<script :setup="{ label, setIsOpen }">
+  await import('../away')
+  let isOpen = false
+  let text = 'a; b'
+  let size = 's'
+</script>
+
+<div :data-size="size" @escape="isOpen = false" data-onesight-hears="escape" data-c-x-memory=""
+  ><button
+    type="button"
+    :aria-expanded="isOpen"
+    @click="$emit('told', label); isOpen = !isOpen"
+    data-c-x-memory=""
+  >{{ label }}</button
+  ><input
+    :if="isOpen"
+    :value="text"
+    @input="$emit('typed', $event.currentTarget.value); text = $event.currentTarget.value"
+    data-c-x-memory=""
+  ><p :if="isOpen" data-c-x-memory="">{{ text }}{{ setIsOpen }}</p
+  ><form @submit.prevent="size = 'l'; text = ''" data-c-x-memory=""
+    ><button data-c-x-memory="">Send</button
+  ></form
+></div>

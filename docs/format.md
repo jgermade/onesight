@@ -114,6 +114,25 @@ string  = "'" , { character } , "'" | '"' , { character } , '"' ;   (* no escape
   name a prop or a loop variable.
 - An array holds a primitive or a declared type, not a union.
 
+## What a component remembers
+
+```html
+<template component="app-menu" props="label: string" remembers="isOpen: boolean = false">
+  <div class="menu" on-escape="isOpen = false" on-outside="isOpen = false">
+    <button type="button" aria-expanded="{isOpen}" on-click="isOpen = !isOpen">{label}</button>
+    <template if="isOpen"><nav><slot></slot></nav></template>
+  </div>
+</template>
+```
+
+- `remembers` is written as `props`. Each one is a string, a number, a boolean or a union, and needs the value that it
+  starts with. A view has none: its state is in `views.json`.
+- It is for what nobody else needs to know, such as whether a menu is open. Each instance remembers on its own, and
+  forgets when it is no longer there.
+- It is read as a prop, and only the component changes it, in its own [events](#events). The names share the namespace of
+  the props. In a component that remembers something, nothing can be called `state`.
+- A case of the fixtures may have `"remembers": { "isOpen": true }`, to see it in another way. The exported code does not have it.
+
 ## Data types
 
 `types.ts` holds the types that props refer to, one file per project.
@@ -247,6 +266,11 @@ targets runs later: put the condition there.
   `$emit` carries a single payload.
 - `$value` is the current value of an `input`, `textarea` or `select`, and `$checked`
   the state of an `input`. They are valid only as an event argument.
+- An event can also change what the component remembers, before the one that it emits or without one:
+  `on-click="isOpen = !isOpen"`, `on-click="isOpen = false; select(user.id)"`, `on-input="text = $value"`. What is at the
+  right is a literal, the opposite of the same boolean, `$value` or `$checked`.
+- **What is emitted is emitted first**, with the values of before the changes. To tell what was just written, use
+  `on-input="text = $value; search($value)"`, not `search(text)`.
 - `on-submit` always prevents the native submission. There are no modifiers.
 - `on-escape` and `on-outside` are not events of the browser. They say that the Escape
   key was pressed anywhere, or that there was a click out of the element, and only

@@ -22,10 +22,10 @@
 body { margin: 0 !important; overflow: hidden !important; }`
 
   /** `undefined` if its example does not match the component, which is told elsewhere. */
-  const draw = (page: Document, project: CompiledProject, { props: values, slots = {} }: Fixture, files: string): Element | undefined => {
+  const draw = (page: Document, project: CompiledProject, { props: values, slots = {}, remembers }: Fixture, files: string): Element | undefined => {
     try {
       // Where nothing is loaded, until the addresses are right.
-      const root = renderComponent(project, name, { props: values, slots }, document.implementation.createHTMLDocument())
+      const root = renderComponent(project, name, { props: values, slots, remembers }, document.implementation.createHTMLDocument())
       moveFiles(root, files)
       return page.adoptNode(root)
     } catch {

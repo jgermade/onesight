@@ -1,4 +1,4 @@
-import type { CompiledProject, ElementNode, NodePath, Fixture, Flow, FlowStep, Member, ModelNode, Operation, Prop, Type, ViewAction, ViewSettings } from '@onesight/core'
+import type { CompiledProject, ComponentModel, ElementNode, NodePath, Fixture, Flow, FlowStep, Member, ModelNode, Operation, Prop, Type, ViewAction, ViewSettings } from '@onesight/core'
 import { getAttribute, isAssignable } from '@onesight/core'
 
 /** The argument of an event, as `views.json` writes it. */
@@ -6,10 +6,10 @@ export const EVENT_VALUE = '$value'
 
 export const settingsOf = (project: CompiledProject, view: string): ViewSettings => project.views.views[view] ?? {}
 /** Whether the markup says the name of a prop, besides its declaration. */
-export const usesProp = (html: string, name: string): boolean => new RegExp(`(?:[{("!]| of )${name}(?![\\w-])`).test(html.replace(/ props="[^"]*"/, ''))
+export const usesProp = (html: string, name: string): boolean => new RegExp(`(?:[{("!]| of )${name}(?![\\w-])`).test(html.replace(/ (?:props|remembers)="[^"]*"/g, ''))
 /** How many times the markup says the name of a prop, or a path in it. */
 export const countUses = (html: string, name: string): number =>
-  [...html.replace(/ props="[^"]*"/, '').matchAll(new RegExp(`(?:[{("!]| of )${name.replaceAll('.', '\\.')}(?![\\w-])`, 'g'))].length
+  [...html.replace(/ (?:props|remembers)="[^"]*"/g, '').matchAll(new RegExp(`(?:[{("!]| of )${name.replaceAll('.', '\\.')}(?![\\w-])`, 'g'))].length
 
 export const isRequired = (prop: Prop): boolean => !prop.optional && prop.default === undefined
 
@@ -66,7 +66,8 @@ const AWAY = ['on-escape', 'on-outside'] as const
 
 /** The prop that opens the element, and its value when it is closed: from the condition around it, or from its attributes. */
 export function openedBy(project: CompiledProject, component: string, node: ElementNode, conditions: readonly string[]): { prop: string; closed: boolean } | undefined {
-  const isFlag = (name: string): boolean => project.components.get(component)?.props.some((prop) => prop.name === name && prop.type.kind === 'boolean') === true
+  const model = project.components.get(component)
+  const isFlag = (name: string): boolean => [...model?.props ?? [], ...model?.remembers ?? []].some((prop) => prop.name === name && prop.type.kind === 'boolean')
   const hides = (name: string): boolean => /^(hidden|aria-hidden|data-(is-)?(closed|hidden))$/.test(name)
   const attributes = node.attributes.flatMap(({ name, value }) =>
     (value.kind === 'expression' && (hides(name) || /^data-(is-)?(open|shown|visible|expanded)$/.test(name)) ? [{ prop: value.condition.path.join('.'), closed: value.condition.negated !== hides(name) }] : []))
@@ -100,9 +101,23 @@ export function closeAway(project: CompiledProject, component: string, node: Ele
     return [...set(null), ...(Object.keys(left).length < Object.keys(on).length ? [{ op: 'setView', settings: { on: left } } as const] : [])]
   }
   if (now[0] !== undefined) return set(now[0])
+  if (model?.remembers.some(({ name }) => name === opened.prop)) return set(`${opened.prop} = ${opened.closed}`)
   const what = opened.prop.replace(/^is(?=[A-Z])/, '').replace(/(Open|Shown|Visible)$/, '')
   const event = freeName(`close${what.charAt(0).toUpperCase()}${what.slice(1)}`, [...model?.events.keys() ?? []])
   return [...set(`${event}()`), ...(model?.isView ? [connect(project, component, event, { set: opened.prop, to: opened.closed })] : [])]
+}
+
+/** What a click can change of what the component remembers, as it is written. */
+export const changesOf = ({ remembers }: ComponentModel): { value: string; label: string }[] => remembers.flatMap(({ name, type }) => {
+  if (type.kind === 'union') return type.values.map((value) => ({ value: `${name} = '${value}'`, label: `${name}: ${value}` }))
+  if (type.kind !== 'boolean') return []
+  return [{ value: `${name} = !${name}`, label: `${name}: the opposite` }, { value: `${name} = true`, label: `${name}: yes` }, { value: `${name} = false`, label: `${name}: no` }]
+})
+
+/** What a handler changes, and the event that it tells after that. */
+export function partsOf(handler: string): { changes: string; event: string } {
+  const event = /(?:^|;)\s*([A-Za-z]\w*\([^()]*\))\s*$/.exec(handler)
+  return { changes: (event ? handler.slice(0, event.index) : handler).trim(), event: event?.[1] ?? '' }
 }
 
 export function describeAction(action: ViewAction | undefined): string {
