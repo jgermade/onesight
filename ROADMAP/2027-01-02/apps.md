@@ -103,12 +103,21 @@ A phase of its own, after the apps. For each place where an app is used, what it
 | Phase | What is there | What is missing, with its number |
 |---|---|---|
 | Components | The canvas, what it receives, what it remembers, what it tells, and its examples | Examples that do not fit |
-| Apps | The map of one app, and its states in the same canvas. "Try", with the examples | States that nothing takes to, events that do nothing, cases that are not drawn |
+| Apps | Which app is inside of which, the map of each one, and its states in the same canvas. "Try", with the examples | States that nothing takes to, events that do nothing, cases that are not drawn |
 | Data | What each app needs and asks for, where it is used, and its origin | What has no origin |
 | Preview | The app working, with its data, as people will use it | Nothing of its own: it goes back to where each thing is |
 | Export | Which app, with what, how it is served, its addresses and where it goes | All of the above |
 
 The user has drawings of the five, with a shop and with `igermade`, and has to accept them before 16c.
+
+## Which app is inside of which
+
+Apps has two views: **Hierarchy**, with all the apps of the project, and **States**, with the map of one. It opens in the first one.
+
+- Each line of the hierarchy says in which state of the app above it is. An app can be in several places, and is drawn in each one; choosing it marks them all, because it is only one.
+- It is worked out from what each app has inside, and is not written anywhere. It is changed by putting an app in a state, or taking it away.
+- An app that is not in any place, and is not published, is listed apart.
+- The list at the left is the same tree, and is the same in Apps, Data and Preview. In Data, each place of an app has its own origins. The catalog of the project stays flat, and says where each one is used.
 
 ## Preview
 
@@ -136,7 +145,7 @@ The user has drawings of the five, with a shop and with `igermade`, and has to a
 |---|---|---|
 | 16a. Components that remember | `remembers` and masks, in the format, the canvas and every exporter | The header of `igermade` opens its menu, and no page says it |
 | 16b. Apps in the core | The format, its checks, the operations, and turning a project of today | `igermade` and the site of 1sight are turned, and their webs come out the same |
-| 16c. The editor | The catalogs, the map of each app, going into the ones inside, and "Try" | A checkout of six states is made and tried without writing a file |
+| 16c. The editor | The catalogs, the hierarchy, the map of each app, going into the ones inside, and "Try" | A checkout of six states is made and tried without writing a file |
 | 16d. Applications | The machine of each app in Vue, React and Svelte, without dependencies | The checkout works alone, and inside a dialog, in the three |
 | 16e. Webs | The same in Astro. A state with an address is a page; an app inside of a page runs in the browser | The form of `igermade` is an app in its web |
 | 17a. Data | The phase, and the origins that are not an API | A cart is kept between two apps |
