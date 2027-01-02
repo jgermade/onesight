@@ -185,7 +185,7 @@ fn is_long(text: &str, limit: usize) -> bool {
 /// What has a name is looked for in the texts.
 fn is_name(kind: NamedKind, name: &str) -> bool {
     match kind {
-        NamedKind::Component => is_view_name(name),
+        NamedKind::Component => name.split('/').count() <= 2 && name.split('/').all(is_view_name),
         NamedKind::Value => name.strip_prefix("--").is_some_and(|name| {
             name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
         }),

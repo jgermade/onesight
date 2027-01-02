@@ -405,3 +405,14 @@ it('writes a text in what is inserted only if there would be nothing to see', as
   expect(await file('two-boxes/two-boxes.html')).toContain('<plain-box>Plain box</plain-box>')
   expect(await file('two-boxes/two-boxes.html')).toMatch(/<app-layout [^>]*><\/app-layout>/)
 })
+
+it('says that it cannot open a design with apps yet', async () => {
+  await mkdir(join(directory, 'web'))
+  await writeFile(join(directory, 'web/web.app.json'), '{ "start": "home" }\n')
+  await writeFile(join(directory, 'web/home.html'), '<template state="home"><main><p>Hello</p></main></template>\n')
+  await writeFile(join(directory, 'web/home.fixtures.json'), '{ "default": { "props": {} } }\n')
+  await page.goto(server.url)
+  await page.getByRole('heading', { name: 'This design has apps' }).waitFor()
+  expect(await page.getByRole('group', { name: 'Mode' }).isVisible()).toBe(false)
+  await page.screenshot({ path: join(root, '.tmp/with-apps.png') })
+})

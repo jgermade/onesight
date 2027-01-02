@@ -26,6 +26,7 @@ pub mod selection;
 pub mod settings;
 pub mod site;
 pub mod tools;
+pub mod turning;
 pub mod updates;
 pub mod uploads;
 pub mod values;

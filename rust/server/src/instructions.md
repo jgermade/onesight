@@ -28,10 +28,18 @@ The format:
   the event is { "set": "isOpen", "to": false }, not a toggle.
 - A tag with a hyphen is another component: <app-button size="sm" on-press="save()">Save</app-button>.
   <template slot="footer"> inside it fills a named slot.
-- A view is a screen of the app, and nothing contains it: <template view="users" props="…">. It is as a component, but its name needs no hyphen, it
+- A design has apps or, from before, views: list_components says which. In one that has nothing yet, make an app. With steps, sections or data of its own,
+  something is an app. If not, it is a component.
+- An app is a machine of states: { "op": "createApp" } on its name, and then "create" on each state, as checkout/cart: <template state="cart" props="…">.
+  A state is as a component, its name needs no hyphen, it has no slots, and its root may be a component, such as a layout with a slot. setApp says what the app needs
+  from who uses it, what it keeps while it lasts, what it asks for and what it tells. setState says what happens with each event of a state: it goes to another one, tells something or keeps
+  something. The props of a state are, by their name, what it or its app has. Any other one is its data. What does not fit is code: setCode.
+- An app goes inside a state of another one as a component does, <check-out total="{total}" on-finished="close()">, and then its name has a hyphen. A component has no apps
+  inside: give it a slot. A link to a state is <a state="user-detail" with-id="{user.id}">.
+- In a design with views, a view is a screen of the app, and nothing contains it: <template view="users" props="…">. It is as a component, but its name needs no hyphen, it
   has no slots and its root may be a component, such as a layout with a slot. What its events do is in views.json: change it with
   setView. What is more than going to a view or changing its state, such as sending a form, is its code: setCode. Do not write state in the markup. Its title, its description and its address, which can be one for each language, are there too.
-- In an app with a brand, a component for all of its apps is created with "brand": true in apply_ops.
+- In a design with views and a brand, a component for all of its apps is created with "brand": true in apply_ops.
 - A prop that is no longer used is taken away with removeProp, and setProp says whether it can be left out.
 - What every view shares, such as a header and a footer, is a component with a slot that is the root of the views. Give its data as props of each view, with the
   same names in all of them: the user's code can give those once, in shared.code.ts. In a new view, write the markup, add its own

@@ -1,4 +1,4 @@
-import type { ViewSettings } from './model.js'
+import type { App, AppState, ViewSettings } from './model.js'
 import type { NodePath } from './tree.js'
 import type { Literal } from './types.js'
 
@@ -71,10 +71,16 @@ export type Operation =
         readonly remembers?: Readonly<Record<string, Literal>> | undefined
       } | null
     }
-  /** Changes what the view has in `views.json`. `null` takes one away. */
   | { readonly op: 'setCode'; readonly code: string | null }
+  /** Changes what the view has in `views.json`. `null` takes one away. */
   | { readonly op: 'setView'; readonly settings: { readonly [Key in keyof ViewSettings]?: ViewSettings[Key] | null } }
   | { readonly op: 'setStart' }
+  /** Creates an app, without any state yet. Its states are created with `create`, on `<app>/<state>`. */
+  | { readonly op: 'createApp' }
+  /** Changes what an app has. `null` takes one away. */
+  | { readonly op: 'setApp'; readonly settings: { readonly [Key in Exclude<keyof App, 'states'>]?: App[Key] | null } }
+  /** Changes what a state of an app does. `null` takes one away. */
+  | { readonly op: 'setState'; readonly settings: { readonly [Key in keyof AppState]?: AppState[Key] | null } }
   /** Creates or replaces a shared type. A member name ending in `?` is optional. */
   | { readonly op: 'setType'; readonly name: string; readonly members: Readonly<Record<string, string>> }
 

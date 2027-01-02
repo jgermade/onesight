@@ -31,6 +31,7 @@ use onesight_server::mcp;
 use onesight_server::names::{NameChange, uses_of};
 use onesight_server::site::{Site, load_site};
 use onesight_server::tools::Tools;
+use onesight_server::turning::turn_design;
 use onesight_server::uploads::LASTS;
 use onesight_server::values::{Sources, ValueChange, known_values};
 use onesight_server::workspace::{Direction, Failure, Outcome, Session, Workspace, revision_of};
@@ -168,6 +169,10 @@ impl Calls {
                 Ok(component) => json!({ "ok": true, "component": component }),
                 Err(message) => json!({ "ok": false, "message": message }),
             },
+            "turnDesign" => match turn_design(&path()?, &given.get::<String>(1)?)? {
+                Ok(turned) => json!({ "written": turned.written, "deleted": turned.deleted, "notes": turned.notes }),
+                Err(problem) => return Err(Thrown("Error", problem)),
+            },
             "exportToSite" => {
                 let found = export_to_site(&path()?)?;
                 json!({ "changed": found.changed, "warnings": found.warnings, "problems": found.problems, "errors": found.errors })
@@ -289,13 +294,19 @@ fn with_file(mut value: Value, file: &Path) -> Value {
 }
 
 fn write_layer(layer: &Layer) -> Value {
-    json!({ "types": layer.types, "tokens": layer.tokens, "views": layer.views, "components": layer.components })
+    json!({ "types": layer.types, "tokens": layer.tokens, "views": layer.views, "components": layer.components, "apps": layer.apps })
 }
 
 fn read_layer(value: &Value) -> Called<Layer> {
     let components: IndexMap<String, ComponentSource> = serde_json::from_value(value["components"].clone())?;
     let text = |name: &str| value[name].as_str().unwrap_or_default().to_owned();
-    Ok(Layer { types: text("types"), tokens: text("tokens"), views: text("views"), components })
+    Ok(Layer {
+        types: text("types"),
+        tokens: text("tokens"),
+        views: text("views"),
+        components,
+        apps: serde_json::from_value::<Option<_>>(value["apps"].clone())?.unwrap_or_default(),
+    })
 }
 
 fn write_brand(brand: &Brand) -> Value {

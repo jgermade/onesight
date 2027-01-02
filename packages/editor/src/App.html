@@ -96,6 +96,8 @@
   const all = derived(() => Object.entries(source.value?.components ?? {}).map(([name, { html }]) => ({ name, isView: isViewSource(html) })).sort((a, b) => (a.name < b.name ? -1 : 1)))
   const names = derived(() => all.value.filter(({ isView }) => !isView).map(({ name }) => name))
   /** The first one that the app shows. */
+  /** The editor only knows designs with views for now. */
+  const hasApps = derived(() => Object.keys(source.value?.apps ?? {}).length > 0)
   const start = derived(() => compiled.value?.project.views.start)
   const viewNames = derived(() => {
     const found = all.value.filter(({ isView }) => isView).map(({ name }) => name)
@@ -1049,7 +1051,11 @@
   })
 </script>
 
-<div class="app" :class="{ 'narrow-left': narrow.left, 'narrow-right': narrow.right, alone: isAlone.value }" :inert="isSeparating" @keydown="$event.key === 'Escape' && onEscape()">
+<div class="app" :class="{ 'narrow-left': narrow.left, 'narrow-right': narrow.right, alone: isAlone.value, closed: hasApps.value }" :inert="isSeparating" @keydown="$event.key === 'Escape' && onEscape()">
+  <section :if="hasApps.value" class="welcome not-yet" role="alert">
+    <h2>This design has apps</h2>
+    <p>The editor cannot open them yet. An assistant can change them through MCP, and the code is still exported after every change.</p>
+  </section>
   <aside :if="narrow.left" class="rail" aria-label="Tools">
     <button type="button" class="fold left" aria-label="Show the panel" title="Show the panel" @click="setNarrow('left', false)"><AppIcon name="expand" /></button>
     <InsertPanel :if="view.value" :components="paletteComponents.value" :thumbs="undefined" :isNarrow="true" @insert="insert($event.detail)" />

@@ -3,6 +3,7 @@
 //!
 //! Positions in the public types count UTF-16 code units, because the editor reads them.
 
+pub mod apps;
 pub mod ast;
 pub mod content;
 pub mod css;
@@ -23,6 +24,7 @@ pub mod stylesheet;
 pub mod text;
 pub mod translate;
 pub mod tree;
+pub mod turn;
 pub mod types;
 pub mod validate;
 pub mod views;

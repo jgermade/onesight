@@ -2,7 +2,7 @@
   {
     "name": "list_components",
     "title": "List components",
-    "description": "List the components with their props, slots and events, plus the shared types, the design tokens and what the site gives.",
+    "description": "List the components and the apps, with what each one takes and tells, plus the shared types, the design tokens and what the site gives.",
     "inputSchema": {
       "type": "object",
       "properties": {}
@@ -18,7 +18,7 @@
   {
     "name": "read_component",
     "title": "Read a component",
-    "description": "Read the source of a component, the path of each node and its revision, which apply_ops needs.",
+    "description": "Read the source of a component, the path of each node and its revision, which apply_ops needs. Also of an app, by its name, or of one of its states, as checkout/cart.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -59,20 +59,20 @@
   {
     "name": "apply_ops",
     "title": "Change a component",
-    "description": "Create or change one component with a list of operations, applied in order. Paths refer to the document as the previous operations left it. Either all are saved or, if one fails or leaves an error, none is.",
+    "description": "Create or change one component, one app or one state of an app, with a list of operations, applied in order. Paths refer to the document as the previous operations left it. Either all are saved or, if one fails or leaves an error, none is.",
     "inputSchema": {
       "type": "object",
       "properties": {
         "component": {
           "type": "string",
-          "description": "Name. With \"create\", the name of the new component."
+          "description": "Name. With \"create\", the name of the new component. An app has its own, checkout, and a state goes after the one of its app: checkout/cart."
         },
         "brand": {
           "description": "With \"create\", true makes the component in the brand of the app, for all of its apps.",
           "type": "boolean"
         },
         "revision": {
-          "description": "From read_component or the last apply_ops. Omit it only with \"create\".",
+          "description": "From read_component or the last apply_ops. Omit it only with \"create\" and \"createApp\".",
           "type": "string"
         },
         "ops": {
@@ -93,14 +93,14 @@
                   },
                   "view": {
                     "type": "boolean",
-                    "description": "Whether it is a view: a screen, which nothing contains. Its name needs no hyphen, and its root may be a component."
+                    "description": "Only in a design with views: whether it is one, a screen, which nothing contains. Its name needs no hyphen, and its root may be a component."
                   }
                 },
                 "required": [
                   "op",
                   "html"
                 ],
-                "description": "Create the component, or the view. It must be the first operation."
+                "description": "Create the component, the state of an app, or the view. It must be the first operation."
               },
               {
                 "type": "object",
@@ -597,6 +597,260 @@
                 "properties": {
                   "op": {
                     "type": "string",
+                    "const": "createApp"
+                  }
+                },
+                "required": [
+                  "op"
+                ],
+                "additionalProperties": false,
+                "description": "Create an app, without any state yet. It must be the first operation. Then create its states, each one with its name, checkout/cart. To be used inside of another app, the name needs a hyphen."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setApp"
+                  },
+                  "settings": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "needs": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "What who uses the app gives, with its type, as { \"cart\": \"Product[]\", \"note?\": \"string\" }. The states take it as props with the same name."
+                      },
+                      "keeps": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": {
+                          "type": "string"
+                        },
+                        "description": "The data that it has while it lasts, in all of its states, as { \"card\": \"Card\", \"count\": \"number = 1\" }. Without a value to start with, it is there only after a state keeps it."
+                      },
+                      "asks": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "What it asks for, and not from where, as { \"pay\": { \"with\": { \"card\": \"Card\" }, \"gives\": \"Receipt\" } }.",
+                        "additionalProperties": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "properties": {
+                            "with": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "gives": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      "tells": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "The events that it has for who uses it, with the type of their value or null, as { \"finished\": \"Receipt\", \"cancelled\": null }.",
+                        "additionalProperties": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "start": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "The first state."
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "settings"
+                ],
+                "additionalProperties": false,
+                "description": "Change what an app has. Each setting is written whole, and null takes one away."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
+                    "const": "setState"
+                  },
+                  "settings": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "title": {
+                        "description": "Of the page: a text, or one of the texts of the site, as { \"$content\": \"pages/team.yml#title\" }."
+                      },
+                      "description": {
+                        "description": "What the page says of itself to a search engine. As the title."
+                      },
+                      "path": {
+                        "description": "Its address, as \"/team/{id}\", with its params in braces, or one for each language, as { \"es\": \"/equipo\", \"en\": \"/team\" }. Leave it out if the app has no addresses."
+                      },
+                      "params": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Props that who goes to the view gives."
+                      },
+                      "keeps": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "Props that its events change, with the value that they have each time that somebody enters."
+                      },
+                      "on": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "description": "What happens with each of its events.",
+                        "additionalProperties": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "description": "It goes to a state or tells something, and not both, and with any of them it can keep something. A value is \"$value\", which is what comes with the event, something that the app or the state has, as \"{receipt}\", or one that is written.",
+                          "properties": {
+                            "go": {
+                              "type": "string",
+                              "description": "A state of the same app."
+                            },
+                            "with": {
+                              "type": "object",
+                              "description": "The params of that state."
+                            },
+                            "tell": {
+                              "type": "string",
+                              "description": "One of the events of the app, for who uses it."
+                            },
+                            "value": {
+                              "description": "What goes with what it tells."
+                            },
+                            "keep": {
+                              "type": "object",
+                              "description": "Values for what the state or the app keeps."
+                            },
+                            "toggle": {
+                              "type": "string",
+                              "description": "A boolean that the state or the app keeps."
+                            }
+                          }
+                        }
+                      },
+                      "ask": {
+                        "type": [
+                          "string",
+                          "null"
+                        ],
+                        "description": "What it asks for when somebody enters, one of the \"asks\" of the app. It takes what goes with it by its name. Then \"done\" and \"failed\" are both needed."
+                      },
+                      "done": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "It goes to a state or tells something, and not both, and with any of them it can keep something. A value is \"$value\", which is what comes with the event, something that the app or the state has, as \"{receipt}\", or one that is written.",
+                        "properties": {
+                          "go": {
+                            "type": "string",
+                            "description": "A state of the same app."
+                          },
+                          "with": {
+                            "type": "object",
+                            "description": "The params of that state."
+                          },
+                          "tell": {
+                            "type": "string",
+                            "description": "One of the events of the app, for who uses it."
+                          },
+                          "value": {
+                            "description": "What goes with what it tells."
+                          },
+                          "keep": {
+                            "type": "object",
+                            "description": "Values for what the state or the app keeps."
+                          },
+                          "toggle": {
+                            "type": "string",
+                            "description": "A boolean that the state or the app keeps."
+                          }
+                        }
+                      },
+                      "failed": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "additionalProperties": false,
+                        "description": "It goes to a state or tells something, and not both, and with any of them it can keep something. A value is \"$value\", which is what comes with the event, something that the app or the state has, as \"{receipt}\", or one that is written.",
+                        "properties": {
+                          "go": {
+                            "type": "string",
+                            "description": "A state of the same app."
+                          },
+                          "with": {
+                            "type": "object",
+                            "description": "The params of that state."
+                          },
+                          "tell": {
+                            "type": "string",
+                            "description": "One of the events of the app, for who uses it."
+                          },
+                          "value": {
+                            "description": "What goes with what it tells."
+                          },
+                          "keep": {
+                            "type": "object",
+                            "description": "Values for what the state or the app keeps."
+                          },
+                          "toggle": {
+                            "type": "string",
+                            "description": "A boolean that the state or the app keeps."
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "required": [
+                  "op",
+                  "settings"
+                ],
+                "additionalProperties": false,
+                "description": "Change what a state of an app does. Each setting is written whole, and null takes one away. What more it has to do is for the code of the user."
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "op": {
+                    "type": "string",
                     "const": "setView"
                   },
                   "settings": {
@@ -645,7 +899,7 @@
                   "op",
                   "settings"
                 ],
-                "description": "Change what a view has in views.json. Each key replaces the whole of what was there, and null removes it."
+                "description": "Change what a view has in views.json. Each key replaces the whole of what was there, and null removes it. Only in a design with views. In one with apps, use setState."
               },
               {
                 "type": "object",
@@ -680,7 +934,7 @@
                 "required": [
                   "op"
                 ],
-                "description": "Make this view the first one that the app shows."
+                "description": "Makes this view, or this state of its app, the first one."
               },
               {
                 "type": "object",

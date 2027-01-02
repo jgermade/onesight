@@ -84,10 +84,12 @@ const TELLING = [/(?:^|-)(?:home|index|landing)(?:-|$)/, /(?:^|-)page(?:-|$)/, /
 
 /** The home page if there is one; if not, a page, or something that is not a part of others. */
 function mainName({ components }: CompiledProject): string | undefined {
-  const used = new Set([...components.values()].flatMap(({ root }) => [...walkModel([root])].flatMap((node) => (node.kind === 'instance' ? [node.component] : []))))
+  // An app only shows one of its states.
+  const shown = [...components.values()].filter(({ isApp }) => !isApp)
+  const used = new Set(shown.flatMap(({ root }) => [...walkModel([root])].flatMap((node) => (node.kind === 'instance' ? [node.component] : []))))
   const score = (name: string): number => {
-    const at = TELLING.findIndex((pattern) => pattern.test(name))
+    const at = TELLING.findIndex((pattern) => pattern.test(name.split('/').at(-1)!))
     return (used.has(name) ? 0 : 10) + (at < 0 ? 0 : TELLING.length - at)
   }
-  return [...components.keys()].sort((a, b) => score(b) - score(a))[0]
+  return shown.map(({ name }) => name).sort((a, b) => score(b) - score(a))[0]
 }

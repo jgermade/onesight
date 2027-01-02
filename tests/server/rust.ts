@@ -250,6 +250,7 @@ export const takeStep = (directory: string, direction: 'undo' | 'redo'): Promise
 
 export const usesOf = (directory: string, kind: NamedKind, name: string): Promise<Uses> => callRust('usesOf', directory, kind, name)
 export const applyName = (directory: string, change: NameChange): Promise<Change> => callRust('applyName', directory, change)
+export const turnDesign = (directory: string, app = 'web'): Promise<{ written: string[]; deleted: string[]; notes: string[] }> => callRust('turnDesign', directory, app)
 export const exportToSite = (directory: string): Promise<Exported> => callRust('exportToSite', directory)
 export const findEntries = (folder: string, levels?: number): Promise<Found> => callRust('findEntries', folder, levels)
 export const createEntry = (folder: string, kind: EntryKind, typed: string, project = '', brand?: string): Promise<string> => callRust('createEntry', folder, kind, typed, project, brand)

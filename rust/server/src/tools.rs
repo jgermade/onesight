@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use indexmap::{IndexMap, IndexSet};
+use onesight_core::apps::{parse_app, places_of, settings_of, state_of};
 use onesight_core::ast::Node;
 use onesight_core::content::{read_content, read_fixtures, resolve_fixture};
 use onesight_core::diagnostics::position_at;
@@ -17,7 +18,7 @@ use onesight_core::json::{print_json, quote};
 use onesight_core::model::compile_project;
 use onesight_core::operations::{NewValue, Operation, is_view as is_screen, outline};
 use onesight_core::parser::parse;
-use onesight_core::project::{ComponentSource, ProjectSource, project_files};
+use onesight_core::project::{ComponentSource, ProjectSource, app_file, file_of, project_files};
 use onesight_core::serializer::serialize;
 use onesight_core::tree::{NodePath, node_at, print_node_path};
 use onesight_core::types::{print_prop, print_type};
@@ -31,7 +32,7 @@ use serde_json::{Value, json};
 
 use crate::browser::{Scripts, Shot, check_accessibility, take_pictures, take_screenshots};
 use crate::content::load_content;
-use crate::exports::export_to_site;
+use crate::exports::{design_to_export, export_to_site};
 use crate::files::{load_layers, load_project, save_files};
 use crate::findings::describe_findings;
 use crate::fonts::{FONT_SHEET, font_sheet, site_settings};
@@ -349,8 +350,11 @@ impl Tools {
         };
         let (components, views) = (describe_all(false), describe_all(true));
         let mut parts = vec![section("components", &if components.is_empty() { "none yet".into() } else { components.join("\n") })];
+        if !project.apps.is_empty() {
+            parts.push(section("apps", &describe_apps(project)));
+        }
         if !views.is_empty() {
-            parts.push(section("views", &views.join("\n")));
+            parts.push(section(if project.apps.is_empty() { "views" } else { "states of the apps" }, &views.join("\n")));
         }
         if !project.views.is_empty() {
             parts.push(section(VIEWS, &project.views));
@@ -374,10 +378,17 @@ impl Tools {
 
     fn read_component(&self, ComponentArguments { component }: &ComponentArguments) -> Answer {
         let project = self.project()?;
-        let Some(source) = project.components.get(component) else { return Err(unknown_component(&project, component)) };
-        let start = format!("{component}/");
-        let own: Vec<ProjectDiagnostic> = validate_project(&project).diagnostics.into_iter().filter(|problem| problem.file.starts_with(&start)).collect();
-        let mut parts = describe(&project, component, source);
+        let mut parts = describe_named(&project, component);
+        if parts.is_empty() {
+            return Err(unknown_component(&project, component));
+        }
+        // What is wrong in a state can be in its markup, or in the file of its app.
+        let (start, app) = match state_of(component) {
+            Some((app, _)) => (format!("{component}."), app_file(app)),
+            None => (format!("{component}/"), String::new()),
+        };
+        let is_own = |problem: &ProjectDiagnostic| problem.file.starts_with(&start) || problem.file == app;
+        let own: Vec<ProjectDiagnostic> = validate_project(&project).diagnostics.into_iter().filter(is_own).collect();
         parts.extend(problems(&project, &own));
         text(&parts)
     }
@@ -410,13 +421,14 @@ impl Tools {
         match session.apply_change(&component, revision.as_deref(), &operations, brand) {
             Ok(Saved { project, files }) => {
                 let saved = if files.is_empty() { "The operations changed nothing.".into() } else { format!("Saved: {}", files.join(", ")) };
-                let source = project.components.get(&component).map(|source| describe(&project, &component, source)).unwrap_or_default();
-                text(&[vec![saved], source].concat())
+                text(&[vec![saved], describe_named(&project, &component)].concat())
             }
             Err(Failure::Io(error)) => Err(failed(error)),
             Err(Failure::Refused(refusal)) => Err(match refusal.reason {
                 Reason::Conflict => format!("{} Nothing was saved. Call read_component and check the paths.", refusal.message),
-                Reason::Missing => format!("{} To create it, start with \"create\".", unknown_component(&refusal.project, &component)),
+                Reason::Missing => {
+                    format!("{} To create it, start with \"create\", or with \"createApp\" for an app.", unknown_component(&refusal.project, &component))
+                }
                 Reason::Invalid => {
                     // Without the texts of the site, for instance, every example that takes one is wrong.
                     let wrong = load_site(session.directory).map_err(failed)?.problems;
@@ -699,7 +711,13 @@ impl Tools {
         if let Some(component) = component.filter(|component| !project.components.contains_key(*component)) {
             return Err(unknown_component(&project, component));
         }
-        let compiled = compile_project(&project).map_err(|found| problems(&project, &found).unwrap_or_default())?;
+        let mut compiled = compile_project(&project).map_err(|found| problems(&project, &found).unwrap_or_default())?;
+        let (app, component) = component.and_then(state_of).map_or((None, component), |(app, state)| (Some(app.to_owned()), Some(state)));
+        if !project.apps.is_empty() {
+            let chosen = load_settings(session.directory).map_err(failed)?.settings.app;
+            let design = design_to_export(&project, app.or(chosen).as_deref())?;
+            compiled = compile_project(&design).map_err(|found| problems(&design, &found).unwrap_or_default())?;
+        }
         let mut code = export(*target, &compiled).map_err(|error| error.to_string())?;
         let warnings =
             |list: Vec<&String>| (!list.is_empty()).then(|| section("warnings", &list.into_iter().map(String::as_str).collect::<Vec<_>>().join("\n")));
@@ -841,16 +859,50 @@ pub fn examples_of(project: &ProjectSource, component: &str, wanted: &[String], 
     Ok(Examples { names, shots })
 }
 
+/// A component, a state or an app. Nothing if there is none.
+fn describe_named(project: &ProjectSource, name: &str) -> Vec<String> {
+    if let Some(text) = project.apps.get(name) {
+        let file = app_file(name);
+        let map = compile_project(project).ok().and_then(|compiled| Some(compiled.apps.get(name)?.flow.iter().map(print_flow).collect::<Vec<_>>().join("\n")));
+        let map = map.filter(|map| !map.is_empty()).map(|map| section("map of its states", &map));
+        let revision = format!("revision: {}", revision_in(project, name).unwrap_or_default());
+        return [Some(revision), Some(section(file.rsplit('/').next().unwrap_or(&file), text)), map].into_iter().flatten().collect();
+    }
+    project.components.get(name).map(|source| describe(project, name, source)).unwrap_or_default()
+}
+
+/// Each app, with where it is, what it needs and what it tells.
+fn describe_apps(project: &ProjectSource) -> String {
+    let places = places_of(project);
+    let describe = |(name, text): (&String, &String)| {
+        let Ok(app) = parse_app(text) else { return format!("{name}\n  has errors; see read_component") };
+        let within: Vec<String> = places.iter().filter(|place| place.app == *name).map(|place| format!("{}/{}", place.within, place.state)).collect();
+        let list = |words: Vec<String>| if words.is_empty() { "none".into() } else { words.join("; ") };
+        format!(
+            "{name}\n  in: {}\n  needs: {}\n  tells: {}",
+            if within.is_empty() { "no other".into() } else { within.join(", ") },
+            list(app.needs.iter().map(|(name, kind)| format!("{name}: {kind}")).collect()),
+            list(app.tells.iter().map(|(event, kind)| format!("{event}({})", kind.as_deref().unwrap_or_default())).collect()),
+        )
+    };
+    project.apps.iter().map(describe).collect::<Vec<_>>().join("\n")
+}
+
 fn describe(project: &ProjectSource, name: &str, source: &ComponentSource) -> Vec<String> {
-    let code = (!source.code.is_empty()).then(|| section(&format!("{name}.client.ts"), &source.code));
+    let shown = |end: &str| {
+        let file = file_of(name, end);
+        file.rsplit('/').next().unwrap_or(&file).to_owned()
+    };
+    let code = (!source.code.is_empty()).then(|| section(&shown("client.ts"), &source.code));
+    let does = settings_of(project, name).map(|settings| section("what it does", &print_json(&settings)));
     let parts = vec![
         format!("revision: {}", revision_in(project, name).unwrap_or_default()),
-        section(&format!("{name}.html"), &source.html),
+        section(&shown("html"), &source.html),
         section("nodes", &outline_of(&source.html)),
-        section(&format!("{name}.css"), &source.css),
-        section(&format!("{name}.fixtures.json"), &source.fixtures),
+        section(&shown("css"), &source.css),
+        section(&shown("fixtures.json"), &source.fixtures),
     ];
-    parts.into_iter().chain(code).collect()
+    parts.into_iter().chain(code).chain(does).collect()
 }
 
 /// Longer lists would be more to read than the texts.
@@ -986,6 +1038,6 @@ fn describe_content(project: &ProjectSource) -> Option<String> {
 }
 
 fn unknown_component(project: &ProjectSource, name: &str) -> String {
-    let known = project.components.keys().map(String::as_str).collect::<Vec<_>>().join(", ");
+    let known = project.components.keys().chain(project.apps.keys()).map(String::as_str).collect::<Vec<_>>().join(", ");
     format!("There is no component \"{name}\". There are: {}.", if known.is_empty() { "none" } else { &known })
 }

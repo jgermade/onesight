@@ -4,6 +4,7 @@ use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::apps::{STATE_NAME, app_problems, app_signature, inside_of, links_in, parse_app, state_of};
 use crate::ast::{Attribute, AttributeValue, ElementNode, Node, Span};
 use crate::content::{ProjectContent, has_content, resolve_content};
 use crate::css::check_css;
@@ -11,14 +12,14 @@ use crate::diagnostics::{Diagnostic, FormatError};
 use crate::expression::{Change, Condition, EventArgument, NewMemory, parse_handler, parse_path, print_condition, print_path};
 use crate::operations::is_view;
 use crate::parser::parse;
-use crate::project::{ComponentSource, ProjectSource};
+use crate::project::{ComponentSource, ProjectSource, app_file, file_of};
 use crate::rich_text::{BLOCK_HOLDERS, RichKind, rich_text_problem};
 use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, MASK, Meaning, meaning_of, static_value};
 use crate::types::{
     Member, Members, Prop, Type, TypeTable, is_assignable, literal_matches, matches_type, number_length, parse_memory, parse_props, parse_types, print_type,
     resolve_path, unknown_type,
 };
-use crate::views::{VIEWS, is_in_address, is_required, parse_views, views_problems};
+use crate::views::{VIEWS, Views, is_in_address, is_required, parse_views, views_problems};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ProjectDiagnostic {
@@ -34,6 +35,9 @@ pub struct Signature {
     /// Whether it is a screen, which nothing contains.
     #[serde(rename = "isView")]
     pub is_view: bool,
+    /// Whether it is an app, which is used as a component but never inside of one.
+    #[serde(rename = "isApp", skip_serializing_if = "std::ops::Not::not")]
+    pub is_app: bool,
     pub props: IndexMap<String, Prop>,
     /// What it remembers by itself, which nobody else sees.
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
@@ -98,7 +102,7 @@ pub const BOOLEAN_ATTRIBUTES: [&str; 25] = [
     "selected",
 ];
 
-const TEMPLATE_ATTRIBUTES: [&str; 8] = ["component", "view", "props", "remembers", "if", "each", "key", "slot"];
+const TEMPLATE_ATTRIBUTES: [&str; 9] = ["component", "view", "state", "props", "remembers", "if", "each", "key", "slot"];
 
 /// Why a field cannot have a mask, or not that one.
 fn mask_problem(element: &ElementNode, value: &AttributeValue) -> Option<String> {
@@ -188,9 +192,11 @@ pub fn validate_project(project: &ProjectSource) -> ProjectAnalysis {
     }
     let mut checker = ProjectChecker { project, result, state: IndexMap::new(), links: Vec::new() };
     checker.check_css("tokens.css".into(), &project.tokens);
-    for name in project.components.keys() {
+    // An app goes first, to know whether it ends up inside itself.
+    for name in project.apps.keys().chain(project.components.keys()) {
         checker.lookup(name);
     }
+    checker.check_apps();
     if !project.views.is_empty() {
         let ProjectAnalysis { signatures, types, .. } = &checker.result;
         let problems = views_problems(&project.views, signatures, types, project.content.as_ref());
@@ -202,12 +208,18 @@ pub fn validate_project(project: &ProjectSource) -> ProjectAnalysis {
 
 /// The attribute of an `<a>` that goes to a view.
 pub const LINK: &str = "view";
+/// The one of an `<a>` that goes to a view, or to a state.
+pub(crate) fn link_of(element: &ElementNode) -> Option<&Attribute> {
+    element.attribute(LINK).or_else(|| element.attribute(STATE_NAME))
+}
+
 /// Starts the ones that give a param to it.
 pub const LINK_PARAM: &str = "with-";
 
 /// An `<a view>`. The view can contain the component that has it, so it is checked at the end.
 struct Link {
-    file: String,
+    /// The component, the view or the state that has it.
+    from: String,
     span: Option<Span>,
     view: String,
     params: Vec<(String, LinkValue)>,
@@ -241,6 +253,9 @@ struct ProjectChecker<'a> {
 impl<'a> ProjectChecker<'a> {
     /// What another component is, after checking it if it was not.
     fn lookup(&mut self, name: &str) -> Lookup {
+        if let Some((name, text)) = self.project.apps.get_key_value(name) {
+            return self.lookup_app(name, text);
+        }
         let Some((name, source)) = self.project.components.get_key_value(name) else { return Lookup::Unknown };
         match self.state.get(name.as_str()) {
             Some(State::Visiting) => return Lookup::Cycle,
@@ -248,6 +263,59 @@ impl<'a> ProjectChecker<'a> {
             None => self.visit(name, source),
         }
         self.result.signatures.get(name).map_or(Lookup::Invalid, |signature| Lookup::Found(signature.clone()))
+    }
+
+    fn lookup_app(&mut self, name: &'a str, text: &str) -> Lookup {
+        match self.state.get(name) {
+            Some(State::Visiting) => return Lookup::Cycle,
+            Some(State::Done) => {}
+            None => {
+                self.state.insert(name, State::Visiting);
+                for state in self.project.components.keys().filter(|key| state_of(key).is_some_and(|(app, _)| app == name)) {
+                    self.lookup(state);
+                }
+                if let Ok(app) = parse_app(text) {
+                    self.result.signatures.insert(name.into(), Rc::new(app_signature(name, &app)));
+                }
+                self.state.insert(name, State::Done);
+            }
+        }
+        self.result.signatures.get(name).map_or(Lookup::Invalid, |signature| Lookup::Found(signature.clone()))
+    }
+
+    /// What each app does, with all that it has inside already known.
+    fn check_apps(&mut self) {
+        if self.project.apps.is_empty() {
+            return;
+        }
+        let fail = |message: String| Some(Diagnostic { code: "invalid-app", message, span: None });
+        if !self.project.views.is_empty() {
+            let message = "A design has views or apps, and not both: turn the views into states of an app.";
+            self.report_all(VIEWS, fail(message.into()));
+        }
+        let mut links: IndexMap<String, IndexSet<String>> = IndexMap::new();
+        for name in self.project.apps.keys() {
+            for key in inside_of(self.project, name).into_iter().filter(|key| state_of(key).is_some()) {
+                // The ones of its components too, which is what people see in it.
+                let reached = crate::apps::inside_from(self.project, &key);
+                links.insert(
+                    key,
+                    reached.iter().filter_map(|inner| self.project.components.get(inner)).flat_map(|source| links_in(&source.html, STATE_NAME)).collect(),
+                );
+            }
+        }
+        for (name, text) in &self.project.apps {
+            let file = app_file(name);
+            if !is_view_name(name) {
+                self.report_all(&file, fail(format!("\"{name}\" must be kebab-case, as contact-form.")));
+            }
+            if self.project.components.contains_key(name) {
+                self.report_all(&file, fail(format!("\"{name}\" is a component and also an app.")));
+            }
+            let ProjectAnalysis { signatures, types, .. } = &self.result;
+            let problems = app_problems(name, text, signatures, &links, types, self.project.content.as_ref());
+            self.report_all(&file, problems.into_iter().filter_map(fail));
+        }
     }
 
     fn visit(&mut self, name: &'a str, source: &ComponentSource) {
@@ -260,6 +328,7 @@ impl<'a> ProjectChecker<'a> {
             signature: Signature {
                 name: name.into(),
                 is_view: false,
+                is_app: false,
                 props: IndexMap::new(),
                 remembers: IndexMap::new(),
                 slots: IndexSet::new(),
@@ -268,46 +337,73 @@ impl<'a> ProjectChecker<'a> {
         };
         let is_readable = checker.check(&source.html);
         let ComponentChecker { diagnostics, signature, .. } = checker;
-        self.report_all(&format!("{name}/{name}.html"), diagnostics);
-        self.check_css(format!("{name}/{name}.css"), &source.css);
+        self.report_all(&file_of(name, "html"), diagnostics);
+        self.check_css(file_of(name, "css"), &source.css);
         if is_readable {
             let problems = validate_fixtures(&source.fixtures, &signature, &types, self.project.content.as_ref());
             let problems = problems.into_iter().map(|message| Diagnostic { code: "invalid-fixture", message, span: None });
-            self.report_all(&format!("{name}/{name}.fixtures.json"), problems);
+            self.report_all(&file_of(name, "fixtures.json"), problems);
             self.result.signatures.insert(name.into(), Rc::new(signature));
         }
         self.state.insert(name, State::Done);
     }
 
     fn check_links(&mut self) {
-        let views = parse_views(&self.project.views).unwrap_or_default().views;
-        for Link { file, span, view, params } in std::mem::take(&mut self.links) {
-            let mut problems = Vec::new();
-            if let Some(target) = self.result.signatures.get(&view).filter(|signature| signature.is_view) {
-                let known = views.get(&view).map(|settings| settings.params.as_slice()).unwrap_or_default();
-                for (name, value) in &params {
-                    let Some(prop) = target.props.get(name).filter(|_| known.contains(name)) else {
-                        problems.push(format!("\"{name}\" is not a param of \"{view}\"."));
-                        continue;
-                    };
-                    let expected = describe(&prop.kind);
-                    match value {
-                        _ if !is_in_address(&prop.kind) => problems.push(format!("\"{name}\" is {expected}, which cannot be in an address.")),
-                        LinkValue::Text(text) if !accepts_text(&prop.kind, Some(text)) => problems.push(format!("\"{name}\" is {expected}.")),
-                        LinkValue::Data(member) if !is_assignable(&member.kind, &prop.kind) => {
-                            problems.push(format!("\"{name}\" is {expected}, not {}.", describe(&member.kind)));
-                        }
-                        LinkValue::Data(Member { optional: true, .. }) => problems.push(format!("\"{name}\" is in an address, and its value may be missing.")),
-                        _ => {}
-                    }
-                }
-                let missing = known.iter().filter(|name| target.props.get(*name).is_some_and(is_required) && !params.iter().any(|(given, _)| given == *name));
-                problems.extend(missing.map(|name| format!("\"{view}\" needs its param \"{name}\": write {LINK_PARAM}{name}.")));
-            } else if !self.project.components.get(&view).is_some_and(|source| is_view(&source.html)) {
-                problems.push(format!("There is no view \"{view}\"."));
+        let views = parse_views(&self.project.views).unwrap_or_default();
+        let apps: Vec<(&String, Views, IndexSet<String>)> =
+            self.project.apps.iter().map(|(name, text)| (name, parse_app(text).unwrap_or_default().addresses(), inside_of(self.project, name))).collect();
+        for link in std::mem::take(&mut self.links) {
+            if apps.is_empty() {
+                let has_view = |name: &str| self.project.components.get(name).is_some_and(|source| is_view(&source.html));
+                let problems = self.link_problems(&link, &link.view, &views, has_view(&link.view), "view");
+                self.report_link(&link, problems);
+                continue;
             }
-            self.report_all(&file, problems.into_iter().map(|message| Diagnostic { code: "invalid-link", message, span }));
+            // A component goes to the states of each app that has it inside. Until one has it, any will do.
+            let users: Vec<_> = apps.iter().filter(|(_, _, inside)| inside.contains(&link.from)).collect();
+            let key = |app: &str| crate::apps::state_key(app, &link.view);
+            let is_there = |app: &str| self.project.components.contains_key(&key(app));
+            let chosen = if users.is_empty() { apps.iter().find(|(name, ..)| is_there(name)).or(apps.first()).into_iter().collect() } else { users };
+            let mut problems = IndexSet::new();
+            for (app, views, _) in chosen {
+                problems.extend(self.link_problems(&link, &key(app), views, is_there(app), "state"));
+            }
+            self.report_link(&link, problems.into_iter().collect());
         }
+    }
+
+    fn report_link(&mut self, Link { from, span, .. }: &Link, problems: Vec<String>) {
+        let span = *span;
+        self.report_all(&file_of(from, "html"), problems.into_iter().map(|message| Diagnostic { code: "invalid-link", message, span }));
+    }
+
+    /// `target` is the name that it has among the components.
+    fn link_problems(&self, Link { view, params, .. }: &Link, target: &str, views: &Views, is_there: bool, word: &str) -> Vec<String> {
+        let Some(target) = self.result.signatures.get(target).filter(|signature| signature.is_view) else {
+            // One that cannot be read has its own problems.
+            return if is_there { Vec::new() } else { vec![format!("There is no {word} \"{view}\".")] };
+        };
+        let mut problems = Vec::new();
+        let known = views.views.get(view).map(|settings| settings.params.as_slice()).unwrap_or_default();
+        for (name, value) in params {
+            let Some(prop) = target.props.get(name).filter(|_| known.contains(name)) else {
+                problems.push(format!("\"{name}\" is not a param of \"{view}\"."));
+                continue;
+            };
+            let expected = describe(&prop.kind);
+            match value {
+                _ if !is_in_address(&prop.kind) => problems.push(format!("\"{name}\" is {expected}, which cannot be in an address.")),
+                LinkValue::Text(text) if !accepts_text(&prop.kind, Some(text)) => problems.push(format!("\"{name}\" is {expected}.")),
+                LinkValue::Data(member) if !is_assignable(&member.kind, &prop.kind) => {
+                    problems.push(format!("\"{name}\" is {expected}, not {}.", describe(&member.kind)));
+                }
+                LinkValue::Data(Member { optional: true, .. }) => problems.push(format!("\"{name}\" is in an address, and its value may be missing.")),
+                _ => {}
+            }
+        }
+        let missing = known.iter().filter(|name| target.props.get(*name).is_some_and(is_required) && !params.iter().any(|(given, _)| given == *name));
+        problems.extend(missing.map(|name| format!("\"{view}\" needs its param \"{name}\": write {LINK_PARAM}{name}.")));
+        problems
     }
 
     fn report_all(&mut self, file: &str, diagnostics: impl IntoIterator<Item = Diagnostic>) {
@@ -367,7 +463,7 @@ impl ComponentChecker<'_, '_> {
         let Some(nodes) = self.attempt(parse(html)) else { return false };
         let content: Vec<&Node> = nodes.iter().filter(|node| !node.is_blank()).collect();
         let root = match content[..] {
-            [node @ Node::Element(root)] if is_template_with(node, "component") || is_template_with(node, "view") => root,
+            [node @ Node::Element(root)] if is_template_with(node, "component") || is_template_with(node, "view") || is_template_with(node, STATE_NAME) => root,
             _ => {
                 let span = content.get(1).and_then(|node| node.span()).or_else(|| content.first().and_then(|node| node.span()));
                 self.report("invalid-document", "A file holds exactly one <template component=\"…\"> or <template view=\"…\">.", span);
@@ -464,6 +560,32 @@ impl ComponentChecker<'_, '_> {
             } else if declared != name {
                 self.report("component-name-mismatch", format!("The view is \"{declared}\" but its file is \"{name}\"."), attribute.span);
             }
+        }
+        if let Some(attribute) = root.attribute(STATE_NAME) {
+            self.signature.is_view = true;
+            let declared = static_value(attribute)?;
+            let name = &self.signature.name;
+            match state_of(name) {
+                None => self.report("component-name-mismatch", "A state is in the directory of its app, as checkout/cart.html.", attribute.span),
+                Some((app, _)) if !self.project.project.apps.contains_key(app) => {
+                    self.report("component-name-mismatch", format!("There is no app \"{app}\"."), attribute.span);
+                }
+                Some((app, state)) if !is_view_name(declared) || app == state => {
+                    self.report(
+                        "invalid-component-name",
+                        format!("\"{declared}\" must be kebab-case, as sign-in, and not the name of its app."),
+                        attribute.span,
+                    );
+                }
+                Some((_, state)) if declared != state => {
+                    self.report("component-name-mismatch", format!("The state is \"{declared}\" but its file is \"{state}\"."), attribute.span);
+                }
+                Some(_) => {}
+            }
+        } else if state_of(&self.signature.name).is_some() {
+            self.report("component-name-mismatch", "What is in the directory of an app is a state: <template state=\"…\">.", root.span);
+        } else if self.signature.is_view && !self.project.project.apps.is_empty() {
+            self.report("component-name-mismatch", "A design with apps has no views: it is a state of an app.", root.span);
         }
         let Some(attribute) = root.attribute("props") else { return Ok(Vec::new()) };
         parse_props(static_value(attribute)?).map_err(|error| FormatError(Diagnostic { span: attribute.span, ..error.0 }))
@@ -712,8 +834,13 @@ impl ComponentChecker<'_, '_> {
 
     /// `<a view="user-detail" with-id="{user.id}">`.
     fn check_link(&mut self, element: &ElementNode, view: &Attribute, context: &Context) -> Result<(), FormatError> {
+        let (word, other) = if self.project.project.apps.is_empty() { (LINK, STATE_NAME) } else { (STATE_NAME, LINK) };
+        if view.name == other {
+            self.report("invalid-link", format!("A link here has \"{word}\", and not \"{other}\"."), view.span);
+            return Ok(());
+        }
         if let Some(href) = element.attribute("href") {
-            self.report("invalid-link", "A link to a view has no \"href\": it is the address of the view.", href.span);
+            self.report("invalid-link", format!("A link to a {word} has no \"href\": it is the address of the {word}."), href.span);
         }
         let mut params = Vec::new();
         for attribute in &element.attributes {
@@ -727,8 +854,8 @@ impl ComponentChecker<'_, '_> {
             };
             params.push((name.into(), value));
         }
-        let file = format!("{0}/{0}.html", self.signature.name);
-        self.project.links.push(Link { file, span: view.span, view: static_value(view)?.into(), params });
+        let name = self.signature.name.clone();
+        self.project.links.push(Link { from: name, span: view.span, view: static_value(view)?.into(), params });
         Ok(())
     }
 
@@ -737,8 +864,8 @@ impl ComponentChecker<'_, '_> {
         if let Some(event) = name.strip_prefix("on-") {
             return self.check_handler(attribute, context, event, &element_event(element));
         }
-        let is_link = element.name == "a" && element.attribute(LINK).is_some();
-        if is_link && name == LINK {
+        let is_link = element.name == "a" && link_of(element).is_some();
+        if is_link && (name == LINK || name == STATE_NAME) {
             return self.check_link(element, attribute, context);
         }
         if is_link && name.starts_with(LINK_PARAM) {
@@ -749,8 +876,8 @@ impl ComponentChecker<'_, '_> {
             Some(("native-handler", format!("Write events as on-<event>, not \"{name}\".")))
         } else if lower == "style" {
             Some(("inline-style", "Styles belong in the component CSS.".into()))
-        } else if name == LINK {
-            Some(("unexpected-attribute", "\"view\" is only for a <template> or an <a>.".into()))
+        } else if name == LINK || name == STATE_NAME {
+            Some(("unexpected-attribute", format!("\"{name}\" is only for a <template> or an <a>.")))
         } else if TEMPLATE_ATTRIBUTES.contains(&name.as_str()) {
             Some(("unexpected-attribute", format!("\"{name}\" is only allowed on <template>.")))
         } else if name == "ref" || name.starts_with("v-") || name.starts_with("data-c-") {
@@ -885,6 +1012,14 @@ impl ComponentChecker<'_, '_> {
     fn visit_instance(&mut self, element: &ElementNode, context: &Context) {
         let name = &element.name;
         let target = match self.project.lookup(name) {
+            Lookup::Found(signature) if signature.is_app && !self.signature.is_view => {
+                self.report(
+                    "app-in-component",
+                    format!("\"{name}\" is an app, and a component has none inside: give it a slot, and put the app there."),
+                    element.span,
+                );
+                None
+            }
             Lookup::Found(signature) if signature.is_view => {
                 self.report("view-inside", format!("\"{name}\" is a view, and nothing contains a view."), element.span);
                 None

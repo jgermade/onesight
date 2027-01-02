@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 
+use onesight_core::project::app_file;
 use onesight_core::validate::is_view_name;
 use regex::Regex;
 use serde::Serialize;
@@ -91,7 +92,7 @@ fn look(directory: &Path, root: &Path, project: &str, depth: usize, found: &mut 
             is_brand,
             project: project.into(),
             brand: brand.map(|brand| relative(root, &brand)),
-            components: components.len(),
+            components: components.iter().filter(|name| !is_app(directory, name)).count(),
             changed: last_change(directory, &components),
         });
         // Only a project can have others inside.
@@ -111,19 +112,29 @@ fn look(directory: &Path, root: &Path, project: &str, depth: usize, found: &mut 
     Ok(())
 }
 
+fn is_app(directory: &Path, name: &str) -> bool {
+    directory.join(app_file(name)).is_file()
+}
+
+/// The directories of the components, the views and the apps.
 /// The exported code has the same files: only the ones of the format say `<template component>` or `<template view>`.
 pub fn components_in<'a>(directory: &Path, names: impl Iterator<Item = &'a str>) -> Vec<String> {
-    static START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<template\s[^>]*\b(?:component|view)="([^"]*)""#).expect("the pattern is written here"));
+    static START: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"<template\s[^>]*\b(?:component|view|state)="([^"]*)""#).expect("the pattern is written here"));
     let is_component = |name: &&str| {
         let html = read_optional(&directory.join(name).join(format!("{name}.html"))).ok().flatten().unwrap_or_default();
         START.captures_iter(&html).any(|found| found[1] == **name)
     };
-    names.filter(|name| is_view_name(name)).filter(is_component).map(String::from).collect()
+    names.filter(|name| is_view_name(name)).filter(|name| is_app(directory, name) || is_component(name)).map(String::from).collect()
 }
 
 fn last_change(directory: &Path, components: &[String]) -> u64 {
     let parts = components.iter().flat_map(|name| ["html", "css", "fixtures.json"].map(|end| format!("{name}/{name}.{end}")));
-    let files = [SETTINGS, BRAND, "tokens.css"].map(String::from).into_iter().chain(parts);
+    let of_apps = components.iter().filter(|name| is_app(directory, name)).flat_map(|name| {
+        let files = children(&directory.join(name)).unwrap_or_default().into_iter().filter(|file| file.is_file);
+        files.map(move |file| format!("{name}/{}", file.name))
+    });
+    let files = [SETTINGS, BRAND, "tokens.css"].map(String::from).into_iter().chain(parts).chain(of_apps);
     let time = |file: String| std::fs::metadata(directory.join(file)).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok();
     let last = files.filter_map(time).max().unwrap_or_default();
     u64::try_from(last.as_millis()).unwrap_or_default()

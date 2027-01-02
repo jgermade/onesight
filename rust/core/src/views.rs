@@ -12,7 +12,7 @@ use crate::validate::Signature;
 
 pub const VIEWS: &str = "views.json";
 /// The argument of the event, as in the format.
-const EVENT_VALUE: &str = "$value";
+pub(crate) const EVENT_VALUE: &str = "$value";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,18 +192,23 @@ pub fn flow_of(components: &IndexMap<String, ComponentModel>, views: &Views) -> 
             Flow { view: model.name.clone(), address: views.address(&model.name, None), to, free, is_reached: false }
         })
         .collect();
-    let first = views.start.clone().or_else(|| flow.iter().map(|flow| flow.view.clone()).min());
+    mark_reached(&mut flow, views.start.as_deref());
+    flow
+}
+
+/// Follows the steps from the first one.
+pub(crate) fn mark_reached(flow: &mut [Flow], start: Option<&str>) {
+    let first = start.map(String::from).or_else(|| flow.iter().map(|flow| flow.view.clone()).min());
     let mut reached: IndexSet<String> = first.into_iter().collect();
     let mut at = 0;
     while let Some(name) = reached.get_index(at).cloned() {
         at += 1;
         reached.extend(flow.iter().filter(|flow| flow.view == name).flat_map(|flow| flow.to.iter().map(|step| step.view.clone())));
     }
-    for view in &mut flow {
+    for view in flow {
         // Who gets to the one of what is not found does not come from a link.
         view.is_reached = reached.contains(&view.view) || view.address == "/404";
     }
-    flow
 }
 
 /// Reads the file. Without one, nothing is connected.
@@ -224,6 +229,21 @@ pub fn views_problems(text: &str, signatures: &IndexMap<String, std::rc::Rc<Sign
         checker.problems.push(format!("\"start\" is \"{start}\", and there is no view with that name."));
     }
     for (name, settings) in &views.views {
+        checker.check(name, settings);
+    }
+    checker.check_addresses();
+    checker.problems
+}
+
+/// What is wrong in the titles, the addresses, the params and the state, for the views that there are.
+pub(crate) fn settings_problems(
+    views: &Views,
+    signatures: &IndexMap<String, std::rc::Rc<Signature>>,
+    types: &TypeTable,
+    content: Option<&ProjectContent>,
+) -> Vec<String> {
+    let mut checker = Checker { signatures, types, content, views, problems: Vec::new() };
+    for (name, settings) in views.views.iter().filter(|(name, _)| signatures.contains_key(*name)) {
         checker.check(name, settings);
     }
     checker.check_addresses();

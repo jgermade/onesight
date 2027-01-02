@@ -2,9 +2,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
+use onesight_core::apps::state_key;
 use onesight_core::content::ProjectContent;
 use onesight_core::operations::is_view;
-use onesight_core::project::{ComponentSource, ProjectSource, client_file};
+use onesight_core::project::{ComponentSource, ProjectSource, app_file, client_file, file_of};
 use onesight_core::validate::{is_component_name, is_view_name};
 use onesight_core::views::VIEWS;
 use serde_json::Value;
@@ -21,11 +22,13 @@ pub struct Layer {
     /// What the views of an app do. A brand has none.
     pub views: String,
     pub components: IndexMap<String, ComponentSource>,
+    /// What each app does, in a design with apps.
+    pub apps: IndexMap<String, String>,
 }
 
 impl Layer {
     pub fn into_project(self, content: Option<ProjectContent>) -> ProjectSource {
-        ProjectSource { types: self.types, tokens: self.tokens, views: self.views, components: self.components, content }
+        ProjectSource { types: self.types, tokens: self.tokens, views: self.views, components: self.components, apps: self.apps, content }
     }
 }
 
@@ -54,7 +57,12 @@ pub const BRAND: &str = "brand.json";
 pub fn load_layers(directory: &Path) -> io::Result<Layers> {
     let own = read_layer(directory)?;
     let content = load_content(directory)?.data;
-    let brand = load_brand(directory)?.0;
+    let mut brand = load_brand(directory)?.0;
+    if let Some(Brand { files, .. }) = brand.as_mut().filter(|_| !own.apps.is_empty()) {
+        // With apps, the components are of the project, and a brand is only how it looks.
+        files.components.clear();
+        files.types.clear();
+    }
     let all = match &brand {
         None => own.clone(),
         Some(Brand { files, .. }) => {
@@ -62,7 +70,13 @@ pub fn load_layers(directory: &Path) -> io::Result<Layers> {
             // Each app has its own screens.
             components.retain(|_, source| !is_view(&source.html));
             components.extend(own.components.clone());
-            Layer { types: with_layer(&files.types, &own.types), tokens: with_layer(&files.tokens, &own.tokens), views: own.views.clone(), components }
+            Layer {
+                types: with_layer(&files.types, &own.types),
+                tokens: with_layer(&files.tokens, &own.tokens),
+                views: own.views.clone(),
+                components,
+                apps: own.apps.clone(),
+            }
         }
     };
     Ok(Layers { project: all.into_project(content), own, brand })
@@ -122,18 +136,30 @@ pub fn read_brand_name(directory: &Path) -> Option<String> {
 pub fn read_layer(directory: &Path) -> io::Result<Layer> {
     let read = |path: String| read_optional(&directory.join(path)).map(Option::unwrap_or_default);
     let mut components = IndexMap::new();
+    let mut apps = IndexMap::new();
+    let source = |name: &str, html: String| -> io::Result<ComponentSource> {
+        // Only a view or a state has code.
+        let code = if is_view(&html) { read(client_file(name))? } else { String::new() };
+        Ok(ComponentSource { html, css: read(file_of(name, "css"))?, fixtures: read(file_of(name, "fixtures.json"))?, code })
+    };
     for name in children(directory)?.into_iter().filter(|child| child.is_directory && is_view_name(&child.name)).map(|child| child.name) {
-        let html = read(format!("{name}/{name}.html"))?;
+        if let Some(text) = read_optional(&directory.join(app_file(&name)))? {
+            for file in children(&directory.join(&name))?.into_iter().filter(|file| file.is_file) {
+                let Some(state) = file.name.strip_suffix(".html").filter(|state| is_view_name(state) && *state != name) else { continue };
+                let key = state_key(&name, state);
+                let html = read(file_of(&key, "html"))?;
+                components.insert(key.clone(), source(&key, html)?);
+            }
+            apps.insert(name.clone(), text);
+        }
+        let html = read(file_of(&name, "html"))?;
         // Without a hyphen it can be any directory.
         if html.is_empty() || !is_component_name(&name) && !is_view(&html) {
             continue;
         }
-        // Only a view has code.
-        let code = if is_view(&html) { read(client_file(&name))? } else { String::new() };
-        let source = ComponentSource { html, css: read(format!("{name}/{name}.css"))?, fixtures: read(format!("{name}/{name}.fixtures.json"))?, code };
-        components.insert(name, source);
+        components.insert(name.clone(), source(&name, html)?);
     }
-    Ok(Layer { types: read("types.ts".into())?, tokens: read("tokens.css".into())?, views: read(VIEWS.into())?, components })
+    Ok(Layer { types: read("types.ts".into())?, tokens: read("tokens.css".into())?, views: read(VIEWS.into())?, components, apps })
 }
 
 /// Writes generated files, and returns the paths of the ones that changed.

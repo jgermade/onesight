@@ -1,6 +1,9 @@
 # Component format
 
-Version 1. Changes to the syntax need a decision in `RECORD/`.
+Version 2. Changes to the syntax need a decision in `RECORD/`.
+
+A design has [apps](#apps) or [views](#views), and not both. Views are of version 1: they are still read and exported, and
+`onesight <components directory> --to-apps` turns them into an app. What is exported stays the same.
 
 ## Files
 
@@ -11,7 +14,12 @@ attribute are the same name.
 components/
 ├── tokens.css                  shared design tokens (CSS custom properties)
 ├── types.ts                    shared data types
-├── views.json                  what the views do, if there are any
+├── views.json                  what the views do, if there are any (version 1)
+├── check-out/
+│   ├── check-out.app.json      what an app does
+│   ├── cart.html               one of its states, with its CSS, its fixtures and its code
+│   ├── cart.css
+│   └── cart.fixtures.json
 └── user-list/
     ├── user-list.html
     ├── user-list.css
@@ -49,9 +57,61 @@ components/
   `ref`, `v-*` and `data-c-*`, which the exported code uses.
 - `<textarea>` has no content; its text is the `value` attribute.
 
+## Apps
+
+A component is seen, and an app is done: a form of several steps, a web with a menu, what a dialog has. **With steps, sections or data of its own, it is an app. If not, it is a component.**
+
+An app is a machine of states, in the directory with its name. Each state is written as a component, with `state` instead of `component`, in a file with its name:
+
+```html
+<template state="cart" props="total: number">
+  <shop-frame>
+    <p>{total}</p>
+    <app-button on-press="next()">Next</app-button>
+  </shop-frame>
+</template>
+```
+
+What the app does is in `<app>/<app>.app.json`:
+
+```json
+{
+  "needs": { "total": "number" },
+  "keeps": { "card": "Card", "receipt": "Receipt" },
+  "asks": { "pay": { "with": { "card": "Card", "total": "number" }, "gives": "Receipt" } },
+  "tells": { "finished": "Receipt", "cancelled": null },
+  "start": "cart",
+  "states": {
+    "cart": { "on": { "next": { "go": "card" }, "leave": { "tell": "cancelled" } } },
+    "card": { "on": { "next": { "go": "paying", "keep": { "card": "$value" } } } },
+    "paying": { "ask": "pay", "done": { "go": "thanks", "keep": { "receipt": "$value" } }, "failed": { "go": "failed" } },
+    "failed": { "on": { "again": { "go": "card" } } },
+    "thanks": { "on": { "close": { "tell": "finished", "value": "{receipt}" } } }
+  }
+}
+```
+
+- `needs` is what who uses the app gives, with its type as in [props](#props): `"note?": "string"` can be left out, and `"count": "number = 1"` has a value without it.
+- `keeps` is the data that it has while it lasts, in any of its states. Without a value to start with, it is not there until a state keeps it.
+- `asks` is what it asks for, and not from where. `tells` are its events, with the type of their value or `null`.
+- The props of a state are, by their name, its `params`, what it `keeps`, or what the app keeps or needs. Any other one is data of that state.
+- A state has `title`, `description`, `path` and `params`, which are the ones of a [view](#views). Its `keeps` are the props that its events change, with the value that they have each time that somebody enters.
+- With an event (`on`), it goes to a state (`go`, with its params in `with`) or tells something (`tell`, with its `value`). With any of them, or alone, it can `keep` values or `toggle` a boolean, of the state or of the app.
+  An event that is not in `on` is for the code of the state, or for the user's code.
+- A state that asks for something (`ask`) does it when somebody enters, takes what goes with it by its name, and has two ways out, which are both needed: `done`, where `$value` is what it gives, and `failed`.
+- A value is `$value`, something that the app or the state has, as `"{receipt}"` or `"{card.number}"`, or one that is written. There are no conditions and no expressions: what does not fit is code.
+- All of it is checked, with its types. So is that the app has what a state needs, however somebody gets there: a state with an address can be the first one.
+- An app is used as a component, in a state of another app: `<check-out total="{total}" on-finished="close()">`. For that its name needs a hyphen. It has no slots.
+- A component does not have apps inside: it has a slot, and the state puts the app there. An app cannot be inside itself, not even through others.
+- The root of a state can be a component or an app. What several states share, such as a header, is a component with a slot. Nothing contains a state, and it has no slots.
+- A link is `<a state="user-detail" with-id="{user.id}">`, and goes to a state of the app where it is. In a component, it has to be there in each app that uses it.
+- The components and the types are of the project. A brand is only how it looks: its values, its images and its fonts.
+- The app that is exported is the one that no other has inside. If there are several, `"app"` in `onesight.json` says which one.
+  What it needs is data of the site. What only an app can do, which is to keep, to ask, to tell and to have others inside, is not exported yet, and an error says it.
+
 ## Views
 
-A view is a whole screen: a page of a web, or a screen of an application. It is written as a component, with `view` instead of `component`:
+In a design without apps, a view is a whole screen: a page of a web, or a screen of an application. It is written as a component, with `view` instead of `component`:
 
 ```html
 <template view="users" props="users: User[]; isMenuOpen: boolean">
@@ -126,7 +186,7 @@ string  = "'" , { character } , "'" | '"' , { character } , '"' ;   (* no escape
 ```
 
 - `remembers` is written as `props`. Each one is a string, a number, a boolean or a union, and needs the value that it
-  starts with. A view has none: its state is in `views.json`.
+  starts with. A view has none: its state is in `views.json`. A state of an app has none either: it `keeps`.
 - It is for what nobody else needs to know, such as whether a menu is open. Each instance remembers on its own, and
   forgets when it is no longer there.
 - It is read as a prop, and only the component changes it, in its own [events](#events). The names share the namespace of
@@ -307,7 +367,7 @@ A tag with a hyphen is an instance of the component with that name.
 - Slot content is evaluated in the scope of the component that writes it, and is
   styled by that component's CSS.
 - An unknown component, or a cycle between components, is an error. An instance
-  cannot be the root element, except in a view.
+  cannot be the root element, except in a view or in a state of an app.
 
 ## Whitespace
 

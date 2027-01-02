@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use onesight_core::css::{self, CssFile, CssReader};
 use onesight_core::diagnostics::position_at;
 use onesight_core::json::print_json;
-use onesight_core::{model, operations, project, rich_text, types, validate};
+use onesight_core::{apps, model, operations, project, rich_text, turn, types, validate};
 use serde_json::{Value, json};
 
 use crate::{Arguments, Failure, value};
@@ -20,6 +20,15 @@ pub fn dispatch(name: &str, mut args: Arguments) -> Result<Value, Failure> {
         "printType" => value(types::print_type(&args.take()?)),
         "validateProject" => value(validate::validate_project(&args.take()?)),
         "applyOperations" => value(operations::apply_operations(&args.take()?, &args.text()?, &args.take::<Vec<_>>()?)?),
+        "turnToApps" => {
+            let turned = turn::turn_to_apps(&args.take::<Vec<_>>()?).map_err(|problem| Failure::new("Error", problem))?;
+            let renamed: Vec<_> = turned.renamed.iter().map(|one| json!([one.app, one.from, one.to])).collect();
+            value(json!({ "project": turned.project, "renamed": renamed }))
+        }
+        "published" => value(apps::published(&args.take()?, &args.text()?).map_err(|problem| Failure::new("Error", problem))?),
+        "renameInApp" => value(apps::rename_app_or_state(&args.take()?, &args.text()?, &args.text()?).map_err(|problem| Failure::new("Error", problem))?),
+        "removeInApp" => value(apps::remove_app_or_state(&args.take()?, &args.text()?).map_err(|problem| Failure::new("Error", problem))?),
+        "usersInApps" => value(apps::users_of(&args.take()?, &args.text()?)),
         "invertEdits" => value(project::invert_edits(&args.take::<Vec<_>>()?)),
         "applyEdits" => value(project::apply_edits(&args.take()?, &args.take::<Vec<_>>()?)?),
         "checkCss" => value(css::check_css(&args.text()?)?),

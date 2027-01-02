@@ -126,6 +126,8 @@ export interface ComponentModel {
   readonly name: string
   /** A screen, which nothing contains. */
   readonly isView: boolean
+  /** An app seen from outside: it has inside the first of its states. */
+  readonly isApp?: boolean
   readonly props: readonly Prop[]
   /** What it remembers by itself, each one with the value that it starts with. */
   readonly remembers: readonly Prop[]
@@ -146,6 +148,17 @@ export interface CompiledProject {
   readonly views: Views
   /** The map of the views. */
   readonly flow: readonly Flow[]
+  /** In a design with apps, what each one does and the map of its states. */
+  readonly apps?: Readonly<Record<string, { readonly does: App; readonly flow: readonly Flow[] }>>
+  /** Where each app is used. */
+  readonly places?: readonly AppPlace[]
+}
+
+/** An app inside of a state of another one. */
+export interface AppPlace {
+  readonly app: string
+  readonly in: string
+  readonly state: string
 }
 
 export interface Flow {
@@ -172,10 +185,10 @@ export type ViewAction =
   | { readonly toggle: string }
   | { readonly set: string; readonly to: unknown }
 
-/** What a view does, from `views.json`. */
 /** A text, or one of the texts of the site. */
 export type Words = string | { readonly $content: string }
 
+/** What a view does, from `views.json`. */
 export interface ViewSettings {
   readonly title?: Words
   /** What a web says of the page to others. */
@@ -185,6 +198,39 @@ export interface ViewSettings {
   readonly params?: readonly string[]
   readonly state?: Readonly<Record<string, unknown>>
   readonly on?: Readonly<Record<string, ViewAction>>
+}
+
+/** What an app does, from `<app>.app.json`. The types are written as in `props`. */
+export interface App {
+  /** What who uses it gives. */
+  readonly needs?: Readonly<Record<string, string>>
+  /** What it has while it lasts. Without a value to start with, it is not there until a state keeps it. */
+  readonly keeps?: Readonly<Record<string, string>>
+  readonly asks?: Readonly<Record<string, { readonly with?: Readonly<Record<string, string>>; readonly gives?: string }>>
+  /** Its events for who uses it, with the type of their value. */
+  readonly tells?: Readonly<Record<string, string | null>>
+  readonly start?: string
+  readonly states?: Readonly<Record<string, AppState>>
+}
+
+export interface AppState extends Omit<ViewSettings, 'state' | 'on'> {
+  /** What its events change, with the value that it has each time that somebody enters. */
+  readonly keeps?: Readonly<Record<string, unknown>>
+  readonly on?: Readonly<Record<string, AppAct>>
+  /** What it asks for when somebody enters, and its two ways out. */
+  readonly ask?: string
+  readonly done?: AppAct
+  readonly failed?: AppAct
+}
+
+/** A value is `$value`, which is what comes with the event, something that the app has, `{receipt}`, or one that is written. */
+export interface AppAct {
+  readonly go?: string
+  readonly with?: Readonly<Record<string, unknown>>
+  readonly tell?: string
+  readonly value?: unknown
+  readonly keep?: Readonly<Record<string, unknown>>
+  readonly toggle?: string
 }
 
 export interface Views {

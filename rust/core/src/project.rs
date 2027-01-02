@@ -18,7 +18,17 @@ pub struct ComponentSource {
 
 /// The file of the code of a view, next to its HTML.
 pub fn client_file(view: &str) -> String {
-    format!("{view}/{view}.client.ts")
+    file_of(view, "client.ts")
+}
+
+/// A file of a component, or of a state, which is in the directory of its app.
+pub fn file_of(name: &str, end: &str) -> String {
+    if name.contains('/') { format!("{name}.{end}") } else { format!("{name}/{name}.{end}") }
+}
+
+/// The file that says what an app does.
+pub fn app_file(app: &str) -> String {
+    file_of(app, "app.json")
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -30,7 +40,11 @@ pub struct ProjectSource {
     /// Text of `views.json`, empty when there is none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub views: String,
+    /// The components, and the states of the apps by the name of their app and their own: `checkout/cart`.
     pub components: IndexMap<String, ComponentSource>,
+    /// Text of the file of each app, which says what it does.
+    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
+    pub apps: IndexMap<String, String>,
     /// What `$content` in the fixtures refers to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<ProjectContent>,
@@ -52,9 +66,10 @@ pub fn project_files(project: &ProjectSource) -> IndexMap<String, String> {
     if !project.views.is_empty() {
         files.insert(VIEWS.into(), project.views.clone());
     }
+    files.extend(project.apps.iter().map(|(name, text)| (app_file(name), text.clone())));
     for (name, source) in &project.components {
         for (extension, text) in [("html", &source.html), ("css", &source.css), ("fixtures.json", &source.fixtures)] {
-            files.insert(format!("{name}/{name}.{extension}"), text.clone());
+            files.insert(file_of(name, extension), text.clone());
         }
         if !source.code.is_empty() {
             files.insert(client_file(name), source.code.clone());
@@ -69,11 +84,17 @@ fn project_from(mut files: IndexMap<String, String>, content: Option<ProjectCont
         tokens: files.shift_remove("tokens.css").unwrap_or_default(),
         views: files.shift_remove(VIEWS).unwrap_or_default(),
         components: IndexMap::new(),
+        apps: IndexMap::new(),
         content,
     };
     for (file, text) in files {
-        let Some((name, own)) = file.split_once('/') else { continue };
-        let Some(extension) = own.strip_prefix(name).filter(|_| !name.is_empty()) else { continue };
+        let Some((directory, own)) = file.split_once('/').filter(|(directory, _)| !directory.is_empty()) else { continue };
+        let (stem, extension) = own.split_at(own.find('.').unwrap_or(own.len()));
+        if extension == ".app.json" && stem == directory {
+            project.apps.insert(directory.into(), text);
+            continue;
+        }
+        let name = if stem == directory { directory } else { &file[..directory.len() + 1 + stem.len()] };
         if !matches!(extension, ".html" | ".css" | ".fixtures.json" | ".client.ts") {
             continue;
         }

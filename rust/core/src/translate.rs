@@ -37,9 +37,9 @@ pub struct Translatable {
     pub components: IndexSet<String>,
 }
 
-/// The file with the texts of a component.
+/// The file with the texts of a component. A state has one with its own name, without the one of its app.
 pub fn file_of(component: &str) -> String {
-    format!("{component}.yml")
+    format!("{}.yml", component.rsplit('/').next().unwrap_or(component))
 }
 
 /// Takes the texts of a node, and of all in it, out of the markup. `taken` are the keys that the file has.

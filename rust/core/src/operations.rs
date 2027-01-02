@@ -5,6 +5,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::apps::{add_state, fill_state_params, prune_state, set_app, set_first, set_state, state_of};
 use crate::ast::{Attribute, AttributeValue, ElementNode, Node, TextNode, VOID_ELEMENTS};
 use crate::css::{is_one_declaration, width_limit};
 use crate::diagnostics::FormatError;
@@ -44,6 +45,16 @@ pub enum Operation {
         html: String,
         #[serde(default)]
         view: bool,
+    },
+    /// Creates an app, without any state yet.
+    CreateApp,
+    /// Changes what the app has: `needs`, `keeps`, `asks`, `tells` and `start`. `null` takes one away.
+    SetApp {
+        settings: Map<String, Value>,
+    },
+    /// Changes what a state of an app says: `title`, `description`, `path`, `params`, `keeps`, `on`, `ask`, `done` and `failed`. `null` takes one away.
+    SetState {
+        settings: Map<String, Value>,
     },
     /// Inserts markup before the child at `index`; at the end when it is omitted.
     Insert {
@@ -161,6 +172,9 @@ impl Operation {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Create { .. } => "create",
+            Self::CreateApp => "createApp",
+            Self::SetApp { .. } => "setApp",
+            Self::SetState { .. } => "setState",
             Self::Insert { .. } => "insert",
             Self::Move { .. } => "move",
             Self::Remove { .. } => "remove",
@@ -258,6 +272,13 @@ pub fn apply_operations(project: &ProjectSource, component: &str, operations: &[
     {
         current.views = views;
     }
+    if let Some((app, state)) = state_of(component)
+        && let Some(text) = current.apps.get(app)
+        && let Some(signature) = validate_project(&current).signatures.get(component)
+        && let Ok(text) = prune_state(text, state, signature)
+    {
+        current.apps.insert(app.into(), text);
+    }
     Ok(OperationResult { edits: diff_projects(project, &current), introduced: introduced_problems(project, &current), project: current })
 }
 
@@ -272,6 +293,27 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
     if let Operation::SetType { name, members } = operation {
         project.types = set_type(&project.types, name, members)?;
         return Ok(());
+    }
+    if matches!(operation, Operation::CreateApp | Operation::SetApp { .. }) {
+        return change_app(project, name, operation);
+    }
+    let of_app = state_of(name).filter(|(app, _)| project.apps.contains_key(*app));
+    if let Some((app, state)) = of_app
+        && change_state(project, name, app, state, operation)?
+    {
+        return Ok(());
+    }
+    if matches!(operation, Operation::SetState { .. }) {
+        return fail(if project.views.is_empty() && !project.components.values().any(|source| is_view(&source.html)) {
+            format!("There is no state \"{name}\": it is written with its app, as checkout/cart.")
+        } else {
+            "This design has views, and not apps: use setView.".into()
+        });
+    }
+    if !project.apps.is_empty() && matches!(operation, Operation::SetView { .. } | Operation::Create { view: true, .. }) {
+        return fail(
+            "This design has apps, and not views. A state of an app is created with \"create\" on its name, as checkout/cart, and setState says what it does.",
+        );
     }
     if matches!(operation, Operation::SetView { .. } | Operation::SetCode { .. } | Operation::SetStart) {
         let is_view = project.components.get(name).is_some_and(|source| is_view(&source.html));
@@ -291,8 +333,11 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
         return Ok(());
     }
     if let Operation::Create { html, view } = operation {
-        if project.components.contains_key(name) {
+        if project.components.contains_key(name) || project.apps.contains_key(name) {
             return fail(format!("\"{name}\" already exists."));
+        }
+        if let Some((app, _)) = state_of(name) {
+            return fail(format!("There is no app \"{app}\". Create it first, with \"createApp\" on its name."));
         }
         if !view && !is_component_name(name) {
             return fail(format!("\"{name}\" must be kebab-case with a hyphen."));
@@ -300,13 +345,7 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
         if !is_view_name(name) {
             return fail(format!("\"{name}\" must be kebab-case, as user-detail. These are not names of views: {}.", RESERVED_VIEWS.join(", ")));
         }
-        let kind = if *view { "view" } else { "component" };
-        let mut nodes = parse(&format!("<template {kind}=\"{name}\"></template>"))?;
-        if let Some(Node::Element(root)) = nodes.first_mut() {
-            insert_at(root, &[], 0, parse(html)?, "")?;
-        }
-        let fixtures = print_json(&json!({ "default": { "props": {} } }));
-        project.components.insert(name.into(), ComponentSource { html: serialize(&nodes) + "\n", css: String::new(), fixtures, code: String::new() });
+        project.components.insert(name.into(), new_source(if *view { "view" } else { "component" }, name, html)?);
         return Ok(());
     }
     if let Operation::RemoveProp { name: prop } = operation {
@@ -319,6 +358,66 @@ fn apply_one(project: &mut ProjectSource, name: &str, operation: &Operation) -> 
         return fail(format!("There is no component \"{name}\". Start with the operation \"create\"."));
     };
     change_component(source, operation)
+}
+
+fn change_app(project: &mut ProjectSource, name: &str, operation: &Operation) -> Result<(), Problem> {
+    if let Operation::SetApp { settings } = operation {
+        let Some(text) = project.apps.get_mut(name) else { return fail(format!("There is no app \"{name}\". Start with the operation \"createApp\".")) };
+        *text = set_app(text, settings).map_err(Problem)?;
+        return Ok(());
+    }
+    if project.apps.contains_key(name) || project.components.contains_key(name) {
+        return fail(format!("\"{name}\" already exists."));
+    }
+    if !is_view_name(name) {
+        return fail(format!("\"{name}\" must be kebab-case, as contact-form. To be inside of another app, it needs a hyphen."));
+    }
+    if !project.views.is_empty() || project.components.values().any(|source| is_view(&source.html) && source.html.contains("view=")) {
+        return fail("This design has views. Turn them into an app first, with: onesight <components directory> --to-apps");
+    }
+    project.apps.insert(name.into(), "{}\n".into());
+    Ok(())
+}
+
+/// Whether the operation is one of a state. The others are the ones of any component.
+fn change_state(project: &mut ProjectSource, name: &str, app: &str, state: &str, operation: &Operation) -> Result<bool, Problem> {
+    let is_there = project.components.contains_key(name);
+    let text = project.apps.get(app).cloned().unwrap_or_default();
+    let text = match operation {
+        Operation::Create { html, .. } => {
+            if is_there {
+                return fail(format!("\"{name}\" already exists."));
+            }
+            if !is_view_name(state) || state == app {
+                return fail(format!("\"{state}\" must be kebab-case, as sign-in, and not the name of its app."));
+            }
+            project.components.insert(name.into(), new_source("state", state, html)?);
+            add_state(&text, state)
+        }
+        _ if !is_there => return fail(format!("There is no state \"{name}\". Start with the operation \"create\".")),
+        Operation::SetState { settings } => {
+            let text = set_state(&text, state, settings).map_err(Problem)?;
+            if settings.contains_key("params") {
+                project.apps.insert(app.into(), text.clone());
+                fill_state_params(&text, app, state, &validate_project(project).signatures)
+            } else {
+                Ok(text)
+            }
+        }
+        Operation::SetStart => set_first(&text, state),
+        _ => return Ok(false),
+    };
+    project.apps.insert(app.into(), text.map_err(Problem)?);
+    Ok(true)
+}
+
+fn new_source(kind: &str, name: &str, html: &str) -> Result<ComponentSource, Problem> {
+    let mut nodes = parse(&format!("<template {kind}=\"{name}\"></template>"))?;
+    if let Some(Node::Element(root)) = nodes.first_mut() {
+        insert_at(root, &[], 0, parse(html)?, "")?;
+    }
+    let fixtures = print_json(&json!({ "default": { "props": {} } }));
+    Ok(ComponentSource { html: serialize(&nodes) + "\n", css: String::new(), fixtures, code: String::new() })
 }
 
 fn change_component(source: &mut ComponentSource, operation: &Operation) -> Result<(), Problem> {
@@ -382,6 +481,9 @@ fn change_component(source: &mut ComponentSource, operation: &Operation) -> Resu
             })?;
         }
         Operation::Create { .. }
+        | Operation::CreateApp
+        | Operation::SetApp { .. }
+        | Operation::SetState { .. }
         | Operation::CopyProps { .. }
         | Operation::RemoveProp { .. }
         | Operation::SetView { .. }
@@ -402,13 +504,13 @@ fn update_root(html: &str, update: impl FnOnce(&mut ElementNode) -> Result<(), P
 
 fn find_root(nodes: &mut [Node]) -> Result<&mut ElementNode, TreeError> {
     let roots = nodes.iter_mut().filter_map(|node| if let Node::Element(element) = node { Some(element) } else { None });
-    let mut roots = roots.filter(|element| element.attribute("component").or_else(|| element.attribute("view")).is_some());
+    let mut roots = roots.filter(|element| ["component", "view", "state"].iter().any(|kind| element.attribute(kind).is_some()));
     roots.next().ok_or_else(|| TreeError::new("The file has no <template component=\"…\"> or <template view=\"…\">."))
 }
 
-/// Whether the text of a component is the one of a view.
+/// Whether the text of a component is the one of a view, or of a state of an app.
 pub fn is_view(html: &str) -> bool {
-    parse(html).is_ok_and(|mut nodes| find_root(&mut nodes).is_ok_and(|root| root.attribute("view").is_some()))
+    parse(html).is_ok_and(|mut nodes| find_root(&mut nodes).is_ok_and(|root| root.attribute("component").is_none()))
 }
 
 fn set_tag(element: &mut ElementNode, tag: &str) -> Result<(), Problem> {

@@ -50,12 +50,12 @@ stateDiagram-v2
 - When a state asks for something, as `pay`, it has two ways out: it was done, or it failed.
 - The editor says what is not drawn: data that is late, that fails, or that comes empty.
 
-How it can be written, **to confirm in 16b**. The markup of each state is the one of a view today. What it does is in `checkout/checkout.app.json`:
+How it is written. The details are in `docs/format.md`. The markup of each state is the one of a view today. What it does is in `checkout/checkout.app.json`:
 
 ```json
 {
   "needs": { "cart": "Product[]" },
-  "keeps": { "card": "Card" },
+  "keeps": { "card": "Card", "receipt": "Receipt" },
   "asks": { "pay": { "with": { "cart": "Product[]", "card": "Card" }, "gives": "Receipt" } },
   "tells": { "finished": "Receipt", "cancelled": null },
   "start": "cart",
@@ -63,9 +63,9 @@ How it can be written, **to confirm in 16b**. The markup of each state is the on
     "cart": { "on": { "next": { "go": "card" } } },
     "card": { "on": { "next": { "go": "review", "keep": { "card": "$value" } } } },
     "review": { "on": { "confirm": { "go": "paying" } } },
-    "paying": { "ask": "pay", "done": { "go": "thanks" }, "failed": { "go": "failed" } },
+    "paying": { "ask": "pay", "done": { "go": "thanks", "keep": { "receipt": "$value" } }, "failed": { "go": "failed" } },
     "failed": { "on": { "again": { "go": "card" } } },
-    "thanks": { "on": { "close": { "tell": "finished" } } }
+    "thanks": { "on": { "close": { "tell": "finished", "value": "{receipt}" } } }
   }
 }
 ```
@@ -108,7 +108,7 @@ A phase of its own, after the apps. For each place where an app is used, what it
 | Preview | The app working, with its data, as people will use it | Nothing of its own: it goes back to where each thing is |
 | Export | Which app, with what, how it is served, its addresses and where it goes | All of the above |
 
-The user has drawings of the five, with a shop and with `igermade`, and has to accept them before 16c.
+The user accepted the drawings of the five, with a shop and with `igermade`, on 2027-01-02.
 
 ## Which app is inside of which
 
@@ -144,8 +144,8 @@ Apps has two views: **Hierarchy**, with all the apps of the project, and **State
 | Phase | Deliverable | Done when |
 |---|---|---|
 | 16a. Components that remember (done) | `remembers` and masks, in the format, the canvas and every exporter | The header of `igermade` opens its menu, and no page says it |
-| 16b. Apps in the core | The format, its checks, the operations, and turning a project of today | `igermade` and the site of 1sight are turned, and their webs come out the same |
-| 16c. The editor | The catalogs, the hierarchy, the map of each app, going into the ones inside, and "Try" | A checkout of six states is made and tried without writing a file |
+| 16b. Apps in the core (made; `igermade` is to be turned) | The format, its checks, the operations, and turning a project of today with a command | `igermade` and the site of 1sight are turned, and their webs come out the same |
+| 16c. The editor | Opening a design with apps, turning one, the files of several apps in one project, the catalogs, the hierarchy, the map of each app, going into the ones inside, and "Try" | A checkout of six states is made and tried without writing a file |
 | 16d. Applications | The machine of each app in Vue, React and Svelte, without dependencies | The checkout works alone, and inside a dialog, in the three |
 | 16e. Webs | The same in Astro. A state with an address is a page; an app inside of a page runs in the browser | The form of `igermade` is an app in its web |
 | 17a. Data | The phase, and the origins that are not an API | A cart is kept between two apps |
@@ -160,11 +160,11 @@ gantt
     title Components and apps
     dateFormat YYYY-MM-DD
     section Before
-    Drawings accepted              :active, z, 2027-01-02, 2d
+    Drawings accepted              :done, z, 2027-01-02, 2d
     Form of igermade, as it is now :y, 2027-01-02, 1d
     section Components and apps
     Components that remember       :done, a, 2027-01-02, 1d
-    Apps in the core               :b, after a z, 8d
+    Apps in the core               :done, b, after a z, 1d
     The editor                     :c, after b, 8d
     Applications                   :d, after b, 6d
     Webs                           :e, after d, 6d
@@ -182,7 +182,7 @@ The days are indicative. The form of `igermade` (13b) does not wait: it works wi
 
 | Question | Before | Proposal |
 |---|---|---|
-| What happens with two apps of today in one project | 16b | They share the catalogs. Two components with the same name and different content keep both, and one changes its name |
+| What happens with two apps of today in one project | Confirmed for 16b | They share the catalogs. Two components with the same name and different content keep both, and one changes its name |
 | Whether a dialog is a state of the app that opens it | 16c | Yes: a state that is seen over the one before |
 | Whether an app starts again when somebody comes back to it | 16d | Yes, unless whoever uses it keeps it. A form that loses what was written is the case to try |
 

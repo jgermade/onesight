@@ -68,6 +68,9 @@ impl Session<'_> {
         let known = known_values(&layers, sources);
         let Layers { project, own, brand } = layers;
         let Some(brand) = brand else { return refuse(Reason::Missing, &project, NO_BRAND) };
+        if component.is_some() && !own.apps.is_empty() {
+            return refuse(Reason::Invalid, &project, "This project has apps, so its components are its own. A brand is only how it looks.");
+        }
         let shared_layer = &brand.files;
 
         let mut names: IndexSet<String> = component.map(String::from).into_iter().collect();

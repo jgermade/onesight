@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use indexmap::{IndexMap, IndexSet};
+use onesight_core::apps::{add_state_addresses, settings_of};
 use onesight_core::content::{ContentReference, ListChange, ProjectContent, changed_list, member_at, read_content, without_words};
 use onesight_core::json::print_json;
 use onesight_core::operations::{Operation, apply_operations, introduced_problems};
-use onesight_core::project::{ComponentSource, ProjectSource, project_files};
+use onesight_core::project::{self, ComponentSource, ProjectSource, app_file, project_files};
 use onesight_core::rename::has_links;
 use onesight_core::translate::{Translatable, file_of, make_translatable};
 use onesight_core::validate::ProjectDiagnostic;
@@ -38,11 +39,14 @@ fn texts_in(ComponentSource { html, css, fixtures, code }: &ComponentSource) -> 
     [Some(html), Some(css), Some(fixtures), Some(code).filter(|code| !code.is_empty())].into_iter().flatten().map(String::as_str).collect()
 }
 
-/// The one of a component of a project. A view has also what it does.
+/// The one of a component or an app of a project. A view or a state has also what it does.
 pub fn revision_in(project: &ProjectSource, name: &str) -> Option<String> {
+    if let Some(app) = project.apps.get(name) {
+        return Some(revision_with(&[app]));
+    }
     let source = project.components.get(name)?;
     let views = parse_views(&project.views).unwrap_or_default();
-    let does = views.views.get(name).and_then(|settings| serde_json::to_string(settings).ok());
+    let does = views.views.get(name).and_then(|settings| serde_json::to_string(settings).ok()).or_else(|| Some(settings_of(project, name)?.to_string()));
     Some(does.map_or_else(|| revision_of(source), |does| revision_with(&[texts_in(source), vec![&does]].concat())))
 }
 
@@ -177,6 +181,10 @@ pub struct Translation {
     pub value: String,
 }
 
+/// The components of a brand go to the project, and only the command does it.
+pub const NOT_TURNED: &str =
+    "The components of this design are of its brand, and with apps they are of the project. Turn it first, with: onesight <components directory> --to-apps";
+
 const NO_LANGUAGES: &str = "The project has no languages yet. Add one first.";
 
 /// Writes a text that a language does not have yet, with the ones around it empty if they are not there either.
@@ -204,16 +212,26 @@ impl Session<'_> {
     pub fn apply_change(&mut self, component: &str, revision: Option<&str>, operations: &[Operation], for_brand: bool) -> Outcome {
         let layers = load_layers(self.directory)?;
         let project = &layers.project;
-        let is_new = !project.components.contains_key(component);
+        let is_new = !project.components.contains_key(component) && !project.apps.contains_key(component);
         if for_brand && layers.brand.is_none() {
             return refuse(Reason::Invalid, project, "This app has no brand yet.");
         }
-        match project.components.get(component) {
-            Some(_) if revision != revision_in(project, component).as_deref() => {
+        if for_brand && is_new && !project.apps.is_empty() {
+            return refuse(Reason::Invalid, project, "This project has apps, so its components are of the project. A brand is only how it looks.");
+        }
+        let brings_apps = operations.iter().any(|operation| matches!(operation, Operation::CreateApp));
+        if brings_apps && read_brand_name(self.directory).is_some() {
+            return refuse(Reason::Invalid, project, "A brand has no apps: they are of each project.");
+        }
+        if brings_apps && project.apps.is_empty() && layers.brand.as_ref().is_some_and(|brand| !brand.files.components.is_empty()) {
+            return refuse(Reason::Invalid, project, NOT_TURNED);
+        }
+        match (!is_new).then_some(()) {
+            Some(()) if revision != revision_in(project, component).as_deref() => {
                 let message = if revision.is_none() { "The revision is missing.".into() } else { format!("\"{component}\" has changed since that revision.") };
                 return refuse(Reason::Conflict, project, message);
             }
-            None if !matches!(operations.first(), Some(Operation::Create { .. })) => {
+            None if !matches!(operations.first(), Some(Operation::Create { .. } | Operation::CreateApp)) => {
                 return refuse(Reason::Missing, project, format!("There is no component \"{component}\"."));
             }
             _ => {}
@@ -397,6 +415,12 @@ impl Session<'_> {
         if let Some(views) = add_addresses(&project.views, language) {
             before.insert(VIEWS.into(), Some(project.views.clone()));
             after.insert(VIEWS.into(), Some(views));
+        }
+        for (app, text) in &project.apps {
+            if let Some(changed) = add_state_addresses(text, language) {
+                before.insert(app_file(app).into(), Some(text.clone()));
+                after.insert(app_file(app).into(), Some(changed));
+            }
         }
         if is_first {
             // The settings name it, and it has nothing yet.
@@ -599,5 +623,5 @@ fn place_of(file: &str, Layers { own, brand, .. }: &Layers) -> PathBuf {
 /// The files of a component that have something, with their texts.
 pub fn parts_of<'a>(name: &'a str, ComponentSource { html, css, fixtures, code }: &'a ComponentSource) -> impl Iterator<Item = (String, &'a str)> {
     let parts = [("html", html.as_str()), ("css", css), ("fixtures.json", fixtures), ("client.ts", code)];
-    parts.into_iter().filter(|(_, text)| !text.is_empty()).map(move |(end, text)| (format!("{name}/{name}.{end}"), text))
+    parts.into_iter().filter(|(_, text)| !text.is_empty()).map(move |(end, text)| (project::file_of(name, end), text))
 }

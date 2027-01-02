@@ -72,6 +72,12 @@ export const parseProps = (source: string): readonly Prop[] => call('parseProps'
 export const parseTypes = (source: string): TypeTable => mapOf(call<Record<string, Record<string, Member>>>('parseTypes', source), (members) => mapOf(members))
 export const printType = (type: Type): string => call('printType', type)
 
+export const turnToApps = (designs: readonly (readonly [string, ProjectSource])[]): { project: ProjectSource; renamed: [string, string, string][] } => call('turnToApps', designs)
+export const published = (project: ProjectSource, app: string): ProjectSource => call('published', project, app)
+export const renameInApp = (project: ProjectSource, name: string, to: string): ProjectSource => call('renameInApp', project, name, to)
+export const removeInApp = (project: ProjectSource, name: string): ProjectSource => call('removeInApp', project, name)
+export const usersInApps = (project: ProjectSource, name: string): string[] => call('usersInApps', project, name)
+
 export function validateProject(project: ProjectSource): ProjectAnalysis {
   interface Written { name: string; isView: boolean; props: Record<string, Prop>; slots: string[]; events: Record<string, Member | null> }
   const { diagnostics, types, signatures } = call<{ diagnostics: ProjectDiagnostic[]; types: Record<string, Record<string, Member>>; signatures: Record<string, Written> }>('validateProject', project)

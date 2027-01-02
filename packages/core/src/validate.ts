@@ -17,7 +17,10 @@ export interface ProjectSource {
   readonly tokens: string
   /** Text of `views.json`, if there is one. */
   readonly views?: string | undefined
+  /** The components, and the states of the apps by the name of their app and their own: `checkout/cart`. */
   readonly components: Readonly<Record<string, ComponentSource>>
+  /** Text of the file of each app, `checkout/checkout.app.json`. A design has apps or views. */
+  readonly apps?: Readonly<Record<string, string>> | undefined
   /** What `$content` in the fixtures refers to. */
   readonly content?: ProjectContent | undefined
 }

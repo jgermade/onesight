@@ -4,6 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use indexmap::{IndexMap, IndexSet};
+use onesight_core::apps::{places_of, published};
 use onesight_core::diagnostics::FormatError;
 use onesight_core::model::{CompiledProject, compile_project};
 use onesight_core::project::{ProjectSource, client_file};
@@ -39,19 +40,16 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
         return Ok(Exported { errors: loaded.problems, ..Exported::default() });
     }
     let layers = load_layers(directory)?;
-    let project = match compile_project(&layers.project) {
-        Ok(project) => project,
-        Err(found) => {
-            let errors = found.into_iter().map(|error| format!("{}: {}", error.file, error.diagnostic.message)).collect();
-            return Ok(Exported { errors, ..Exported::default() });
-        }
+    let (source, project) = match compile_export(&layers.project, loaded.settings.app.as_deref()) {
+        Ok(compiled) => compiled,
+        Err(errors) => return Ok(Exported { errors, ..Exported::default() }),
     };
     let mut result = Exported::default();
     let fonts = font_sheet(directory, &loaded.settings.fonts)?;
     for (target, settings) in &loaded.settings.export {
         let Some(path) = &settings.to else {
             // Only to say what there is to know.
-            match code_of(*target, settings, &project, &layers.project, &IndexSet::new()) {
+            match code_of(*target, settings, &project, &source, &IndexSet::new()) {
                 Err(error) => result.problems.push(error.to_string()),
                 Ok(mut code) => {
                     if let Some(fonts) = &fonts {
@@ -74,7 +72,7 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
             continue;
         }
         let with_code = views_with_code(&project, |file| std::fs::read_to_string(output.join(file)).ok());
-        let code = code_of(*target, settings, &project, &layers.project, &with_code);
+        let code = code_of(*target, settings, &project, &source, &with_code);
         match code {
             Err(error) => result.problems.push(error.to_string()),
             Ok(mut code) => {
@@ -100,6 +98,35 @@ pub fn export_to_site(directory: &Path) -> io::Result<Exported> {
         }
     }
     Ok(result)
+}
+
+/// The app that is exported, as views and components, which is what the exporters know. A design without apps stays as it is.
+pub fn design_to_export(source: &ProjectSource, app: Option<&str>) -> Result<ProjectSource, String> {
+    if source.apps.is_empty() {
+        return Ok(source.clone());
+    }
+    let places = places_of(source);
+    let free: Vec<&str> = source.apps.keys().filter(|name| !places.iter().any(|place| place.app == **name)).map(String::as_str).collect();
+    match (app, free.as_slice()) {
+        (Some(app), _) => published(source, app),
+        (None, [app]) => published(source, app),
+        (None, _) => Err(format!("{SETTINGS}: it has several apps, so it needs to say which one is exported, in \"app\": {}.", free.join(", "))),
+    }
+}
+
+/// What the exporters need of a design, or why there is none.
+pub fn compile_export(source: &ProjectSource, app: Option<&str>) -> Result<(ProjectSource, CompiledProject), Vec<String>> {
+    let compile = |source: &ProjectSource| {
+        compile_project(source).map_err(|found| found.into_iter().map(|error| format!("{}: {}", error.file, error.diagnostic.message)).collect::<Vec<_>>())
+    };
+    if source.apps.is_empty() {
+        return compile(source).map(|project| (source.clone(), project));
+    }
+    // With the names of its files, which are not the ones that the exporters see.
+    compile(source)?;
+    let source = design_to_export(source, app).map_err(|problem| vec![problem])?;
+    let project = compile(&source)?;
+    Ok((source, project))
 }
 
 pub const PAGE: &str = "[...path].astro";
@@ -134,9 +161,10 @@ pub fn code_of(
 
 /// The files that say which types the code of a view has, as a web of Astro gets them. None if the design has errors.
 pub fn types_of(directory: &Path, view: &str) -> io::Result<IndexMap<String, String>> {
-    let source = load_layers(directory)?.project;
-    let Ok(project) = compile_project(&source) else { return Ok(IndexMap::new()) };
-    let settings = load_settings(directory)?.settings.export.get(&Target::Astro).filter(|settings| settings.shape == Shape::Web).cloned();
+    let settings = load_settings(directory)?.settings;
+    let Ok((source, project)) = compile_export(&load_layers(directory)?.project, settings.app.as_deref()) else { return Ok(IndexMap::new()) };
+    let view = view.rsplit('/').next().unwrap_or(view);
+    let settings = settings.export.get(&Target::Astro).filter(|settings| settings.shape == Shape::Web).cloned();
     let settings = settings.map_or_else(|| serde_json::from_value(serde_json::json!({ "as": "web" })).map_err(io::Error::other), Ok)?;
     let Ok(code) = code_of(Target::Astro, &settings, &project, &source, &IndexSet::new()) else { return Ok(IndexMap::new()) };
     let own = format!("{view}/{view}.types.ts");

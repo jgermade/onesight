@@ -13,7 +13,12 @@ use selector::{Part, PartKind, parse_selectors};
 
 /// Attribute that marks the elements a component writes.
 pub fn scope_attribute(component: &str) -> String {
-    format!("data-c-{component}")
+    format!("data-c-{}", scope_name(component))
+}
+
+/// A state has the name of its app before its own, and an attribute cannot have a slash. No name has two hyphens together.
+fn scope_name(component: &str) -> String {
+    component.replace('/', "--")
 }
 
 pub(crate) fn parse_css(css: &str) -> Result<Stylesheet, FormatError> {
@@ -78,7 +83,7 @@ pub fn scope_css(css: &str, component: &str, rich: &[RichKind]) -> Result<String
             && let Kind::AtRule { params, .. } = &mut node.kind
         {
             keyframes.push(params.get().to_owned());
-            params.set(&format!("{}-{component}", params.get()));
+            params.set(&format!("{}-{}", params.get(), scope_name(component)));
         }
     });
     walk_mut(&mut sheet.root.nodes, &mut |node| {

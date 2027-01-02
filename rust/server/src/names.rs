@@ -5,10 +5,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use indexmap::{IndexMap, IndexSet};
+use onesight_core::apps::{remove_app_or_state, rename_app_or_state, users_of};
 use onesight_core::css::{count_uses, set_design_value};
 use onesight_core::model::pascal_case;
 use onesight_core::operations::is_view;
-use onesight_core::project::{ComponentSource, ProjectSource};
+use onesight_core::project::{ComponentSource, ProjectSource, app_file, project_files};
 use onesight_core::rename::{drop_value, rename_component_in, rename_value, rename_value_in, uses_component};
 use onesight_core::validate::{is_component_name, is_view_name, validate_project};
 use onesight_core::views::{VIEWS, remove_view, rename_view, views_going_to};
@@ -22,7 +23,7 @@ use crate::paths::{children, relative, resolve};
 use crate::settings::{load_settings, name_of};
 use crate::site::load_site;
 use crate::values::{KnownValue, Sources, VALUES, all, known_values, values_in, variables_in};
-use crate::workspace::{Outcome, Reason, Session, parts_of, refuse};
+use crate::workspace::{Outcome, Reason, Saved, Session, parts_of, refuse};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,9 +86,14 @@ impl Member {
 
     /// Its components that use another one.
     fn users_of(&self, name: &str) -> impl Iterator<Item = String> {
-        let components = self.layers.own.components.iter().filter(move |(other, source)| *other != name && uses_component(source, name));
+        let has_apps = !self.layers.own.apps.is_empty();
+        let of_app = if has_apps { users_of(&self.layers.project, name) } else { Vec::new() };
+        // A state has the name of its app before its own, so no tag is it. One of an app is counted there.
+        let is_app = self.layers.own.apps.contains_key(name);
+        let components =
+            self.layers.own.components.iter().filter(move |_| !is_app).filter(move |(other, source)| *other != name && uses_component(source, name));
         // Only a view can be gone to.
-        components.map(|(other, _)| other.clone()).chain(views_going_to(&self.layers.own.views, name))
+        components.map(|(other, _)| other.clone()).chain(views_going_to(&self.layers.own.views, name)).chain(of_app)
     }
 }
 
@@ -136,6 +142,7 @@ fn texts_of(members: &[Member]) -> IndexMap<PathBuf, String> {
         if !own.views.is_empty() {
             texts.insert(directory.join(VIEWS), own.views.clone());
         }
+        texts.extend(own.apps.iter().map(|(name, text)| (directory.join(app_file(name)), text.clone())));
         texts.extend(sources.clone());
         for (name, source) in &own.components {
             texts.extend(parts_of(name, source).map(|(file, text)| (directory.join(file), text.to_owned())));
@@ -250,9 +257,13 @@ impl Search<'_> {
 
     /// Whether a file is of the format, in any project.
     fn is_design(&self, path: &Path) -> bool {
-        self.projects.iter().filter_map(|project| path.strip_prefix(project).ok()).any(|file| {
+        self.projects.iter().filter_map(|project| Some((project, path.strip_prefix(project).ok()?))).any(|(project, file)| {
             let file = file.to_string_lossy();
-            file == "tokens.css" || file.split_once('/').is_some_and(|(name, own)| own.strip_prefix(name).is_some_and(|end| matches!(end, ".html" | ".css")))
+            let is_part = |(name, own): (&str, &str)| {
+                let is_state = || !own.contains('/') && (own.ends_with(".html") || own.ends_with(".css")) && project.join(app_file(name)).is_file();
+                own.strip_prefix(name).is_some_and(|end| matches!(end, ".html" | ".css")) || is_state()
+            };
+            file == "tokens.css" || file.split_once('/').is_some_and(is_part)
         })
     }
 }
@@ -278,6 +289,10 @@ impl Session<'_> {
         let project = &here.layers.project;
         let before = all(texts_of(members));
         let mut after = before.clone();
+        let is_app = here.layers.own.apps.contains_key(name);
+        if is_app || name.contains('/') && project.components.contains_key(name) {
+            return self.name_app_or_state(here, change, &before);
+        }
         if !project.components.contains_key(name) {
             return refuse(Reason::Missing, project, format!("There is no component \"{name}\"."));
         }
@@ -309,7 +324,7 @@ impl Session<'_> {
         if !is_screen && !is_component_name(to) {
             return refuse(Reason::Invalid, project, format!("\"{to}\" is not a name for a component: it has two words or more, as price-card."));
         }
-        if let Some(taken) = members.iter().find(|member| member.layers.project.components.contains_key(to)) {
+        if let Some(taken) = members.iter().find(|member| member.layers.project.components.contains_key(to) || member.layers.project.apps.contains_key(to)) {
             return refuse(Reason::Invalid, project, format!("There is already a \"{to}\"{}.", is_in(taken)));
         }
         let renamed = |components: &IndexMap<String, ComponentSource>| -> IndexMap<String, ComponentSource> {
@@ -335,6 +350,58 @@ impl Session<'_> {
             }
         }
         self.save_texts(project.clone(), to, &before, after, Some(name))
+    }
+
+    /// An app goes with its states. Both are only of this design.
+    fn name_app_or_state(&mut self, here: &Member, change: &NameChange, before: &Texts) -> Outcome {
+        let (project, name) = (&here.layers.project, change.name());
+        let (changed, step, previous) = match change {
+            NameChange::Rename { to: typed, .. } => {
+                let (app, state) = name.split_once('/').map_or((None, name), |(app, state)| (Some(app), state));
+                // It stays in its app.
+                let to = app.and_then(|app| typed.strip_prefix(app)?.strip_prefix('/')).unwrap_or(typed);
+                let whole = app.map_or_else(|| to.to_owned(), |app| format!("{app}/{to}"));
+                if !is_view_name(to) || app == Some(to) {
+                    return refuse(
+                        Reason::Invalid,
+                        project,
+                        format!("\"{to}\" is not a name for it: it is written as user-detail, and a state does not have the one of its app."),
+                    );
+                }
+                if project.components.contains_key(&whole)
+                    || project.apps.contains_key(&whole)
+                    || app.is_none() && project.components.contains_key(&format!("{name}/{to}"))
+                {
+                    return refuse(Reason::Invalid, project, format!("There is already a \"{to}\"."));
+                }
+                if to == state {
+                    return Ok(Saved { project: project.clone(), files: Vec::new() });
+                }
+                (rename_app_or_state(project, name, to), whole, Some(name))
+            }
+            _ => {
+                let users = here.users_of(name).map(|user| format!("\"{user}\"")).collect::<Vec<_>>().join(", ");
+                if !users.is_empty() {
+                    return refuse(Reason::Invalid, project, format!("\"{name}\" is used in {users}. Take it out of there first."));
+                }
+                (remove_app_or_state(project, name), name.to_owned(), None)
+            }
+        };
+        let changed = match changed {
+            Ok(changed) => changed,
+            Err(problem) => return refuse(Reason::Invalid, project, problem),
+        };
+        let problems = validate_project(&changed).diagnostics;
+        if let Some(problem) = problems.first().filter(|_| problems.len() > validate_project(project).diagnostics.len()) {
+            return refuse(Reason::Invalid, project, format!("It leaves errors: {}", problem.diagnostic.message));
+        }
+        let of_design = |project: &ProjectSource| -> IndexMap<String, String> {
+            project_files(project).into_iter().filter(|(file, text)| file.contains('/') && !text.is_empty()).collect()
+        };
+        let (old, new) = (of_design(project), of_design(&changed));
+        let gone = old.keys().filter(|file| !new.contains_key(*file)).map(|file| (here.directory.join(file), None));
+        let after: Texts = new.iter().map(|(file, text)| (here.directory.join(file), Some(text.clone()))).chain(gone).collect();
+        self.save_texts(project.clone(), &step, before, after, previous)
     }
 
     fn name_value(&mut self, members: &[Member], change: &NameChange) -> Outcome {

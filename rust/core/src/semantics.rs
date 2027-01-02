@@ -49,7 +49,7 @@ pub const CHART_ATTRIBUTES: [&str; 8] = ["kind", "values", "of", "stacked", "min
 
 pub const DEFAULT_SLOT: &str = "default";
 
-const TEMPLATE_FORMS: [&[&str]; 5] = [&["component", "props", "remembers"], &["view", "props"], &["if"], &["each", "key"], &["slot"]];
+const TEMPLATE_FORMS: [&[&str]; 6] = [&["component", "props", "remembers"], &["view", "props"], &["state", "props"], &["if"], &["each", "key"], &["slot"]];
 
 /// Fails when a `<template>` or `<slot>` is malformed.
 pub fn meaning_of(element: &ElementNode) -> Result<Meaning, FormatError> {
@@ -76,12 +76,12 @@ pub fn meaning_of(element: &ElementNode) -> Result<Meaning, FormatError> {
 
     let mut forms = TEMPLATE_FORMS.iter().filter_map(|form| Some((form, element.attribute(form[0])?)));
     let (Some((form, main)), None) = (forms.next(), forms.next()) else {
-        let message = "A <template> needs exactly one of: component, view, if, each, slot.";
+        let message = "A <template> needs exactly one of: component, view, state, if, each, slot.";
         return Err(FormatError::new("invalid-template", message, element.span));
     };
     allow_only(element, form)?;
     match form[0] {
-        "component" | "view" => Ok(Meaning::Component),
+        "component" | "view" | "state" => Ok(Meaning::Component),
         "slot" => Ok(Meaning::Fill(slot_name(main)?)),
         "if" => {
             let condition = parse_condition(static_value(main)?);

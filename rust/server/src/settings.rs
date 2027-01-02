@@ -25,6 +25,8 @@ pub struct Settings {
     /// Where the code of each target goes after every change.
     #[serde(default)]
     pub export: IndexMap<Target, ExportSettings>,
+    /// The app that is exported, if it is not the only one that no other has inside.
+    pub app: Option<String>,
     pub margin: Option<u32>,
     #[serde(default)]
     pub fonts: Fonts,
@@ -189,8 +191,8 @@ fn check(json: &Value) -> Vec<String> {
     let mut unknown = Vec::new();
     for (key, value) in settings {
         match key.as_str() {
-            "$schema" | "public" | "brand" if !value.is_string() => add(key, &expected("string", value)),
-            "$schema" | "public" | "brand" => {}
+            "$schema" | "public" | "brand" | "app" if !value.is_string() => add(key, &expected("string", value)),
+            "$schema" | "public" | "brand" | "app" => {}
             "name" => match value.as_str().map(|name| name.trim().chars().count()) {
                 None => add(key, &expected("string", value)),
                 Some(1..=80) => {}

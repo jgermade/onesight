@@ -5,14 +5,14 @@ use std::io;
 use std::path::Path;
 
 use onesight_core::json::{print_json, quote};
-use onesight_core::model::{CompiledProject, compile_project, pascal_case};
+use onesight_core::model::{CompiledProject, pascal_case};
 use onesight_core::project::ProjectSource;
 use onesight_export::Target;
 use onesight_export::pages::{Page, SHARED_CODE, UNFINISHED, asked_by, has_word, pages_of, starter, unheard_in_web};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::exports::{export_to_site, problem_with};
+use crate::exports::{compile_export, export_to_site, problem_with};
 use crate::files::{Texts, load_layers, load_project, write};
 use crate::paths::{children, read_optional, relative, resolve};
 use crate::settings::{ExportSettings, Render, SETTINGS, Shape, check_export, load_settings};
@@ -90,8 +90,10 @@ pub struct ViewCode {
 pub fn exports_of(directory: &Path, repository: Option<&Repository>) -> io::Result<Integration> {
     let exported = export_to_site(directory)?;
     let loaded = load_settings(directory)?;
-    let source = load_layers(directory)?.project;
-    let project = compile_project(&source).ok();
+    let (source, project) = match compile_export(&load_layers(directory)?.project, loaded.settings.app.as_deref()) {
+        Ok((source, project)) => (source, Some(project)),
+        Err(_) => (ProjectSource::default(), None),
+    };
     let mut targets = Vec::new();
     for (target, settings) in loaded.settings.export {
         let output = settings.to.as_ref().map(|to| resolve(directory, to));
@@ -231,8 +233,10 @@ impl Session<'_> {
     /// Writes the start of the code of a view, or of all of them, and gives its path. It never writes over anything.
     pub fn begin_code(&self, target: Target, view: Option<&str>) -> io::Result<Result<String, String>> {
         let loaded = load_settings(self.directory)?;
-        let source = load_project(self.directory)?;
-        let Ok(project) = compile_project(&source) else { return Ok(Err("The project has errors.".into())) };
+        let (source, project) = match compile_export(&load_project(self.directory)?, loaded.settings.app.as_deref()) {
+            Ok(compiled) => compiled,
+            Err(problems) => return Ok(Err(format!("The project cannot be exported. {}", problems.first().map_or("", String::as_str)))),
+        };
         let settings = loaded.settings.export.get(&target);
         let Some((name, text)) = settings.and_then(|settings| first_code(&project, &source, settings, view)) else { return Ok(Err(NO_CODE.into())) };
         let Some(to) = settings.and_then(|settings| settings.to.as_ref()) else {

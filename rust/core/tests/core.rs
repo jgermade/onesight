@@ -24,7 +24,7 @@ fn examples() -> ProjectSource {
         (name, source)
     });
     let components: IndexMap<_, _> = sources.filter(|(_, source)| !source.html.is_empty()).collect();
-    ProjectSource { types: read("types.ts".into()), tokens: read("tokens.css".into()), views: String::new(), components, content: None }
+    ProjectSource { types: read("types.ts".into()), tokens: read("tokens.css".into()), views: String::new(), apps: IndexMap::new(), components, content: None }
 }
 
 #[test]
@@ -85,8 +85,14 @@ fn chart_problem(chart: &str, css: &str) -> Option<String> {
         fixtures: r#"{ "default": { "props": { "sales": [], "plain": [], "share": 1, "name": "a" } } }"#.into(),
         ..ComponentSource::default()
     };
-    let project =
-        ProjectSource { types: types.into(), tokens: String::new(), views: String::new(), components: [("a-b".to_owned(), source)].into(), content: None };
+    let project = ProjectSource {
+        types: types.into(),
+        tokens: String::new(),
+        views: String::new(),
+        apps: IndexMap::new(),
+        components: [("a-b".to_owned(), source)].into(),
+        content: None,
+    };
     let problems = compile_project(&project).err().unwrap_or_default();
     problems.into_iter().map(|problem| problem.diagnostic.message).next()
 }

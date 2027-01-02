@@ -1,6 +1,7 @@
 /** Attribute that marks the elements a component writes. */
 export function scopeAttribute(component: string): string {
-  return `data-c-${component}`
+  // A state has the name of its app before its own, and an attribute cannot have a slash. No name has two hyphens together.
+  return `data-c-${component.replace('/', '--')}`
 }
 
 export interface StyleRule {

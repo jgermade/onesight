@@ -5,17 +5,18 @@
 use indexmap::{IndexMap, IndexSet};
 use serde::{Serialize, Serializer};
 
+use crate::apps::{App, Place, app_flow, inside_of, parse_app, places_of, state_key, state_of};
 use crate::ast::{AttributeValue, ElementNode, Node};
 use crate::diagnostics::FormatError;
 use crate::expression::{Change, Condition, EventArgument, Path, parse_handler, parse_path, print_path};
 use crate::parser::parse;
-use crate::project::ProjectSource;
+use crate::project::{ProjectSource, file_of};
 use crate::rich_text::RichKind;
 use crate::semantics::{CHART_ATTRIBUTES, ChartKind, DEFAULT_SLOT, MASK, MASK_IN_PAGE, Meaning, meaning_of, static_value};
 use crate::text::{self, encode_uri_component, is_blank, is_markup_space};
 use crate::tree::{NodePath, is_space};
 use crate::types::{Literal, Member, Members, Prop, Type, TypeTable, print_type, resolve_path};
-use crate::validate::{BOOLEAN_ATTRIBUTES, LINK, LINK_PARAM, ProjectDiagnostic, Signature, validate_project};
+use crate::validate::{BOOLEAN_ATTRIBUTES, LINK_PARAM, ProjectDiagnostic, Signature, link_of, validate_project};
 use crate::views::{Flow, Views, flow_of, param_of, parse_address, parse_views};
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -222,6 +223,9 @@ pub struct ComponentModel {
     pub name: String,
     #[serde(rename = "isView")]
     pub is_view: bool,
+    /// An app seen from outside: it has inside the first of its states.
+    #[serde(rename = "isApp", skip_serializing_if = "std::ops::Not::not")]
+    pub is_app: bool,
     pub props: Vec<Prop>,
     /// What it remembers by itself, each one with the value that it starts with.
     pub remembers: Vec<Prop>,
@@ -244,6 +248,18 @@ pub struct CompiledProject {
     /// What the views do.
     pub views: Views,
     pub flow: Vec<Flow>,
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub apps: IndexMap<String, CompiledApp>,
+    /// Where each app is used.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub places: Vec<Place>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct CompiledApp {
+    pub does: App,
+    /// The map of its states.
+    pub flow: Vec<Flow>,
 }
 
 const RICH_CODE: [(RichKind, &str); 2] = [
@@ -262,13 +278,23 @@ pub fn compile_project(source: &ProjectSource) -> Result<CompiledProject, Vec<Pr
     }
     let (types, signatures) = (&analysis.types, &analysis.signatures);
     let views = parse_views(&source.views).unwrap_or_default();
+    let apps: IndexMap<&String, App> = source.apps.iter().map(|(name, text)| (name, parse_app(text).unwrap_or_default())).collect();
+    let inside: Vec<(&String, Views, IndexSet<String>)> = apps.iter().map(|(name, app)| (*name, app.addresses(), inside_of(source, name))).collect();
     let mut components = IndexMap::new();
     for (name, signature) in signatures {
+        if let Some(app) = apps.get(name) {
+            components.extend(app_from_outside(name, app, signature, signatures).map(|model| (name.clone(), model)));
+            continue;
+        }
         let Some(component) = source.components.get(name) else { continue };
-        let builder = Builder { types, props: &|name| signatures.get(name).map(|signature| &signature.props), views: &views, is_document: true };
+        // In the drawing, the links of a component are the ones of the first app that has it.
+        let own = inside.iter().find(|(app, _, inside)| inside.contains(name) && state_of(name).is_none_or(|(own, _)| own == *app)).or(inside.first());
+        let props = |name: &str| signatures.get(name).map(|signature| &signature.props);
+        let builder =
+            Builder { types, props: &props, app: own.map(|(app, ..)| app.as_str()), views: own.map_or(&views, |(_, views, _)| views), is_document: true };
         let model = builder
             .component(signature, &component.html, &component.css)
-            .map_err(|FormatError(diagnostic)| vec![ProjectDiagnostic { file: format!("{name}/{name}.html"), diagnostic }])?;
+            .map_err(|FormatError(diagnostic)| vec![ProjectDiagnostic { file: file_of(name, "html"), diagnostic }])?;
         components.insert(name.clone(), model);
     }
 
@@ -282,8 +308,40 @@ pub fn compile_project(source: &ProjectSource) -> Result<CompiledProject, Vec<Pr
         (false, true) => code.join("\n\n"),
         (false, false) => format!("{}\n\n{}", own.trim_start_matches(text::is_space), code.join("\n\n")),
     };
-    let flow = flow_of(&components, &views);
-    Ok(CompiledProject { types: types_code, type_names: types.keys().cloned().collect(), tokens: source.tokens.clone(), components, views, flow })
+    let flow = if apps.is_empty() { flow_of(&components, &views) } else { Vec::new() };
+    let apps = apps.into_iter().map(|(name, app)| (name.clone(), CompiledApp { flow: app_flow(name, &app, &components), does: app })).collect();
+    let type_names = types.keys().cloned().collect();
+    Ok(CompiledProject { types: types_code, type_names, tokens: source.tokens.clone(), components, views, flow, apps, places: places_of(source) })
+}
+
+/// What is seen of an app where it is used, without using it: its first state, with what it needs. Nothing if it has none.
+fn app_from_outside(name: &str, app: &App, signature: &Signature, signatures: &IndexMap<String, std::rc::Rc<Signature>>) -> Option<ComponentModel> {
+    let prefix = state_key(name, "");
+    let start = app.start.clone().or_else(|| signatures.keys().find_map(|key| key.strip_prefix(&prefix)).map(String::from))?;
+    let state = signatures.get(&state_key(name, &start))?;
+    let given = state.props.keys().filter_map(|key| signature.props.get(key)).map(|prop| {
+        let path = ResolvedPath { path: vec![prop.name.clone()], optional: vec![prop.optional], kind: prop.kind.clone() };
+        ModelProp { name: prop.name.clone(), value: ModelValue::Expression { condition: ResolvedCondition { path, negated: false } } }
+    });
+    // What the state starts with is there too.
+    let kept = app.states.get(&start).into_iter().flat_map(|state| &state.keeps).filter_map(|(name, value)| {
+        let value = serde_json::from_value(value.clone()).ok()?;
+        Some(ModelProp { name: name.clone(), value: ModelValue::Static { value } })
+    });
+    let root =
+        ModelInstance { at: NodePath::new(), component: state_key(name, &start), props: given.chain(kept).collect(), handlers: Vec::new(), fills: Vec::new() };
+    Some(ComponentModel {
+        name: name.into(),
+        is_view: false,
+        is_app: true,
+        props: signature.props.values().cloned().collect(),
+        remembers: Vec::new(),
+        slots: Vec::new(),
+        events: signature.events.clone(),
+        root: ModelNode::Instance(root),
+        css: String::new(),
+        rich: Vec::new(),
+    })
 }
 
 fn rich_of(kind: &Type) -> Option<RichKind> {
@@ -296,7 +354,7 @@ fn rich_of(kind: &Type) -> Option<RichKind> {
 
 /// Builds the model of static HTML, such as the slot content of a fixture.
 pub fn compile_static(html: &str) -> Result<Vec<ModelNode>, FormatError> {
-    let builder = Builder { types: &TypeTable::new(), props: &|_| None, views: &Views::default(), is_document: false };
+    let builder = Builder { types: &TypeTable::new(), props: &|_| None, app: None, views: &Views::default(), is_document: false };
     builder.nodes(&builder.locate(&parse(html)?, &[]), &Members::new(), false)
 }
 
@@ -316,6 +374,8 @@ struct Builder<'a> {
     types: &'a TypeTable,
     /// The props that a component declares.
     props: &'a dyn Fn(&str) -> Option<&'a IndexMap<String, Prop>>,
+    /// The app whose states the links go to, in a design with apps.
+    app: Option<&'a str>,
     views: &'a Views,
     /// Static HTML belongs to no document, so its nodes have no path.
     is_document: bool,
@@ -339,6 +399,7 @@ impl Builder<'_> {
         Ok(ComponentModel {
             name: signature.name.clone(),
             is_view: signature.is_view,
+            is_app: false,
             props: signature.props.values().cloned().collect(),
             remembers: signature.remembers.values().cloned().collect(),
             slots: signature.slots.iter().cloned().collect(),
@@ -439,7 +500,8 @@ impl Builder<'_> {
 
     fn element(&self, node: &ElementNode, at: NodePath, scope: &Members, preserve: bool) -> Result<ModelElement, FormatError> {
         let link = if node.name == "a" { self.link(node, scope)? } else { None };
-        let is_own = |name: &str| !name.starts_with("on-") && (link.is_none() || name != LINK && !name.starts_with(LINK_PARAM));
+        let is_own =
+            |name: &str| !name.starts_with("on-") && (link.is_none() || link_of(node).is_none_or(|link| link.name != name) && !name.starts_with(LINK_PARAM));
         let mut attributes = Vec::new();
         if let Some([AddressPart::Text(address)]) = link.as_ref().map(|link| link.address.as_slice()) {
             attributes.push(ModelAttribute { name: "href".into(), value: ModelValue::Static { value: AttributeText::Text(address.clone()) } });
@@ -602,8 +664,8 @@ impl Builder<'_> {
     }
 
     fn link(&self, node: &ElementNode, scope: &Members) -> Result<Option<ModelLink>, FormatError> {
-        let Some(view) = node.attribute(LINK).map(static_value).transpose()? else { return Ok(None) };
-        let declared = (self.props)(view).ok_or_else(|| broken("unknown view"))?;
+        let Some(view) = link_of(node).map(static_value).transpose()? else { return Ok(None) };
+        let declared = (self.props)(&self.app.map_or_else(|| view.to_owned(), |app| state_key(app, view))).ok_or_else(|| broken("unknown view"))?;
         let mut params = Vec::new();
         for attribute in &node.attributes {
             let Some(name) = attribute.name.strip_prefix(LINK_PARAM) else { continue };

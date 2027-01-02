@@ -41,7 +41,7 @@ pub fn rename_value_in(source: &ComponentSource, from: &str, to: &str) -> Compon
 
 /// Whether a component has links to views, which only the views of one app can answer.
 pub fn has_links(html: &str) -> bool {
-    html.match_indices("view=").any(|(at, _)| is_in_tag(&html[..at], "<a"))
+    ["view=", "state="].iter().any(|name| html.match_indices(name).any(|(at, _)| is_in_tag(&html[..at], "<a")))
 }
 
 /// Whether a component uses another one, or goes to it if it is a view, also in the slots of its examples.
@@ -61,9 +61,13 @@ pub fn uses_component(source: &ComponentSource, name: &str) -> bool {
 pub fn rename_component_in(source: &ComponentSource, from: &str, to: &str) -> ComponentSource {
     let tags = |text: &str| replace_where(text, from, to, |before, after| (before.ends_with('<') || before.ends_with("</")) && ends_tag(after));
     let html = replace_where(&tags(&source.html), from, to, |before, after| is_declaration(before, after) || is_link(before, after));
-    // The code of a view imports its types.
-    let code = replace_where(&source.code, from, to, |before, after| (before.ends_with("'./") || before.ends_with("\"./")) && after.starts_with(".types"));
+    let code = rename_types_in(&source.code, from, to);
     ComponentSource { html, css: source.css.clone(), fixtures: tags(&source.fixtures), code }
+}
+
+/// The code of a view imports its types, from a file with its name.
+pub(crate) fn rename_types_in(code: &str, from: &str, to: &str) -> String {
+    replace_where(code, from, to, |before, after| (before.ends_with("'./") || before.ends_with("\"./")) && after.starts_with(".types"))
 }
 
 /// Whether a name is the value of `component` or `view` in a `<template>`.

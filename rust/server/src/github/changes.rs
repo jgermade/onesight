@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
 use indexmap::IndexMap;
-use onesight_core::model::{CompiledProject, compile_project};
+use onesight_core::model::CompiledProject;
 use onesight_core::project::{ProjectSource, client_file};
 use onesight_core::validate::is_view_name;
 use onesight_export::Target;
@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Client, Failure, failure, is_branch};
-use crate::exports::{PAGE, code_of, is_of, is_own, page_after, views_with_code};
+use crate::exports::{PAGE, code_of, compile_export, is_of, is_own, page_after, views_with_code};
 use crate::files::load_layers;
 use crate::fonts::{FONT_SHEET, FontSheet, font_sheet};
 use crate::integration::first_code;
@@ -111,13 +111,10 @@ impl Design {
 
 /// With errors in the design, it says them.
 pub fn read_design(directory: &Path) -> io::Result<std::result::Result<Design, String>> {
-    let source = load_layers(directory)?.project;
-    let project = match compile_project(&source) {
-        Ok(project) => project,
-        Err(found) => {
-            let first = found.first().map(|error| format!("{}: {}", error.file, error.diagnostic.message)).unwrap_or_default();
-            return Ok(Err(format!("The design has errors. {first}")));
-        }
+    let settings = load_settings(directory)?.settings;
+    let (source, project) = match compile_export(&load_layers(directory)?.project, settings.app.as_deref()) {
+        Ok(compiled) => compiled,
+        Err(found) => return Ok(Err(format!("The design has errors. {}", found.first().map_or("", String::as_str)))),
     };
     let mut files = Vec::new();
     let site = load_site(directory)?;
@@ -127,7 +124,6 @@ pub fn read_design(directory: &Path) -> io::Result<std::result::Result<Design, S
         let found = descendants(&base)?.into_iter().filter(|file| file.is_file && is_shown(&file.name));
         files.extend(found.map(|file| (format!("{address}{}", relative(&base, &file.path)), file.path)));
     }
-    let settings = load_settings(directory)?.settings;
     let fonts = font_sheet(directory, &settings.fonts)?;
     Ok(Ok(Design { source, project, files, exports: settings.export, fonts, directory: directory.into() }))
 }

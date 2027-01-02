@@ -72,6 +72,11 @@ The workflow `Check` runs all of this in each pull request and in `main`, and `R
 `site/dist`. The workflow `Pages` publishes it from `main`, and again after a release, because until then the page says how to build the program. What 1sight writes there is not in git;
 `home.code.ts`, `[...path].astro` and `landing.ts` are of the page.
 
+A design has views or apps (see `docs/format.md`). Apps are in `rust/core/src/apps.rs`: each state is a component of the project called `<app>/<state>`, so the operations of a component work in it.
+The exporters only know views, so `published` gives them the app that is exported as the design with views that it would be, and refuses what a view cannot do. `onesight <components directory> --to-apps [--app <name>]`
+turns a design with views (`rust/core/src/turn.rs` and `rust/server/src/turning.rs`), with the components of its brand, and does nothing if the exported code would change. With several apps, `"app"` in `onesight.json`
+says which one is exported. The editor does not open a design with apps until phase 16c, so `site/design` and what `onesight create` writes still have views.
+
 `onesight create` (`rust/server/src/create.rs`) starts a project, or adds a design to one that is there. What it writes is in `rust/server/starter`. Without a terminal it asks nothing.
 The versions that it asks for are the ones of `package.json`, and a test compares them. `onesight` alone opens the only design under the directory. In npm the package to install is `1sight`, with its command:
 it depends on `onesight`, which has the launcher and one package for each system. The first version of a new package has to be published by a person: until then the job `npm-publish` fails after publishing the others.

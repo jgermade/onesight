@@ -13,6 +13,7 @@ use onesight_server::local::listen;
 use onesight_server::mcp;
 use onesight_server::paths::resolve;
 use onesight_server::tools::Tools;
+use onesight_server::turning::{APP, TurnedDesign, turn_design};
 use onesight_server::updates::install::{install_update, wait_for_updates};
 use onesight_server::uploads::LASTS;
 use onesight_server::workspace::Workspace;
@@ -37,6 +38,8 @@ const USAGE: &str = "Usage:
       for a lost passkey or a mail server that does not work.
   onesight <components directory> --export
       Exports to those directories once, for a build. Fails if the project has errors.
+  onesight <components directory> --to-apps [--app <name>]
+      Turns its views into the states of an app, called \"web\" if there is no other name. What is exported stays the same.
   onesight --version";
 
 #[derive(Default)]
@@ -51,6 +54,9 @@ struct Arguments {
     is_server: bool,
     is_export: bool,
     is_resting: bool,
+    is_turning: bool,
+    /// The name of the app, with `--to-apps`.
+    app: Option<String>,
     /// Opens the browser too, in this part of the editor.
     shown: Option<&'static str>,
 }
@@ -75,6 +81,8 @@ fn read_arguments(arguments: ArgsOs) -> Result<Arguments, String> {
             }
             "--no-confirm" => read.is_resting = true,
             "--export" => read.is_export = true,
+            "--to-apps" => read.is_turning = true,
+            "--app" => read.app = Some(value()?),
             "--out" => read.output = Some(resolve(&here, value()?)),
             "--port" => {
                 let port = value()?;
@@ -90,6 +98,9 @@ fn read_arguments(arguments: ArgsOs) -> Result<Arguments, String> {
     }
     if read.is_server != read.url.is_some() {
         return Err("--serve and --url go together.".into());
+    }
+    if read.app.is_some() && !read.is_turning {
+        return Err("--app goes with --to-apps.".into());
     }
     read.directory.clone_from(directory);
     Ok(read)
@@ -124,6 +135,8 @@ fn main() -> ExitCode {
             println!("Nothing has to be confirmed for ten minutes.");
             ExitCode::SUCCESS
         })
+    } else if arguments.is_turning {
+        turn(&arguments)
     } else if arguments.is_export {
         export(&arguments)
     } else if arguments.is_editor || arguments.is_home || arguments.is_server {
@@ -231,6 +244,20 @@ fn export(Arguments { directory, .. }: &Arguments) -> io::Result<ExitCode> {
     }
     println!("{} files changed.", exported.changed.len());
     Ok(if exported.errors.is_empty() && exported.problems.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
+}
+
+fn turn(Arguments { directory, app, .. }: &Arguments) -> io::Result<ExitCode> {
+    match turn_design(directory, app.as_deref().unwrap_or(APP))? {
+        Err(problem) => {
+            eprintln!("{problem}\nNothing was changed.");
+            Ok(ExitCode::FAILURE)
+        }
+        Ok(TurnedDesign { written, deleted, notes }) => {
+            println!("{} files written and {} deleted.", written.len(), deleted.len());
+            notes.iter().for_each(|note| println!("{note}"));
+            Ok(ExitCode::SUCCESS)
+        }
+    }
 }
 
 #[tokio::main]
